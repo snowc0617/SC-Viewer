@@ -1,0 +1,160 @@
+# SC-Viewer v1.0 — 本機漫畫管理桌面應用程式
+
+## 簡介
+
+SC-Viewer 是一款前後端分離架構的本地漫畫管理工具。透過 Python FastAPI 後端處理檔案掃描與圖片壓縮，前端使用原生 HTML/CSS/JS 建立流暢的封面網格瀏覽體驗，並以 pywebview 包裝成桌面應用程式。
+
+## 技術棧
+
+| 層級 | 技術 |
+|------|------|
+| 後端 | Python + FastAPI |
+| 圖片處理 | Pillow |
+| 前端 | HTML5 + CSS3 (Grid) + Vanilla JavaScript |
+| 桌面外殼 | pywebview |
+
+## 快速開始
+
+### 1. 安裝依賴
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. 啟動應用程式
+
+```bash
+python run.py
+```
+
+### 其他啟動選項
+
+```bash
+python run.py --port 9999           # 自訂埠號
+python run.py --debug               # 開發模式（含除錯工具）
+python run.py --window-width 1600   # 自訂視窗大小
+```
+
+## 功能特色
+
+- 📂 **資料夾掃描**：選擇漫畫總資料夾，自動掃描所有子資料夾並提取中繼資料
+- 🖼 **智能封面提取**：依序尋找 cover.* → folder.* → 001.* → 01.* → vol.01.* → 第一張圖片
+- 🎨 **自訂封面**：無封面漫畫可由使用者手動上傳封面圖片，立即生效且跨會話持久化
+- ⚡ **縮圖快取**：Pillow 自動生成 400px 寬 JPEG 縮圖，75% 品質，流暢瀏覽上百部漫畫
+- 🔍 **即時搜尋**：防抖搜尋，快速過濾漫畫名稱
+- 📄 **分頁瀏覽**：每頁 28 部漫畫，流暢切換
+- 🔤 **多種排序**：依名稱、修改日期、檔案數量排序（升冪/降冪）
+- ⭐ **書籤管理**：一鍵收藏喜愛漫畫，支援書籤過濾顯示
+- 🎲 **隨機選擇**：不知道看什麼？幫你隨機挑一部
+- 🎨 **五種主題**：深色（預設）、淺色、復古、午夜藍、森林
+- ⌨ **鍵盤快捷鍵**：← → 翻頁、Ctrl+F 搜尋、ESC 關閉預覽
+- 🖼 **燈箱預覽**：點擊封面查看大圖、詳細資訊、開啟資料夾、更換封面
+- 📂 **一鍵開啟**：直接在系統檔案總管開啟漫畫資料夾
+
+## 專案結構
+
+```
+mangabu/
+├── run.py                    # 桌面應用進入點
+├── requirements.txt          # Python 依賴
+├── project.txt               # 原始需求規格
+├── README.md                 # 本文件
+├── CLAUDE.md                 # AI 助手開發指南
+├── MEMORY.md                 # 記憶索引
+├── backend/
+│   ├── __init__.py
+│   ├── main.py               # FastAPI 伺服器 + API 路由
+│   ├── scanner.py            # 漫畫資料夾掃描邏輯
+│   ├── thumbnail.py          # Pillow 縮圖生成與快取
+│   ├── covers.py             # 自訂封面管理（JSON 持久化）
+│   ├── bookmarks.py          # 書籤管理（JSON）
+│   ├── settings.py           # 使用者設定管理（JSON）
+│   └── utils.py              # 共用工具（safe_print 等）
+├── frontend/
+│   ├── index.html            # 前端主頁面
+│   ├── css/
+│   │   └── style.css         # 樣式表（含五種主題 + 燈箱 + 封面模態框）
+│   └── js/
+│       └── app.js            # 前端主程式（封面網格、搜尋、分頁、書籤等）
+├── .thumb_cache/             # 縮圖快取目錄（自動生成）
+│   └── custom_covers/        # 自訂封面圖片儲存目錄
+├── bookmarks.json            # 書籤資料（自動生成）
+├── settings.json             # 使用者設定（自動生成）
+└── custom_covers.json        # 自訂封面對應表（自動生成）
+```
+
+## API 端點
+
+| 方法 | 端點 | 說明 |
+|------|------|------|
+| GET | `/api/status` | 伺服器狀態（目錄就緒、漫畫數量、快取路徑） |
+| POST | `/api/select-folder` | 選擇漫畫目錄並掃描（開啟系統對話框） |
+| POST | `/api/rescan` | 重新掃描目前目錄 |
+| GET | `/api/manga` | 漫畫清單（支援分頁、搜尋、排序、書籤過濾） |
+| GET | `/api/thumbnail/{id}` | 取得縮圖（JPEG，24 小時瀏覽器快取） |
+| POST | `/api/open/{id}` | 在系統檔案總管開啟漫畫資料夾 |
+| POST | `/api/bookmark/{id}` | 切換書籤狀態 |
+| GET | `/api/bookmarks` | 書籤清單 |
+| GET | `/api/random` | 隨機推薦一部漫畫 |
+| GET | `/api/settings` | 取得使用者設定 |
+| PUT | `/api/settings` | 更新使用者設定（部分更新） |
+| POST | `/api/set-cover/{id}` | 上傳自訂封面圖片（multipart/form-data） |
+
+## 使用說明
+
+### 基本操作
+
+1. 啟動應用程式後，點擊「📂 選擇漫畫資料夾」選擇漫畫總目錄
+2. 應用程式會自動掃描所有子資料夾，為每部漫畫提取封面並生成縮圖
+3. 瀏覽封面網格，使用搜尋框快速過濾漫畫
+4. 點擊封面卡片可開啟燈箱預覽，查看詳細資訊
+5. 點擊「📂 開啟資料夾」直接在檔案總管中查看漫畫檔案
+
+### 自訂封面
+
+對於資料夾內沒有封面圖片的漫畫：
+
+1. 在網格中點擊無封面的漫畫卡片（顯示 📷 圖示）
+2. 在彈出對話框中點擊「🖼 選擇封面圖片」
+3. 選擇本機圖片檔案（支援 JPG、PNG、WebP、BMP、GIF）
+4. 確認設定後封面立即生效，並在後續掃描中自動保留
+
+也可在燈箱預覽中點擊「🖼 更換封面」為已有封面的漫畫更換封面。
+
+### 鍵盤快捷鍵
+
+| 快速鍵 | 功能 |
+|--------|------|
+| `←` / `→` | 上一頁 / 下一頁 |
+| `Home` / `End` | 第一頁 / 最後一頁 |
+| `Ctrl+F` / `Cmd+F` | 聚焦搜尋框 |
+| `ESC` | 關閉燈箱 / 關閉封面模態框 / 清除搜尋 |
+
+## 設定檔說明
+
+`settings.json` 支援以下欄位：
+
+| 欄位 | 預設值 | 說明 |
+|------|--------|------|
+| `theme` | `"dark"` | 主題：dark / light / sepia / midnight / forest |
+| `root_folder` | `null` | 漫畫總目錄路徑 |
+| `sort` | `"name"` | 排序欄位：name / date_modified / file_count |
+| `order` | `"asc"` | 排序方向：asc / desc |
+| `per_page` | `28` | 每頁漫畫數量 |
+| `last_page` | `1` | 上次瀏覽頁碼 |
+
+## 版本歷史
+
+### v1.0 (2026-06-07)
+- 初始發布
+- 漫畫資料夾掃描與封面提取
+- Pillow 縮圖快取系統
+- CSS Grid 封面網格（28 部/頁）
+- 五種視覺主題
+- 搜尋、排序、分頁、書籤
+- 自訂封面上傳與持久化
+- 燈箱預覽與「更換封面」功能
+- 鍵盤快捷鍵
+- 跨平台相容（Windows/macOS/Linux）
+- MD5 雜湊 ID 系統（避免 Windows 260 字元路徑限制）
+- cp950 安全輸出（防止 UnicodeEncodeError 導致掃描崩潰）

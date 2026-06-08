@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SC-Viewer - 本地漫畫管理工具</title>
+    <link rel="icon" type="image/png" href="/logo/sclogo.png">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+    <!-- ============================================================
+    頂部導覽列 (Header)
+    ============================================================ -->
+    <header id="app-header">
+        <div class="header-left">
+            <h1 class="app-title" title="SC-Viewer 漫畫管理工具">
+                <img src="/logo/sclogo.png" alt="SC-Viewer" class="app-logo">
+                SC-Viewer
+            </h1>
+            <span class="manga-count" id="header-count">尚未選擇目錄</span>
+        </div>
+
+        <div class="header-center">
+            <!-- 搜尋框 -->
+            <div class="search-box">
+                <span class="search-icon">🔍</span>
+                <input
+                    type="text"
+                    id="search-input"
+                    class="search-input"
+                    placeholder="搜尋漫畫名稱…"
+                    autocomplete="off"
+                >
+                <button id="search-clear" class="search-clear" title="清除搜尋">✕</button>
+            </div>
+        </div>
+
+        <div class="header-right">
+            <!-- 排序下拉選單 -->
+            <div class="toolbar-group">
+                <label for="sort-select" class="toolbar-label">排序</label>
+                <select id="sort-select" class="toolbar-select">
+                    <option value="name">依名稱</option>
+                    <option value="date_modified">依修改日期</option>
+                    <option value="file_count">依檔案數量</option>
+                </select>
+                <button id="order-toggle" class="icon-btn" title="切換升冪/降冪排序">
+                    <span id="order-icon">⬆️</span>
+                </button>
+            </div>
+
+            <!-- 工具列按鈕 -->
+            <div class="toolbar-group">
+                <button id="btn-random" class="icon-btn" title="隨機選擇一部漫畫">🎲</button>
+                <button id="btn-bookmark-filter" class="icon-btn" title="僅顯示已加入書籤的漫畫">
+                    <span id="bookmark-filter-icon">⭐</span>
+                </button>
+                <button id="btn-rescan" class="icon-btn" title="重新掃描漫畫目錄">🔄</button>
+                <button id="btn-settings" class="icon-btn" title="應用程式設定">⚙️</button>
+            </div>
+
+                    </div>
+    </header>
+
+    <!-- ============================================================
+    主要內容區域
+    ============================================================ -->
+    <main id="app-main">
+        <!-- 空狀態提示（尚未選擇目錄或無漫畫時顯示） -->
+        <div id="empty-state" class="empty-state">
+            <div class="empty-icon">📁</div>
+            <h2>尚未選擇漫畫目錄</h2>
+            <p>點擊下方按鈕，選擇存放漫畫的總資料夾</p>
+            <button id="btn-select-folder-empty" class="btn-primary btn-large">
+                📂 選擇漫畫資料夾
+            </button>
+        </div>
+
+        <!-- 漫畫封面網格容器 -->
+        <div id="manga-grid" class="manga-grid" style="display: none;">
+            <!-- 漫畫卡片由 JavaScript 動態生成 -->
+        </div>
+
+        <!-- 載入中提示 -->
+        <div id="loading-indicator" class="loading-indicator" style="display: none;">
+            <div class="spinner"></div>
+            <p>掃描漫畫中…</p>
+        </div>
+    </main>
+
+    <!-- ============================================================
+    底部分頁控制列
+    ============================================================ -->
+    <footer id="app-footer" style="display: none;">
+        <div class="pagination">
+            <button id="btn-first-page" class="page-btn" title="第一頁">⏮</button>
+            <button id="btn-prev-page" class="page-btn" title="上一頁">◀</button>
+
+            <div class="page-info">
+                <span id="page-current">1</span>
+                <span> / </span>
+                <span id="page-total">1</span>
+                <span class="page-total-label">頁（共 <span id="total-count">0</span> 部）</span>
+            </div>
+
+            <button id="btn-next-page" class="page-btn" title="下一頁">▶</button>
+            <button id="btn-last-page" class="page-btn" title="最後一頁">⏭</button>
+        </div>
+    </footer>
+
+    <!-- ============================================================
+    圖片預覽燈箱 (Lightbox) - 點擊封面後顯示大圖
+    ============================================================ -->
+    <div id="lightbox" class="lightbox" style="display: none;">
+        <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+        <div class="lightbox-content">
+            <button id="lightbox-close" class="lightbox-close" title="關閉">✕</button>
+            <img id="lightbox-image" src="" alt="漫畫封面預覽">
+            <div class="lightbox-info">
+                <h3 id="lightbox-title"></h3>
+                <p id="lightbox-details"></p>
+                <div class="lightbox-actions">
+                    <button id="lightbox-open-folder" class="btn-primary">📂 開啟資料夾</button>
+                    <button id="lightbox-bookmark" class="btn-secondary">⭐ 加入書籤</button>
+                    <button id="lightbox-change-cover" class="btn-secondary">🖼 更換封面</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    封面新增對話框 (Cover Upload Modal) - 為無封面漫畫新增封面
+    ============================================================ -->
+    <div id="cover-upload-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="cover-upload-backdrop"></div>
+        <div class="modal-content">
+            <button id="cover-upload-close" class="modal-close" title="關閉">✕</button>
+            <div class="modal-icon">📷</div>
+            <h2 id="cover-upload-title">新增漫畫封面</h2>
+            <p class="modal-description">
+                此漫畫資料夾內尚無封面圖片。<br>
+                請選擇一張圖片作為此漫畫的封面。
+            </p>
+            <!-- 隱藏的檔案選擇器 -->
+            <input
+                type="file"
+                id="cover-file-input"
+                class="cover-file-input"
+                accept=".jpg,.jpeg,.png,.webp,.bmp,.gif"
+                style="display: none;"
+            >
+            <!-- 圖片預覽區域 -->
+            <div id="cover-preview-area" class="cover-preview-area" style="display: none;">
+                <img id="cover-preview-image" src="" alt="封面預覽">
+            </div>
+            <div class="modal-actions">
+                <button id="cover-upload-select-btn" class="btn-primary">
+                    🖼 選擇封面圖片
+                </button>
+                <button id="cover-upload-confirm-btn" class="btn-primary" style="display: none;">
+                    ✅ 確認設定
+                </button>
+                <button id="cover-upload-cancel-btn" class="btn-secondary">
+                    取消
+                </button>
+            </div>
+            <div id="cover-upload-status" class="cover-upload-status" style="display: none;"></div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    設定對話框 (Settings Modal)
+    ============================================================ -->
+    <div id="settings-modal" class="settings-modal" style="display: none;">
+        <div class="modal-backdrop" id="settings-backdrop"></div>
+        <div class="modal-content settings-content">
+            <button id="settings-close" class="modal-close" title="關閉">✕</button>
+            <div class="modal-icon">⚙️</div>
+            <h2>應用程式設定</h2>
+            <p class="modal-description">
+                設定功能開發中，敬請期待。
+            </p>
+
+            <!-- 設定項目區域 -->
+            <div class="settings-sections">
+                <!-- 主題設定 -->
+                <div class="settings-item">
+                    <label class="settings-item-label" for="theme-select">🎨 主題色彩</label>
+                    <select id="theme-select" class="settings-select">
+                        <option value="dark">🌙 深色</option>
+                        <option value="light">☀️ 淺色</option>
+                        <option value="sepia">📜 復古</option>
+                        <option value="midnight">🌃 午夜藍</option>
+                        <option value="forest">🌿 森林</option>
+                    </select>
+                </div>
+
+                <!-- 每頁顯示數量 -->
+                <div class="settings-item">
+                    <label class="settings-item-label" for="per-page-select">📋 每頁顯示數量</label>
+                    <select id="per-page-select" class="settings-select">
+                        <option value="12">12 部</option>
+                        <option value="20">20 部</option>
+                        <option value="28">28 部</option>
+                        <option value="40">40 部</option>
+                        <option value="60">60 部</option>
+                        <option value="100">100 部</option>
+                    </select>
+                </div>
+
+                <!-- 資源管理 -->
+                <div class="settings-section-divider">
+                    <span class="settings-divider-label">🗂 資源管理</span>
+                </div>
+                <div class="settings-item">
+                    <div class="settings-item-info">
+                        <span class="settings-item-label">🖼 縮圖快取</span>
+                        <span class="settings-item-desc" id="cache-stats-text">計算中…</span>
+                    </div>
+                    <button id="btn-clear-cache" class="btn-settings-action">
+                        🗑 清除快取
+                    </button>
+                </div>
+
+                <!-- 預留：其他偏好設定 -->
+            </div>
+
+            <div class="modal-actions">
+                <button id="settings-done-btn" class="btn-primary">
+                    ✅ 完成
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    通知提示 (Toast)
+    ============================================================ -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- JavaScript 主程式 -->
+    <script src="js/app.js"></script>
+</body>
+</html>

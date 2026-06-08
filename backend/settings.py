@@ -1,0 +1,87 @@
+"""
+SC-Viewer 設定管理模組
+======================
+負責讀取與寫入使用者設定（主題、根目錄、排序方式等）。
+設定以 JSON 格式儲存在專案根目錄的 settings.json 中。
+"""
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Optional
+
+from .utils import safe_print as _safe_print
+
+
+# 專案根目錄（backend 的上一層）
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SETTINGS_FILE = PROJECT_ROOT / "settings.json"
+
+# 預設設定值
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "theme": "dark",              # 主題：light, dark, sepia, midnight, forest
+    "root_folder": None,          # 漫畫總資料夾路徑（None 表示尚未選取）
+    "sort": "name",               # 排序欄位：name, date_modified, file_count
+    "order": "asc",               # 排序方向：asc, desc
+    "per_page": 28,               # 每頁顯示漫畫數量
+    "last_page": 1,               # 上次瀏覽的頁碼
+}
+
+
+class SettingsManager:
+    """管理 SC-Viewer 使用者設定的讀寫"""
+
+    def __init__(self) -> None:
+        self._settings: dict[str, Any] = {}
+        self.load()
+
+    # ------------------------------------------------------------------
+    # 讀取設定檔
+    # ------------------------------------------------------------------
+    def load(self) -> dict[str, Any]:
+        """從 settings.json 載入設定，若檔案不存在則使用預設值"""
+        if SETTINGS_FILE.exists():
+            try:
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                # 合併：保留所有預設鍵，僅覆蓋已存在的鍵
+                self._settings = {**DEFAULT_SETTINGS, **loaded}
+            except (json.JSONDecodeError, OSError):
+                # 設定檔損毀時退回預設值
+                self._settings = DEFAULT_SETTINGS.copy()
+        else:
+            self._settings = DEFAULT_SETTINGS.copy()
+            self.save()  # 建立初始設定檔
+        return self._settings
+
+    # ------------------------------------------------------------------
+    # 寫入設定檔
+    # ------------------------------------------------------------------
+    def save(self) -> None:
+        """將目前設定寫回 settings.json"""
+        try:
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(self._settings, f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            _safe_print(f"[settings] write failed: {e}")
+
+    # ------------------------------------------------------------------
+    # 取得 / 設定單一項目
+    # ------------------------------------------------------------------
+    def get(self, key: str, default: Any = None) -> Any:
+        """取得指定設定值"""
+        return self._settings.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        """更新指定設定值並立即存檔"""
+        self._settings[key] = value
+        self.save()
+
+    def set_bulk(self, updates: dict[str, Any]) -> None:
+        """批次更新設定值並存檔"""
+        self._settings.update(updates)
+        self.save()
+
+    def get_all(self) -> dict[str, Any]:
+        """取得完整設定字典（用於 API 回應）"""
+        return self._settings.copy()

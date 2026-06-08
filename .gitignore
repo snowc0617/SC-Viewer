@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+venv/
+env/
+.venv/
+.env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# SC-Viewer (runtime data)
+.thumb_cache/
+bookmarks.json
+settings.json
+custom_covers.json
+
+# Logs
+*.log
+
+# dotenv
+.env
+
+# Claude Code (local settings only)
+.claude/settings.local.json
+.claude/worktrees/
