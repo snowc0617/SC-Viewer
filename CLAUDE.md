@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v1.1.2（含設置模態框、資源管理）
+- **當前版本**：v1.1.3（含內建漫畫閱讀器）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）
@@ -103,7 +103,7 @@ async def lifespan(app: FastAPI):
 | 檔案 | 角色 | 重要細節 |
 |------|------|----------|
 | `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗；掛載 `/logo` 靜態資源 |
-| `backend/main.py` | API 路由 | 15 個 API 端點（含 cache/clear 與 cache/stats），lifespan 啟動掃描，CORS 開放所有來源 |
+| `backend/main.py` | API 路由 | 17 個 API 端點（含 manga/pages、manga/page、cache/clear、cache/stats），lifespan 啟動掃描，CORS 開放所有來源 |
 | `backend/scanner.py` | 漫畫掃描 | MD5 ID、_safe_print、CoverManager 整合、每資料夾 try/except 保護 |
 | `backend/thumbnail.py` | 縮圖生成 | 400px 寬、JPEG 75% 品質、LANCZOS 重採樣、孤立快取清理 |
 | `backend/covers.py` | 自訂封面 | JSON 持久化、shutil.copy2 複製圖片 |
@@ -235,3 +235,36 @@ pip install -r requirements.txt
 | 所有 DOM 操作加入 null guard | `if (!el) return;` 確保元素不存在時不會拋錯 |
 | `updatePerPage()` 同步化 | 從 async 改為同步函式，`loadManga()` 背景執行無需 await |
 | `beforeunload` 補上 `per_page` | 關閉視窗時一併儲存 per_page 設定 |
+
+## v1.1.3 更新內容（內建漫畫閱讀器）
+
+**日期**：2026-06-09
+
+### 新增功能
+- ✅ 燈箱預覽中新增「📖 閱讀」按鈕，可直接在應用內逐頁瀏覽漫畫
+- ✅ 全新全螢幕漫畫閱讀器介面：
+  - **圖片顯示**：圖片自動適應視窗大小（object-fit: contain），黑色背景沉浸體驗
+  - **導覽控制**：懸浮左右箭頭按鈕、底部分頁控制列（第一頁/上一頁/下一頁/最後一頁）
+  - **點擊翻頁**：畫面左側 30% 區域點擊為上一頁，右側 30% 為下一頁
+  - **頁碼顯示**：底部顯示「目前頁碼 / 總頁數」，頂部顯示當前圖片檔名
+- ✅ 完整鍵盤快捷鍵支援：
+  - `←` / `→`：上一頁 / 下一頁
+  - `Home` / `End`：第一頁 / 最後一頁
+  - `ESC`：關閉閱讀器
+- ✅ 後端新增兩個 API 端點：
+  - `GET /api/manga/{id}/pages`：取得漫畫資料夾內所有圖片列表（依檔名排序）
+  - `GET /api/manga/{id}/page/{index}`：提供指定頁面的原始圖片檔案
+
+### 修改檔案
+| 檔案 | 變更內容 |
+|------|----------|
+| `backend/main.py` | 新增 `get_manga_pages()` (GET /api/manga/{id}/pages) 與 `get_manga_page()` (GET /api/manga/{id}/page/{index}) 端點 |
+| `frontend/index.html` | 燈箱新增「📖 閱讀」按鈕；新增閱讀器模態框 (`#reader`) 含頂部列、圖片區域、導覽按鈕、底部控制列 |
+| `frontend/css/style.css` | 新增閱讀器全域樣式：`.reader`、`.reader-topbar`、`.reader-viewport`、`.reader-nav-zone`、`.reader-nav-btn`、`.reader-bottombar`、`.reader-page-counter` 等 |
+| `frontend/js/app.js` | 新增閱讀器狀態 (`readerManga`, `readerPages`, `readerPageIndex`)；新增 `openReader()` / `closeReader()` / `loadReaderPage()` / `updateReaderUI()` / `readerNavigate()` 函式；新增 DOM 參考與事件綁定；更新鍵盤快捷鍵支援閱讀器 |
+
+### 閱讀器使用方式
+1. 點擊漫畫封面 → 開啟燈箱預覽
+2. 點擊「📖 閱讀」按鈕 → 進入全螢幕閱讀器
+3. 使用鍵盤方向鍵、底部按鈕、或點擊畫面左右側翻頁
+4. 按 ESC 或點擊 ✕ 關閉閱讀器

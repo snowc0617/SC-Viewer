@@ -64,6 +64,19 @@ const state = {
     /** 封面新增對話框狀態 */
     coverUploadManga: null,   // 目前正在新增封面的漫畫資料
     coverUploadFile: null,    // 使用者選擇的封面檔案
+
+    /** 漫畫閱讀器狀態 */
+    readerManga: null,        // 目前正在閱讀的漫畫資料
+    readerPages: [],          // 頁面列表 [{index, filename, size_bytes}, ...]
+    readerPageIndex: 0,       // 目前顯示的頁面索引
+    readerZoom: 1.0,          // 目前縮放倍率（1.0 = 適合螢幕）
+    readerPanX: 0,            // 水平平移偏移（px）
+    readerPanY: 0,            // 垂直平移偏移（px）
+    readerDragging: false,    // 是否正在拖曳平移中
+    readerDragStartX: 0,      // 拖曳起始 X（螢幕座標）
+    readerDragStartY: 0,      // 拖曳起始 Y（螢幕座標）
+    readerPanStartX: 0,       // 拖曳開始時的平移 X
+    readerPanStartY: 0,       // 拖曳開始時的平移 Y
 };
 
 // ==================================================================
@@ -108,9 +121,28 @@ const DOM = {
     lightboxImage: document.getElementById("lightbox-image"),
     lightboxTitle: document.getElementById("lightbox-title"),
     lightboxDetails: document.getElementById("lightbox-details"),
+    lightboxRead: document.getElementById("lightbox-read"),
     lightboxOpenFolder: document.getElementById("lightbox-open-folder"),
     lightboxBookmark: document.getElementById("lightbox-bookmark"),
     lightboxChangeCover: document.getElementById("lightbox-change-cover"),
+
+    // 漫畫閱讀器
+    reader: document.getElementById("reader"),
+    readerClose: document.getElementById("reader-close"),
+    readerTitle: document.getElementById("reader-title"),
+    readerPageInfo: document.getElementById("reader-page-info"),
+    readerImage: document.getElementById("reader-image"),
+    readerViewport: document.getElementById("reader-viewport"),
+    readerPrevBtn: document.getElementById("reader-prev-btn"),
+    readerNextBtn: document.getElementById("reader-next-btn"),
+    readerPrevZone: document.getElementById("reader-prev-zone"),
+    readerNextZone: document.getElementById("reader-next-zone"),
+    readerPageFirst: document.getElementById("reader-page-first"),
+    readerPagePrev: document.getElementById("reader-page-prev"),
+    readerPageNext: document.getElementById("reader-page-next"),
+    readerPageLast: document.getElementById("reader-page-last"),
+    readerPageCounter: document.getElementById("reader-page-counter"),
+    readerZoomBadge: document.getElementById("reader-zoom-badge"),
 
     // 設定對話框
     settingsModal: document.getElementById("settings-modal"),
@@ -927,6 +959,246 @@ async function openMangaFolder(mangaId) {
 }
 
 // ==================================================================
+// 漫畫閱讀器 (Manga Reader) — 內建逐頁瀏覽
+// ==================================================================
+
+/**
+ * 開啟漫畫閱讀器
+ * 從後端取得頁面列表後，以全螢幕模式逐頁瀏覽漫畫圖片
+ * @param {object} manga - 漫畫中繼資料
+ */
+async function openReader(manga) {
+    try {
+        const pagesData = await apiCall(`/manga/${encodeURIComponent(manga.id)}/pages`);
+        if (!pagesData || pagesData.total_pages === 0) {
+            showToast("❌ 此漫畫資料夾內沒有圖片", "error");
+            return;
+        }
+
+        // 儲存閱讀器狀態
+        state.readerManga = manga;
+        state.readerPages = pagesData.pages;
+        state.readerPageIndex = 0;
+
+        // 更新標題
+        DOM.readerTitle.textContent = manga.name;
+
+        // 顯示閱讀器
+        DOM.reader.style.display = "flex";
+        document.body.style.overflow = "hidden";
+
+        // 載入第一頁
+        loadReaderPage(0);
+
+    } catch {
+        showToast("❌ 無法載入漫畫頁面", "error");
+    }
+}
+
+/**
+ * 關閉漫畫閱讀器
+ */
+function closeReader() {
+    DOM.reader.style.display = "none";
+    DOM.readerImage.src = ""; // 釋放圖片資源
+    DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
+    state.readerManga = null;
+    state.readerPages = [];
+    state.readerPageIndex = 0;
+    state.readerZoom = 1.0;
+    state.readerPanX = 0;
+    state.readerPanY = 0;
+    state.readerDragging = false;
+    DOM.readerZoomBadge.style.display = "none";
+    document.body.style.overflow = "";
+}
+
+/**
+ * 載入閱讀器的指定頁面
+ * @param {number} index - 頁面索引（從 0 開始）
+ */
+function loadReaderPage(index) {
+    if (!state.readerManga || state.readerPages.length === 0) return;
+
+    const total = state.readerPages.length;
+    // 邊界檢查
+    if (index < 0 || index >= total) return;
+
+    state.readerPageIndex = index;
+    const page = state.readerPages[index];
+
+    // 重設縮放與平移
+    state.readerZoom = 1.0;
+    state.readerPanX = 0;
+    state.readerPanY = 0;
+    DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
+    DOM.readerZoomBadge.style.display = "none";
+    applyReaderTransform();
+
+    // 顯示載入中
+    DOM.readerImage.classList.add("loading");
+
+    // 設定圖片來源
+    const url = `${API_BASE}/manga/${encodeURIComponent(state.readerManga.id)}/page/${index}`;
+    DOM.readerImage.src = url;
+    DOM.readerImage.alt = `第 ${index + 1} 頁 - ${page.filename}`;
+
+    // 圖片載入完成後移除載入效果
+    DOM.readerImage.onload = () => {
+        DOM.readerImage.classList.remove("loading");
+    };
+    DOM.readerImage.onerror = () => {
+        DOM.readerImage.classList.remove("loading");
+        showToast("❌ 圖片載入失敗", "error");
+    };
+
+    // 更新 UI
+    updateReaderUI();
+}
+
+/**
+ * 更新閱讀器的 UI 控制項（頁碼、按鈕狀態、檔名）
+ */
+function updateReaderUI() {
+    const total = state.readerPages.length;
+    const current = state.readerPageIndex;
+    const page = state.readerPages[current];
+
+    // 頁碼計數器
+    DOM.readerPageCounter.textContent = `${current + 1} / ${total}`;
+
+    // 頁面檔名資訊
+    if (page) {
+        DOM.readerPageInfo.textContent = page.filename;
+    }
+
+    // 第一頁 / 最後一頁按鈕狀態
+    DOM.readerPageFirst.disabled = current <= 0;
+    DOM.readerPagePrev.disabled = current <= 0;
+    DOM.readerPageNext.disabled = current >= total - 1;
+    DOM.readerPageLast.disabled = current >= total - 1;
+
+    // 懸浮導覽按鈕狀態
+    DOM.readerPrevBtn.style.display = current <= 0 ? "none" : "";
+    DOM.readerNextBtn.style.display = current >= total - 1 ? "none" : "";
+
+    // 縮放倍率指示器
+    if (state.readerZoom > 1.01) {
+        DOM.readerZoomBadge.style.display = "";
+        DOM.readerZoomBadge.textContent = `${Math.round(state.readerZoom * 100)}%`;
+    } else {
+        DOM.readerZoomBadge.style.display = "none";
+    }
+}
+
+/**
+ * 閱讀器翻頁
+ * @param {number} direction - 翻頁方向：-1 為上一頁，+1 為下一頁
+ */
+function readerNavigate(direction) {
+    const newIndex = state.readerPageIndex + direction;
+    if (newIndex >= 0 && newIndex < state.readerPages.length) {
+        loadReaderPage(newIndex);
+    }
+}
+
+/**
+ * 將目前的縮放/平移設定套用到圖片元素
+ * 使用 CSS transform 實現高效縮放與平移
+ */
+function applyReaderTransform() {
+    const zoom = state.readerZoom;
+    const px = state.readerPanX;
+    const py = state.readerPanY;
+
+    if (zoom <= 1.01 && Math.abs(px) < 1 && Math.abs(py) < 1) {
+        // 未放大，移除所有 transform
+        DOM.readerImage.style.transform = "";
+        DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
+    } else {
+        DOM.readerImage.style.transform = `scale(${zoom}) translate(${px / zoom}px, ${py / zoom}px)`;
+        DOM.readerImage.classList.add("zoomed");
+    }
+}
+
+/**
+ * 處理閱讀器中的滑鼠滾輪事件 — 縮放
+ * 上滑放大、下滑縮小，最小為 1.0（原始適合螢幕尺寸）
+ */
+function handleReaderWheel(e) {
+    if (DOM.reader.style.display === "none") return;
+
+    e.preventDefault();
+
+    const oldZoom = state.readerZoom;
+
+    // 上滑 (deltaY < 0) → 放大，下滑 → 縮小（每次 15%，細膩平滑）
+    if (e.deltaY < 0) {
+        state.readerZoom = Math.min(5.0, state.readerZoom + 0.15);
+    } else {
+        state.readerZoom = Math.max(1.0, state.readerZoom - 0.15);
+    }
+
+    // 若回到正常尺寸，重設平移
+    if (state.readerZoom <= 1.01) {
+        state.readerZoom = 1.0;
+        state.readerPanX = 0;
+        state.readerPanY = 0;
+    }
+
+    applyReaderTransform();
+    updateReaderUI();
+}
+
+/**
+ * 閱讀器圖片開始拖曳
+ */
+function readerDragStart(e) {
+    if (state.readerZoom <= 1.01) return; // 未放大時不需拖曳
+    e.preventDefault();
+    state.readerDragging = true;
+    state.readerDragStartX = e.clientX;
+    state.readerDragStartY = e.clientY;
+    state.readerPanStartX = state.readerPanX;
+    state.readerPanStartY = state.readerPanY;
+    DOM.readerImage.classList.add("dragging", "no-transition");
+}
+
+/**
+ * 閱讀器圖片拖曳中
+ */
+function readerDragMove(e) {
+    if (!state.readerDragging) return;
+    e.preventDefault();
+
+    const dx = e.clientX - state.readerDragStartX;
+    const dy = e.clientY - state.readerDragStartY;
+
+    state.readerPanX = state.readerPanStartX + dx;
+    state.readerPanY = state.readerPanStartY + dy;
+
+    applyReaderTransform();
+}
+
+/**
+ * 閱讀器圖片停止拖曳
+ */
+function readerDragEnd(e) {
+    if (!state.readerDragging) return;
+    state.readerDragging = false;
+    DOM.readerImage.classList.remove("dragging", "no-transition");
+}
+
+/** 判斷滑鼠事件是否在導覽區域（左/右 15%），用於區分點擊翻頁與拖曳 */
+function isClickInNavZone(e) {
+    if (state.readerZoom > 1.01) return false; // 放大時不使用導覽區域
+    const rect = DOM.readerViewport.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const ratio = relX / rect.width;
+    return ratio < 0.3 || ratio > 0.7;
+}
+
+// ==================================================================
 // 操作：重新掃描 (Rescan)
 // ==================================================================
 
@@ -1228,6 +1500,15 @@ function bindEvents() {
     // --- 燈箱 ---
     DOM.lightboxClose.addEventListener("click", closeLightbox);
     DOM.lightboxBackdrop.addEventListener("click", closeLightbox);
+    DOM.lightboxRead.addEventListener("click", () => {
+        if (state.lightboxManga) {
+            const manga = state.lightboxManga;
+            closeLightbox();
+            setTimeout(() => {
+                openReader(manga);
+            }, 150);
+        }
+    });
     DOM.lightboxOpenFolder.addEventListener("click", () => {
         if (state.lightboxManga) {
             openMangaFolder(state.lightboxManga.id);
@@ -1253,6 +1534,43 @@ function bindEvents() {
             setTimeout(() => {
                 openCoverUploadModal(manga);
             }, 150);
+        }
+    });
+
+    // --- 漫畫閱讀器 ---
+    DOM.readerClose.addEventListener("click", closeReader);
+    DOM.readerPrevBtn.addEventListener("click", () => readerNavigate(-1));
+    DOM.readerNextBtn.addEventListener("click", () => readerNavigate(1));
+    DOM.readerPrevZone.addEventListener("click", (e) => {
+        if (state.readerZoom <= 1.01) readerNavigate(-1);
+    });
+    DOM.readerNextZone.addEventListener("click", (e) => {
+        if (state.readerZoom <= 1.01) readerNavigate(1);
+    });
+    DOM.readerPageFirst.addEventListener("click", () => loadReaderPage(0));
+    DOM.readerPagePrev.addEventListener("click", () => readerNavigate(-1));
+    DOM.readerPageNext.addEventListener("click", () => readerNavigate(1));
+    DOM.readerPageLast.addEventListener("click", () => {
+        loadReaderPage(state.readerPages.length - 1);
+    });
+
+    // 放大/縮小（滑鼠滾輪）
+    DOM.readerViewport.addEventListener("wheel", handleReaderWheel, { passive: false });
+
+    // 拖曳平移（放大後）
+    DOM.readerImage.addEventListener("mousedown", readerDragStart);
+    DOM.readerViewport.addEventListener("mousemove", readerDragMove);
+    DOM.readerViewport.addEventListener("mouseup", readerDragEnd);
+    DOM.readerViewport.addEventListener("mouseleave", readerDragEnd);
+
+    // 雙擊重設縮放
+    DOM.readerImage.addEventListener("dblclick", () => {
+        if (state.readerZoom > 1.01) {
+            state.readerZoom = 1.0;
+            state.readerPanX = 0;
+            state.readerPanY = 0;
+            applyReaderTransform();
+            updateReaderUI();
         }
     });
 
@@ -1310,7 +1628,12 @@ function handleKeyboardShortcuts(e) {
 
     switch (e.key) {
         case "Escape":
-            // ESC：關閉燈箱或封面新增對話框
+            // ESC：依優先順序關閉閱讀器、燈箱、封面新增對話框、設定對話框
+            if (DOM.reader.style.display !== "none") {
+                e.preventDefault();
+                closeReader();
+                break;
+            }
             if (DOM.lightbox.style.display !== "none") {
                 closeLightbox();
             }
@@ -1323,18 +1646,46 @@ function handleKeyboardShortcuts(e) {
             break;
 
         case "ArrowLeft":
-            // ←：上一頁（焦點不在輸入框時）
-            if (!isInput && state.page > 1) {
+            // ←：閱讀器中翻頁，否則切換分頁（焦點不在輸入框時）
+            if (DOM.reader.style.display !== "none") {
+                e.preventDefault();
+                readerNavigate(-1);
+            } else if (!isInput && state.page > 1) {
                 e.preventDefault();
                 goToPage(state.page - 1);
             }
             break;
 
         case "ArrowRight":
-            // →：下一頁（焦點不在輸入框時）
-            if (!isInput && state.page < state.totalPages) {
+            // →：閱讀器中翻頁，否則切換分頁（焦點不在輸入框時）
+            if (DOM.reader.style.display !== "none") {
+                e.preventDefault();
+                readerNavigate(1);
+            } else if (!isInput && state.page < state.totalPages) {
                 e.preventDefault();
                 goToPage(state.page + 1);
+            }
+            break;
+
+        case "Home":
+            // Home：閱讀器中跳第一頁，否則跳第一頁
+            if (DOM.reader.style.display !== "none") {
+                e.preventDefault();
+                loadReaderPage(0);
+            } else if (!isInput) {
+                e.preventDefault();
+                goToPage(1);
+            }
+            break;
+
+        case "End":
+            // End：閱讀器中跳最後一頁，否則跳最後一頁
+            if (DOM.reader.style.display !== "none") {
+                e.preventDefault();
+                loadReaderPage(state.readerPages.length - 1);
+            } else if (!isInput) {
+                e.preventDefault();
+                goToPage(state.totalPages);
             }
             break;
 

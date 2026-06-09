@@ -469,6 +469,102 @@ async def update_settings(updates: dict):
 
 
 # ------------------------------------------------------------------
+# 漫畫閱讀器 — 取得漫畫資料夾內的所有圖片頁面
+# ------------------------------------------------------------------
+@app.get("/api/manga/{manga_id}/pages")
+async def get_manga_pages(manga_id: str):
+    """
+    回傳指定漫畫資料夾內所有圖片檔案的資訊，
+    供前端閱讀器依序顯示每一頁。
+    """
+    # 尋找對應漫畫
+    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
+    if not manga:
+        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
+
+    folder_path = Path(manga["full_path"])
+    if not folder_path.is_dir():
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+
+    # 收集所有圖片檔案（依檔名字母排序）
+    img_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+    images = sorted(
+        [
+            f for f in folder_path.iterdir()
+            if f.is_file() and f.suffix.lower() in img_exts
+        ],
+        key=lambda f: f.name.lower(),
+    )
+
+    return {
+        "manga_id": manga_id,
+        "manga_name": manga["name"],
+        "total_pages": len(images),
+        "pages": [
+            {
+                "index": i,
+                "filename": img.name,
+                "size_bytes": img.stat().st_size,
+            }
+            for i, img in enumerate(images)
+        ],
+    }
+
+
+@app.get("/api/manga/{manga_id}/page/{page_index}")
+async def get_manga_page(manga_id: str, page_index: int):
+    """
+    回傳漫畫的指定頁面圖片（原始檔案）。
+    page_index 從 0 開始，對應 get_manga_pages 回傳的 index。
+    """
+    # 尋找對應漫畫
+    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
+    if not manga:
+        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
+
+    folder_path = Path(manga["full_path"])
+    if not folder_path.is_dir():
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+
+    # 重新排序取得目標檔案
+    img_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+    images = sorted(
+        [
+            f for f in folder_path.iterdir()
+            if f.is_file() and f.suffix.lower() in img_exts
+        ],
+        key=lambda f: f.name.lower(),
+    )
+
+    if page_index < 0 or page_index >= len(images):
+        raise HTTPException(status_code=404, detail="頁碼超出範圍")
+
+    img_path = images[page_index]
+    ext = img_path.suffix.lower()
+
+    # 根據副檔名決定 MIME 類型
+    mime_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".bmp": "image/bmp",
+        ".gif": "image/gif",
+    }
+    media_type = mime_map.get(ext, "image/jpeg")
+
+    return FileResponse(
+        path=str(img_path),
+        media_type=media_type,
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "X-Page-Index": str(page_index),
+            "X-Page-Filename": img_path.name,
+        },
+    )
+
+
+# ------------------------------------------------------------------
 # 快取管理
 # ------------------------------------------------------------------
 @app.post("/api/cache/clear")
