@@ -138,6 +138,7 @@
         <div id="reader-topbar" class="reader-topbar">
             <button id="reader-close" class="reader-close-btn" title="關閉閱讀器 (ESC)">✕</button>
             <span id="reader-title" class="reader-manga-title"></span>
+            <button id="reader-mode-toggle" class="reader-mode-btn" title="切換閱讀模式">📄 翻頁</button>
             <span id="reader-page-info" class="reader-page-info"></span>
             <span id="reader-zoom-badge" class="reader-zoom-badge" style="display: none;"></span>
             <span class="reader-spacer"></span>
@@ -147,22 +148,28 @@
         <div id="reader-viewport" class="reader-viewport">
             <img id="reader-image" class="reader-image" src="" alt="漫畫頁面">
 
-            <!-- 左右側點擊區域 -->
+            <!-- 長條模式容器 -->
+            <div id="reader-strip" class="reader-strip" style="display: none;"></div>
+
+            <!-- 左右側點擊區域（僅翻頁模式） -->
             <div id="reader-prev-zone" class="reader-nav-zone reader-prev-zone" title="上一頁 (點擊左側)"></div>
             <div id="reader-next-zone" class="reader-nav-zone reader-next-zone" title="下一頁 (點擊右側)"></div>
 
-            <!-- 導覽按鈕 -->
+            <!-- 導覽按鈕（僅翻頁模式） -->
             <button id="reader-prev-btn" class="reader-nav-btn reader-prev-btn" title="上一頁 (←)">◀</button>
             <button id="reader-next-btn" class="reader-nav-btn reader-next-btn" title="下一頁 (→)">▶</button>
         </div>
 
         <!-- 底部控制列 -->
         <div id="reader-bottombar" class="reader-bottombar">
-            <button id="reader-page-first" class="reader-ctrl-btn" title="第一頁 (Home)">⏮</button>
-            <button id="reader-page-prev" class="reader-ctrl-btn" title="上一頁 (←)">◀</button>
-            <span id="reader-page-counter" class="reader-page-counter">0 / 0</span>
-            <button id="reader-page-next" class="reader-ctrl-btn" title="下一頁 (→)">▶</button>
-            <button id="reader-page-last" class="reader-ctrl-btn" title="最後一頁 (End)">⏭</button>
+            <div id="reader-page-nav" class="reader-page-nav">
+                <button id="reader-page-first" class="reader-ctrl-btn" title="第一頁 (Home)">⏮</button>
+                <button id="reader-page-prev" class="reader-ctrl-btn" title="上一頁 (←)">◀</button>
+                <span id="reader-page-counter" class="reader-page-counter">0 / 0</span>
+                <button id="reader-page-next" class="reader-ctrl-btn" title="下一頁 (→)">▶</button>
+                <button id="reader-page-last" class="reader-ctrl-btn" title="最後一頁 (End)">⏭</button>
+            </div>
+            <span id="reader-scroll-indicator" class="reader-scroll-indicator" style="display: none;"></span>
         </div>
     </div>
 

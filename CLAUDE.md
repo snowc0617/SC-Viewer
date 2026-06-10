@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v1.1.3（含內建漫畫閱讀器）
+- **當前版本**：v1.1.4（含長條式閱讀模式）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）
@@ -268,3 +268,39 @@ pip install -r requirements.txt
 2. 點擊「📖 閱讀」按鈕 → 進入全螢幕閱讀器
 3. 使用鍵盤方向鍵、底部按鈕、或點擊畫面左右側翻頁
 4. 按 ESC 或點擊 ✕ 關閉閱讀器
+
+## v1.1.4 更新內容（長條式閱讀模式）
+
+**日期**：2026-06-10
+
+### 新增功能
+- ✅ 閱讀器新增兩種閱讀模式，可隨時切換：
+  - **翻頁式 (📄)**：原有模式，一次顯示一頁，左右翻頁
+  - **長條式 (📜)**：所有頁面垂直排列，滾輪自然捲動瀏覽
+- ✅ 頂部工具列新增模式切換按鈕，一鍵在兩種模式間切換
+- ✅ 長條模式特色：
+  - **自然捲動**：滑鼠滾輪直接捲動頁面（不需按 Ctrl）
+  - **延遲載入**：使用 Intersection Observer，只載入可見區域附近的圖片，節省記憶體
+  - **Ctrl+滾輪縮放**：按住 Ctrl 搭配滾輪仍可縮放圖片
+  - **進度指示器**：底部顯示目前捲動到的頁碼位置
+  - **鍵盤支援**：← → 上下捲動 300px、Home/End 跳到頂端/底部
+  - **雙擊重設**：雙擊圖片恢復原始大小
+- ✅ 翻頁模式不受影響，所有原有功能（縮放、拖曳、翻頁）完整保留
+
+### 修改檔案
+| 檔案 | 變更內容 |
+|------|----------|
+| `frontend/index.html` | 新增模式切換按鈕 (`#reader-mode-toggle`)；新增長條容器 (`#reader-strip`)；底欄新增捲動進度指示器 (`#reader-scroll-indicator`)；頁碼導覽區加上包裝 (`#reader-page-nav`) |
+| `frontend/css/style.css` | 新增 `.reader-mode-btn`、`.reader-strip`、`.reader-strip-img`、`.reader-strip-placeholder`、`.reader-viewport.scroll-mode`、`.reader-page-nav`、`.reader-scroll-indicator` 樣式 |
+| `frontend/js/app.js` | 新增 `readerMode` 狀態；新增 `applyReaderMode()`、`toggleReaderMode()`、`buildScrollStrip()`、`applyScrollZoom()`、`updateScrollIndicator()` 函式；更新 `openReader()`、`closeReader()`、`handleReaderWheel()`、鍵盤快捷鍵；新增模式切換與捲動事件綁定 |
+| `CLAUDE.md` | 更新版本號與 v1.1.4 更新內容 |
+
+### 閱讀器操作方式
+| 操作 | 翻頁模式 | 長條模式 |
+|------|----------|----------|
+| 滾輪 | 縮放 | 捲動（Ctrl+滾輪 = 縮放） |
+| ← → | 翻頁 | 上下捲動 300px |
+| Home / End | 第一頁 / 最後頁 | 捲到頂 / 捲到底 |
+| 點擊左/右側 | 翻頁 | 無作用（自然捲動） |
+| 雙擊圖片 | 重設縮放 | 重設縮放 |
+| ESC | 關閉閱讀器 | 關閉閱讀器 |

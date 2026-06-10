@@ -69,6 +69,7 @@ const state = {
     readerManga: null,        // 目前正在閱讀的漫畫資料
     readerPages: [],          // 頁面列表 [{index, filename, size_bytes}, ...]
     readerPageIndex: 0,       // 目前顯示的頁面索引
+    readerMode: "page",       // 閱讀模式："page" = 翻頁式，"scroll" = 長條式
     readerZoom: 1.0,          // 目前縮放倍率（1.0 = 適合螢幕）
     readerPanX: 0,            // 水平平移偏移（px）
     readerPanY: 0,            // 垂直平移偏移（px）
@@ -143,6 +144,10 @@ const DOM = {
     readerPageLast: document.getElementById("reader-page-last"),
     readerPageCounter: document.getElementById("reader-page-counter"),
     readerZoomBadge: document.getElementById("reader-zoom-badge"),
+    readerModeToggle: document.getElementById("reader-mode-toggle"),
+    readerStrip: document.getElementById("reader-strip"),
+    readerPageNav: document.getElementById("reader-page-nav"),
+    readerScrollIndicator: document.getElementById("reader-scroll-indicator"),
 
     // 設定對話框
     settingsModal: document.getElementById("settings-modal"),
@@ -987,8 +992,8 @@ async function openReader(manga) {
         DOM.reader.style.display = "flex";
         document.body.style.overflow = "hidden";
 
-        // 載入第一頁
-        loadReaderPage(0);
+        // 根據目前模式初始化
+        applyReaderMode();
 
     } catch {
         showToast("❌ 無法載入漫畫頁面", "error");
@@ -1000,8 +1005,15 @@ async function openReader(manga) {
  */
 function closeReader() {
     DOM.reader.style.display = "none";
-    DOM.readerImage.src = ""; // 釋放圖片資源
+    // 長條模式清理
+    DOM.readerStrip.innerHTML = "";
+    DOM.readerStrip.style.display = "none";
+    DOM.readerViewport.classList.remove("scroll-mode");
+    // 翻頁模式清理
+    DOM.readerImage.src = "";
+    DOM.readerImage.style.display = "";
     DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
+    // 狀態重設
     state.readerManga = null;
     state.readerPages = [];
     state.readerPageIndex = 0;
@@ -1010,6 +1022,7 @@ function closeReader() {
     state.readerPanY = 0;
     state.readerDragging = false;
     DOM.readerZoomBadge.style.display = "none";
+    DOM.readerScrollIndicator.style.display = "none";
     document.body.style.overflow = "";
 }
 
@@ -1102,6 +1115,194 @@ function readerNavigate(direction) {
     }
 }
 
+// ==================================================================
+// 閱讀模式切換 (Page ⇄ Scroll)
+// ==================================================================
+
+/**
+ * 套用目前的閱讀模式（翻頁式或長條式）
+ * 在開啟閱讀器與切換模式時呼叫
+ */
+function applyReaderMode() {
+    const isScroll = state.readerMode === "scroll";
+
+    if (isScroll) {
+        // --- 長條模式 ---
+        DOM.readerViewport.classList.add("scroll-mode");
+        DOM.readerImage.style.display = "none";
+        DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
+        DOM.readerStrip.style.display = "";
+        DOM.readerPrevZone.style.display = "none";
+        DOM.readerNextZone.style.display = "none";
+        DOM.readerPrevBtn.style.display = "none";
+        DOM.readerNextBtn.style.display = "none";
+        DOM.readerPageNav.style.display = "none";
+        DOM.readerScrollIndicator.style.display = "";
+        DOM.readerModeToggle.textContent = "📜 長條";
+        DOM.readerPageInfo.textContent = "";
+
+        // 重設縮放狀態
+        state.readerZoom = 1.0;
+        state.readerPanX = 0;
+        state.readerPanY = 0;
+        DOM.readerZoomBadge.style.display = "none";
+
+        // 建構長條內容，然後強制回到頂端
+        buildScrollStrip();
+        DOM.readerViewport.scrollTop = 0;
+    } else {
+        // --- 翻頁模式 ---
+        DOM.readerViewport.classList.remove("scroll-mode");
+        DOM.readerStrip.innerHTML = "";
+        DOM.readerStrip.style.display = "none";
+        DOM.readerImage.style.display = "";
+        DOM.readerPrevZone.style.display = "";
+        DOM.readerNextZone.style.display = "";
+        DOM.readerPrevBtn.style.display = "";
+        DOM.readerNextBtn.style.display = "";
+        DOM.readerPageNav.style.display = "";
+        DOM.readerScrollIndicator.style.display = "none";
+        DOM.readerModeToggle.textContent = "📄 翻頁";
+
+        // 重設縮放狀態
+        state.readerZoom = 1.0;
+        state.readerPanX = 0;
+        state.readerPanY = 0;
+        DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
+        DOM.readerZoomBadge.style.display = "none";
+        DOM.readerImage.style.transform = "";
+
+        // 載入目前頁面
+        loadReaderPage(state.readerPageIndex);
+    }
+}
+
+/**
+ * 切換閱讀模式（翻頁式 ⇄ 長條式）
+ */
+function toggleReaderMode() {
+    if (!state.readerManga) return;
+
+    state.readerMode = state.readerMode === "page" ? "scroll" : "page";
+    applyReaderMode();
+
+    const modeName = state.readerMode === "scroll" ? "長條式" : "翻頁式";
+    showToast(`📖 已切換為${modeName}閱讀`, "info");
+}
+
+/**
+ * 建構長條模式的圖片內容
+ * 使用 Intersection Observer 延遲載入圖片以節省記憶體
+ */
+function buildScrollStrip() {
+    const strip = DOM.readerStrip;
+    strip.innerHTML = "";
+
+    if (state.readerPages.length === 0) return;
+
+    const total = state.readerPages.length;
+
+    // 建立每頁的容器（wrapper 包住 placeholder + img）
+    // wrapper 提供 aspect-ratio 佔位高度，確保 IntersectionObserver 能正確偵測
+    const pageWrappers = [];
+    state.readerPages.forEach((page, i) => {
+        const wrapper = document.createElement("div");
+        wrapper.className = "reader-strip-wrapper";
+        wrapper.setAttribute("data-page-index", i);
+
+        // 佔位圖示
+        const placeholder = document.createElement("div");
+        placeholder.className = "reader-strip-placeholder";
+        placeholder.textContent = "📖";
+
+        // 實際圖片元素 — 初始隱藏，載入後才顯示
+        const img = document.createElement("img");
+        img.className = "reader-strip-img";
+        img.alt = `${i + 1} / ${total} — ${page.filename}`;
+        img.setAttribute("data-src", `${API_BASE}/manga/${encodeURIComponent(state.readerManga.id)}/page/${i}`);
+        img.style.display = "none";
+
+        img.onload = () => {
+            placeholder.style.display = "none";
+            img.style.display = "block";
+            // 圖片載入後移除 aspect-ratio，讓容器自然貼合圖片高度
+            wrapper.style.aspectRatio = "";
+            wrapper.style.background = "none";
+        };
+        img.onerror = () => {
+            placeholder.textContent = "❌";
+        };
+
+        wrapper.appendChild(placeholder);
+        wrapper.appendChild(img);
+        strip.appendChild(wrapper);
+        pageWrappers.push(wrapper);
+    });
+
+    // 前 5 頁立即載入（不依賴 IntersectionObserver），確保第一頁一定出現
+    const EAGER_COUNT = Math.min(5, pageWrappers.length);
+    for (let i = 0; i < EAGER_COUNT; i++) {
+        const img = pageWrappers[i].querySelector("img[data-src]");
+        if (img) {
+            img.src = img.getAttribute("data-src");
+            img.removeAttribute("data-src");
+        }
+    }
+
+    // Intersection Observer 延遲載入剩餘頁面
+    const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const wrapper = entry.target;
+            const img = wrapper.querySelector("img[data-src]");
+            if (!img) return;
+
+            const src = img.getAttribute("data-src");
+            if (!src) return;
+
+            img.src = src;
+            img.removeAttribute("data-src");
+            observer.unobserve(wrapper);
+        });
+    }, {
+        root: DOM.readerViewport,
+        rootMargin: "800px",  // 提前 800px 預載，捲動更流暢
+        threshold: 0.01,
+    });
+
+    // 只觀察第 6 頁以後的 wrapper（前 5 頁已 eager-load）
+    for (let i = EAGER_COUNT; i < pageWrappers.length; i++) {
+        observer.observe(pageWrappers[i]);
+    }
+
+    // 初始化進度
+    updateScrollIndicator();
+}
+
+/**
+ * 更新長條模式的捲動進度指示器
+ */
+function updateScrollIndicator() {
+    const vp = DOM.readerViewport;
+    if (!vp || state.readerMode !== "scroll") return;
+
+    const scrollTop = vp.scrollTop;
+    const scrollHeight = vp.scrollHeight - vp.clientHeight;
+
+    if (scrollHeight <= 0) {
+        DOM.readerScrollIndicator.textContent = "1 / 1";
+        return;
+    }
+
+    const ratio = Math.min(1, Math.max(0, scrollTop / scrollHeight));
+
+    // 估算目前看到的頁碼
+    const total = state.readerPages.length;
+    const estimatedPage = Math.max(1, Math.min(total, Math.round(ratio * (total - 1)) + 1));
+
+    DOM.readerScrollIndicator.textContent = `${estimatedPage} / ${total} 頁`;
+}
+
 /**
  * 將目前的縮放/平移設定套用到圖片元素
  * 使用 CSS transform 實現高效縮放與平移
@@ -1128,6 +1329,26 @@ function applyReaderTransform() {
 function handleReaderWheel(e) {
     if (DOM.reader.style.display === "none") return;
 
+    // 長條模式：自然捲動，Ctrl+滾輪才縮放
+    if (state.readerMode === "scroll") {
+        if (e.ctrlKey) {
+            e.preventDefault();
+            if (e.deltaY < 0) {
+                state.readerZoom = Math.min(5.0, state.readerZoom + 0.15);
+            } else {
+                state.readerZoom = Math.max(1.0, state.readerZoom - 0.15);
+            }
+            if (state.readerZoom <= 1.01) {
+                state.readerZoom = 1.0;
+            }
+            applyScrollZoom();
+            updateReaderUI();
+        }
+        // 不攔截，讓瀏覽器自然捲動
+        return;
+    }
+
+    // 翻頁模式：滾輪縮放
     e.preventDefault();
 
     const oldZoom = state.readerZoom;
@@ -1187,6 +1408,18 @@ function readerDragEnd(e) {
     if (!state.readerDragging) return;
     state.readerDragging = false;
     DOM.readerImage.classList.remove("dragging", "no-transition");
+}
+
+/**
+ * 在長條模式中套用縮放（Ctrl+滾輪）
+ */
+function applyScrollZoom() {
+    if (state.readerZoom <= 1.01) {
+        DOM.readerStrip.style.transform = "";
+    } else {
+        DOM.readerStrip.style.transform = `scale(${state.readerZoom})`;
+        DOM.readerStrip.style.transformOrigin = "top center";
+    }
 }
 
 /** 判斷滑鼠事件是否在導覽區域（左/右 15%），用於區分點擊翻頁與拖曳 */
@@ -1563,13 +1796,32 @@ function bindEvents() {
     DOM.readerViewport.addEventListener("mouseup", readerDragEnd);
     DOM.readerViewport.addEventListener("mouseleave", readerDragEnd);
 
-    // 雙擊重設縮放
+    // 模式切換
+    DOM.readerModeToggle.addEventListener("click", toggleReaderMode);
+
+    // 長條模式 — 捲動進度更新
+    DOM.readerViewport.addEventListener("scroll", () => {
+        if (state.readerMode === "scroll") {
+            updateScrollIndicator();
+        }
+    });
+
+    // 雙擊重設縮放（翻頁模式）
     DOM.readerImage.addEventListener("dblclick", () => {
-        if (state.readerZoom > 1.01) {
+        if (state.readerMode === "page" && state.readerZoom > 1.01) {
             state.readerZoom = 1.0;
             state.readerPanX = 0;
             state.readerPanY = 0;
             applyReaderTransform();
+            updateReaderUI();
+        }
+    });
+
+    // 雙擊重設縮放（長條模式）
+    DOM.readerStrip.addEventListener("dblclick", () => {
+        if (state.readerMode === "scroll" && state.readerZoom > 1.01) {
+            state.readerZoom = 1.0;
+            applyScrollZoom();
             updateReaderUI();
         }
     });
@@ -1646,10 +1898,14 @@ function handleKeyboardShortcuts(e) {
             break;
 
         case "ArrowLeft":
-            // ←：閱讀器中翻頁，否則切換分頁（焦點不在輸入框時）
+            // ←：閱讀器（翻頁模式→翻頁；長條模式→上捲），否則切換分頁
             if (DOM.reader.style.display !== "none") {
                 e.preventDefault();
-                readerNavigate(-1);
+                if (state.readerMode === "scroll") {
+                    DOM.readerViewport.scrollBy({ top: -300, behavior: "smooth" });
+                } else {
+                    readerNavigate(-1);
+                }
             } else if (!isInput && state.page > 1) {
                 e.preventDefault();
                 goToPage(state.page - 1);
@@ -1657,10 +1913,14 @@ function handleKeyboardShortcuts(e) {
             break;
 
         case "ArrowRight":
-            // →：閱讀器中翻頁，否則切換分頁（焦點不在輸入框時）
+            // →：閱讀器（翻頁模式→翻頁；長條模式→下捲），否則切換分頁
             if (DOM.reader.style.display !== "none") {
                 e.preventDefault();
-                readerNavigate(1);
+                if (state.readerMode === "scroll") {
+                    DOM.readerViewport.scrollBy({ top: 300, behavior: "smooth" });
+                } else {
+                    readerNavigate(1);
+                }
             } else if (!isInput && state.page < state.totalPages) {
                 e.preventDefault();
                 goToPage(state.page + 1);
@@ -1668,10 +1928,14 @@ function handleKeyboardShortcuts(e) {
             break;
 
         case "Home":
-            // Home：閱讀器中跳第一頁，否則跳第一頁
+            // Home：閱讀器（翻頁→第一頁；長條→捲到頂），否則第一頁
             if (DOM.reader.style.display !== "none") {
                 e.preventDefault();
-                loadReaderPage(0);
+                if (state.readerMode === "scroll") {
+                    DOM.readerViewport.scrollTo({ top: 0, behavior: "smooth" });
+                } else {
+                    loadReaderPage(0);
+                }
             } else if (!isInput) {
                 e.preventDefault();
                 goToPage(1);
@@ -1679,10 +1943,14 @@ function handleKeyboardShortcuts(e) {
             break;
 
         case "End":
-            // End：閱讀器中跳最後一頁，否則跳最後一頁
+            // End：閱讀器（翻頁→最後一頁；長條→捲到底），否則最後一頁
             if (DOM.reader.style.display !== "none") {
                 e.preventDefault();
-                loadReaderPage(state.readerPages.length - 1);
+                if (state.readerMode === "scroll") {
+                    DOM.readerViewport.scrollTo({ top: DOM.readerViewport.scrollHeight, behavior: "smooth" });
+                } else {
+                    loadReaderPage(state.readerPages.length - 1);
+                }
             } else if (!isInput) {
                 e.preventDefault();
                 goToPage(state.totalPages);

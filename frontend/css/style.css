@@ -1223,6 +1223,85 @@ body {
     border-radius: 4px;
 }
 
+/* 模式切換按鈕 */
+.reader-mode-btn {
+    padding: 4px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+    font-size: 0.8rem;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.reader-mode-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.5);
+}
+
+/* 底部頁碼導覽容器 */
+.reader-page-nav {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+/* 長條模式 — 捲動視窗 */
+.reader-viewport.scroll-mode {
+    overflow-y: auto;
+    overflow-x: hidden;
+    align-items: flex-start;    /* 必須覆蓋父層的 center，否則長條頂端會被裁切 */
+    justify-content: flex-start;
+}
+
+/* 長條模式圖片容器 */
+.reader-strip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    min-height: 100%;
+    padding: 4px 0;
+}
+
+.reader-strip-img {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    display: block;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+/* 長條模式每頁的容器 — 提供佔位高度，供 IntersectionObserver 正確定位 */
+.reader-strip-wrapper {
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    position: relative;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.reader-strip-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.3);
+    font-size: 2rem;
+    pointer-events: none;
+}
+
+/* 長條模式進度指示器 */
+.reader-scroll-indicator {
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.6);
+    user-select: none;
+}
+
 /* 左右導覽點擊區域 */
 .reader-nav-zone {
     position: absolute;
