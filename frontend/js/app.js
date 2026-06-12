@@ -96,6 +96,7 @@ const DOM = {
     btnBookmarkFilter: document.getElementById("btn-bookmark-filter"),
     bookmarkFilterIcon: document.getElementById("bookmark-filter-icon"),
     btnRescan: document.getElementById("btn-rescan"),
+    btnChangeFolder: document.getElementById("btn-change-folder"),
     btnSettings: document.getElementById("btn-settings"),
     themeSelect: document.getElementById("theme-select"),
 
@@ -189,10 +190,16 @@ const DOM = {
 async function apiCall(endpoint, options = {}) {
     const url = `${API_BASE}${endpoint}`;
     try {
-        const response = await fetch(url, {
-            headers: { "Content-Type": "application/json" },
-            ...options,
-        });
+        const fetchOptions = { ...options };
+        if (!fetchOptions.headers) {
+            fetchOptions.headers = {};
+        }
+        // 只有攜帶 JSON body 時才設定 Content-Type，
+        // 避免無 body 的 POST/PUT 觸發不必要的 CORS preflight
+        if (fetchOptions.body && !fetchOptions.headers["Content-Type"]) {
+            fetchOptions.headers["Content-Type"] = "application/json";
+        }
+        const response = await fetch(url, fetchOptions);
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
@@ -410,7 +417,20 @@ function createMangaCard(manga, index) {
 
     const fileCount = document.createElement("span");
     fileCount.className = "card-file-count";
-    fileCount.textContent = `🖼 ${manga.file_count || 0}`;
+
+    // 壓縮檔顯示 📦 圖示，資料夾顯示 🖼
+    if (manga.type === "archive") {
+        fileCount.textContent = `📦 ${manga.file_count || 0}`;
+        // 壓縮檔徽章
+        const archiveBadge = document.createElement("span");
+        archiveBadge.className = "card-archive-badge";
+        archiveBadge.textContent = manga.relative_path
+            ? manga.relative_path.split(".").pop().toUpperCase()
+            : "ARCHIVE";
+        meta.appendChild(archiveBadge);
+    } else {
+        fileCount.textContent = `🖼 ${manga.file_count || 0}`;
+    }
 
     meta.appendChild(fileCount);
     cardInfo.appendChild(title);
@@ -662,7 +682,17 @@ function openLightbox(manga) {
     // 設定圖片（使用原始尺寸縮圖，非快取縮圖的較大版本）
     DOM.lightboxImage.src = `${API_BASE}/thumbnail/${encodeURIComponent(manga.id)}`;
     DOM.lightboxTitle.textContent = manga.name;
-    DOM.lightboxDetails.textContent = `📁 ${manga.relative_path || manga.name} ｜ 🖼 ${manga.file_count || 0} 張圖片`;
+
+    // 根據類型顯示不同圖示與資訊
+    const isArchive = manga.type === "archive";
+    const typeIcon = isArchive ? "📦" : "📁";
+    const typeLabel = isArchive
+        ? `${manga.relative_path || manga.name}（壓縮檔）`
+        : (manga.relative_path || manga.name);
+    DOM.lightboxDetails.textContent = `${typeIcon} ${typeLabel} ｜ 🖼 ${manga.file_count || 0} 張圖片`;
+
+    // 更新「開啟」按鈕文字
+    DOM.lightboxOpenFolder.textContent = isArchive ? "📦 開啟壓縮檔" : "📂 開啟資料夾";
 
     updateLightboxBookmarkButton();
 
@@ -956,8 +986,17 @@ async function confirmCoverUpload() {
  */
 async function openMangaFolder(mangaId) {
     try {
+        // 判斷是否為壓縮檔
+        const manga = state.lightboxManga || null;
+        const isArchive = manga && manga.type === "archive";
+
         await apiCall(`/open/${encodeURIComponent(mangaId)}`, { method: "POST" });
-        showToast("📂 已在檔案總管中開啟", "success");
+
+        if (isArchive) {
+            showToast("📦 已使用預設程式開啟壓縮檔", "success");
+        } else {
+            showToast("📂 已在檔案總管中開啟", "success");
+        }
     } catch {
         // apiCall 已顯示錯誤提示
     }
@@ -1008,6 +1047,7 @@ function closeReader() {
     // 長條模式清理
     DOM.readerStrip.innerHTML = "";
     DOM.readerStrip.style.display = "none";
+    DOM.readerStrip.style.cursor = "";
     DOM.readerViewport.classList.remove("scroll-mode");
     // 翻頁模式清理
     DOM.readerImage.src = "";
@@ -1095,8 +1135,8 @@ function updateReaderUI() {
     DOM.readerPrevBtn.style.display = current <= 0 ? "none" : "";
     DOM.readerNextBtn.style.display = current >= total - 1 ? "none" : "";
 
-    // 縮放倍率指示器
-    if (state.readerZoom > 1.01) {
+    // 縮放倍率指示器（長條模式顯示任何非 100% 的倍率）
+    if (Math.abs(state.readerZoom - 1.0) > 0.01) {
         DOM.readerZoomBadge.style.display = "";
         DOM.readerZoomBadge.textContent = `${Math.round(state.readerZoom * 100)}%`;
     } else {
@@ -1197,6 +1237,7 @@ function toggleReaderMode() {
 function buildScrollStrip() {
     const strip = DOM.readerStrip;
     strip.innerHTML = "";
+    strip.style.alignItems = "center";  // 預設置中，縮放時由 applyScrollZoom 動態調整
 
     if (state.readerPages.length === 0) return;
 
@@ -1228,6 +1269,13 @@ function buildScrollStrip() {
             // 圖片載入後移除 aspect-ratio，讓容器自然貼合圖片高度
             wrapper.style.aspectRatio = "";
             wrapper.style.background = "none";
+            // 若目前處於縮放狀態，將縮放套用到新載入的 wrapper + 圖片
+            if (Math.abs(state.readerZoom - 1.0) >= 0.01 && state.readerMode === "scroll") {
+                const zoomedW = Math.round(DOM.readerViewport.clientWidth * state.readerZoom);
+                wrapper.style.width = `${zoomedW}px`;
+                img.style.width = "100%";
+                img.style.maxWidth = "none";
+            }
         };
         img.onerror = () => {
             placeholder.textContent = "❌";
@@ -1329,26 +1377,37 @@ function applyReaderTransform() {
 function handleReaderWheel(e) {
     if (DOM.reader.style.display === "none") return;
 
-    // 長條模式：自然捲動，Ctrl+滾輪才縮放
+    // 取得滑鼠在 viewport 內的座標（用於滑鼠指向式縮放）
+    const vpRect = DOM.readerViewport.getBoundingClientRect();
+    const mx = e.clientX - vpRect.left;
+    const my = e.clientY - vpRect.top;
+    const cx = vpRect.width / 2;
+    const cy = vpRect.height / 2;
+
+    // 長條模式：滾輪自然捲動，Alt+滾輪縮放圖片
     if (state.readerMode === "scroll") {
-        if (e.ctrlKey) {
+        if (e.altKey) {
             e.preventDefault();
+            let newZoom = state.readerZoom;
             if (e.deltaY < 0) {
-                state.readerZoom = Math.min(5.0, state.readerZoom + 0.15);
+                newZoom = Math.min(5.0, state.readerZoom + 0.15);
             } else {
-                state.readerZoom = Math.max(1.0, state.readerZoom - 0.15);
+                newZoom = Math.max(0.3, state.readerZoom - 0.15);
             }
-            if (state.readerZoom <= 1.01) {
-                state.readerZoom = 1.0;
+            if (Math.abs(newZoom - 1.0) < 0.01) {
+                newZoom = 1.0;
             }
-            applyScrollZoom();
+            // 縮到 100% 以下時以畫面中央為錨點，避免圖片偏離視窗中心
+            const ax = newZoom < 1.0 ? DOM.readerViewport.clientWidth / 2 : mx;
+            const ay = newZoom < 1.0 ? DOM.readerViewport.clientHeight / 2 : my;
+            applyScrollZoom(newZoom, ax, ay);
             updateReaderUI();
         }
-        // 不攔截，讓瀏覽器自然捲動
+        // 無 Alt：不攔截，讓瀏覽器自然捲動
         return;
     }
 
-    // 翻頁模式：滾輪縮放
+    // 翻頁模式：滾輪縮放（滑鼠指向式）
     e.preventDefault();
 
     const oldZoom = state.readerZoom;
@@ -1365,6 +1424,13 @@ function handleReaderWheel(e) {
         state.readerZoom = 1.0;
         state.readerPanX = 0;
         state.readerPanY = 0;
+    } else if (oldZoom > 1.0) {
+        // 滑鼠指向式縮放：以 viewport 中心為參考點，保持滑鼠處內容不動
+        const scale = state.readerZoom / oldZoom;
+        const rx = mx - cx;  // 滑鼠相對於 viewport 中心
+        const ry = my - cy;
+        state.readerPanX = rx + (state.readerPanX - rx) * scale;
+        state.readerPanY = ry + (state.readerPanY - ry) * scale;
     }
 
     applyReaderTransform();
@@ -1375,7 +1441,20 @@ function handleReaderWheel(e) {
  * 閱讀器圖片開始拖曳
  */
 function readerDragStart(e) {
-    if (state.readerZoom <= 1.01) return; // 未放大時不需拖曳
+    // 長條模式拖曳：直接拖曳捲動 viewport（利用原生 overflow 捲動機制）
+    if (state.readerMode === "scroll") {
+        e.preventDefault();
+        state.readerDragging = true;
+        state.readerDragStartX = e.clientX;
+        state.readerDragStartY = e.clientY;
+        state.readerPanStartX = DOM.readerViewport.scrollLeft;
+        state.readerPanStartY = DOM.readerViewport.scrollTop;
+        DOM.readerStrip.style.cursor = "grabbing";
+        return;
+    }
+
+    // 翻頁模式拖曳（僅在放大時）
+    if (state.readerZoom <= 1.01) return;
     e.preventDefault();
     state.readerDragging = true;
     state.readerDragStartX = e.clientX;
@@ -1390,8 +1469,17 @@ function readerDragStart(e) {
  */
 function readerDragMove(e) {
     if (!state.readerDragging) return;
-    e.preventDefault();
 
+    if (state.readerMode === "scroll") {
+        const dx = e.clientX - state.readerDragStartX;
+        const dy = e.clientY - state.readerDragStartY;
+        DOM.readerViewport.scrollLeft = state.readerPanStartX - dx;
+        DOM.readerViewport.scrollTop = state.readerPanStartY - dy;
+        return;
+    }
+
+    // 翻頁模式
+    e.preventDefault();
     const dx = e.clientX - state.readerDragStartX;
     const dy = e.clientY - state.readerDragStartY;
 
@@ -1407,18 +1495,72 @@ function readerDragMove(e) {
 function readerDragEnd(e) {
     if (!state.readerDragging) return;
     state.readerDragging = false;
+
+    if (state.readerMode === "scroll") {
+        // 拖曳結束後恢復 grab 游標（若仍在縮放狀態）
+        DOM.readerStrip.style.cursor = Math.abs(state.readerZoom - 1.0) >= 0.01 ? "grab" : "";
+        return;
+    }
+
     DOM.readerImage.classList.remove("dragging", "no-transition");
 }
 
 /**
- * 在長條模式中套用縮放（Ctrl+滾輪）
+ * 在長條模式中套用縮放 — 使用圖片實際寬度控制（非 CSS transform）
+ * 讓瀏覽器原生的 overflow 捲動機制處理所有拖曳與捲動，完全避免
+ * transform:scale() 造成的佈局與視覺不一致問題。
+ *
+ * @param {number}  newZoom  - 新縮放倍率
+ * @param {number} [anchorX] - 水平錨點（viewport 座標），用於滑鼠指向式縮放
+ * @param {number} [anchorY] - 垂直錨點（viewport 座標）
  */
-function applyScrollZoom() {
-    if (state.readerZoom <= 1.01) {
-        DOM.readerStrip.style.transform = "";
+function applyScrollZoom(newZoom, anchorX, anchorY) {
+    const vp = DOM.readerViewport;
+    const oldZoom = state.readerZoom;
+    const oldScrollLeft = vp.scrollLeft;
+    const oldScrollTop = vp.scrollTop;
+
+    // 預設錨點：viewport 中心
+    if (anchorX === undefined) anchorX = vp.clientWidth / 2;
+    if (anchorY === undefined) anchorY = vp.clientHeight / 2;
+
+    state.readerZoom = newZoom;
+    const zoomed = Math.abs(newZoom - 1.0) >= 0.01;
+
+    // 設定 wrapper 寬度來控制縮放 — wrapper 控制佈局，圖片填滿 wrapper
+    const wrappers = vp.querySelectorAll(".reader-strip-wrapper");
+    const images   = vp.querySelectorAll(".reader-strip-img");
+
+    if (zoomed) {
+        const scaledW = Math.round(vp.clientWidth * newZoom);
+        wrappers.forEach(w => { w.style.width = `${scaledW}px`; });
+        images.forEach(img => {
+            img.style.width = "100%";
+            img.style.maxWidth = "none";
+        });
+        // 放大時靠左（scrollLeft=0=圖片左緣），縮小時置中（畫面平衡）
+        DOM.readerStrip.style.alignItems = newZoom > 1.0 ? "flex-start" : "center";
+        DOM.readerStrip.style.cursor = "grab";
+
+        // 強制瀏覽器重新計算佈局，確保 scrollWidth 反映新寬度
+        void vp.offsetWidth;
+
+        // 滑鼠指向式縮放：調整捲動位置，使錨點處的內容保持不動
+        if (oldZoom > 0 && Math.abs(newZoom - oldZoom) > 0.001) {
+            const ratio = newZoom / oldZoom;
+            vp.scrollLeft = (oldScrollLeft + anchorX) * ratio - anchorX;
+            vp.scrollTop  = (oldScrollTop  + anchorY) * ratio - anchorY;
+        }
     } else {
-        DOM.readerStrip.style.transform = `scale(${state.readerZoom})`;
-        DOM.readerStrip.style.transformOrigin = "top center";
+        wrappers.forEach(w => { w.style.width = ""; });
+        images.forEach(img => {
+            img.style.width = "";
+            img.style.maxWidth = "";
+        });
+        DOM.readerStrip.style.alignItems = "";
+        DOM.readerStrip.style.cursor = "";
+        vp.scrollLeft = 0;
+        vp.scrollTop  = 0;
     }
 }
 
@@ -1481,8 +1623,8 @@ async function selectAndScanFolder() {
             await loadSettings();
             await loadManga(1);
             showToast(`✅ 掃描完成，共 ${state.total} 部漫畫`, "success");
-        } else if (data && data.cancelled) {
-            // 使用者取消選擇，恢復先前狀態
+        } else {
+            // 使用者取消選擇或 data 為 null，恢復先前狀態
             if (state.total > 0) {
                 DOM.mangaGrid.style.display = "grid";
                 DOM.appFooter.style.display = "flex";
@@ -1714,6 +1856,7 @@ function bindEvents() {
     DOM.btnRandom.addEventListener("click", showRandomManga);
     DOM.btnBookmarkFilter.addEventListener("click", toggleBookmarkFilter);
     DOM.btnRescan.addEventListener("click", rescanFolder);
+    DOM.btnChangeFolder.addEventListener("click", selectAndScanFolder);
     DOM.btnSettings.addEventListener("click", openSettingsModal);
 
     // --- 主題切換 ---
@@ -1792,6 +1935,7 @@ function bindEvents() {
 
     // 拖曳平移（放大後）
     DOM.readerImage.addEventListener("mousedown", readerDragStart);
+    DOM.readerStrip.addEventListener("mousedown", readerDragStart);
     DOM.readerViewport.addEventListener("mousemove", readerDragMove);
     DOM.readerViewport.addEventListener("mouseup", readerDragEnd);
     DOM.readerViewport.addEventListener("mouseleave", readerDragEnd);
@@ -1819,9 +1963,8 @@ function bindEvents() {
 
     // 雙擊重設縮放（長條模式）
     DOM.readerStrip.addEventListener("dblclick", () => {
-        if (state.readerMode === "scroll" && state.readerZoom > 1.01) {
-            state.readerZoom = 1.0;
-            applyScrollZoom();
+        if (state.readerMode === "scroll" && Math.abs(state.readerZoom - 1.0) > 0.01) {
+            applyScrollZoom(1.0);
             updateReaderUI();
         }
     });
@@ -1853,6 +1996,13 @@ function bindEvents() {
 
     // --- 鍵盤快捷鍵 ---
     document.addEventListener("keydown", handleKeyboardShortcuts);
+
+    // Alt 鍵釋放時恢復閱讀器焦點，防止 Windows 選單列搶走焦點導致滾輪失效
+    document.addEventListener("keyup", (e) => {
+        if (e.key === "Alt" && DOM.reader.style.display !== "none") {
+            DOM.readerViewport.focus({ preventScroll: true });
+        }
+    });
 
     // --- 視窗關閉前儲存設定 ---
     window.addEventListener("beforeunload", () => {
@@ -1973,6 +2123,22 @@ function handleKeyboardShortcuts(e) {
             if (e.ctrlKey && !isInput) {
                 e.preventDefault();
                 rescanFolder();
+            }
+            break;
+
+        case "o":
+        case "O":
+            // Ctrl+Shift+O：更換漫畫目錄
+            if (e.ctrlKey && e.shiftKey && !isInput) {
+                e.preventDefault();
+                selectAndScanFolder();
+            }
+            break;
+
+        case "Alt":
+            // 閱讀器開啟時阻止 Alt 鍵預設行為，避免 Windows 選單列搶走焦點
+            if (DOM.reader.style.display !== "none") {
+                e.preventDefault();
             }
             break;
 

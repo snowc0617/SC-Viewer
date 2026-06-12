@@ -13,6 +13,7 @@ SC-Viewer 縮圖生成與快取模組
 """
 
 import hashlib
+import io
 import os
 from pathlib import Path
 from typing import Optional
@@ -110,6 +111,49 @@ class ThumbnailManager:
 
         except (UnidentifiedImageError, OSError) as e:
             _safe_print(f"[thumb] failed {source_path}: {e}")
+            return None
+
+    # ------------------------------------------------------------------
+    # 從記憶體位元組生成縮圖（用於壓縮檔內的封面圖片）
+    # ------------------------------------------------------------------
+    def generate_from_bytes(self, data: bytes, manga_id: str) -> Optional[Path]:
+        """
+        從記憶體中的圖片位元組生成縮圖並存入快取。
+        專為壓縮檔（ZIP/CBZ、RAR/CBR）設計：不將圖片解壓到硬碟，
+        而是直接在記憶體中讀取 → 縮放 → 存入快取。
+
+        :param data: 圖片的原始位元組（從 zipfile.read() 或 rarfile.read() 取得）
+        :param manga_id: 漫畫 ID（用作快取檔名）
+        :return: 快取縮圖的路徑，失敗時回傳 None
+        """
+        cache_path = self.get_cache_path(manga_id)
+
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                # 轉換為 RGB（JPEG 不支援透明通道）
+                if img.mode in ("RGBA", "P", "LA"):
+                    img = img.convert("RGB")
+                elif img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+
+                # 等比例縮小至寬度 400px
+                orig_width, orig_height = img.size
+                if orig_width > MAX_WIDTH:
+                    ratio = MAX_WIDTH / orig_width
+                    new_height = int(orig_height * ratio)
+                    img = img.resize((MAX_WIDTH, new_height), Image.LANCZOS)
+                else:
+                    img.thumbnail((MAX_WIDTH, MAX_WIDTH), Image.LANCZOS)
+
+                # 存入快取
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                img.save(cache_path, "JPEG", quality=JPEG_QUALITY, optimize=True)
+                _safe_print(f"[thumb] cached from bytes -> {cache_path}")
+
+                return cache_path
+
+        except (UnidentifiedImageError, OSError) as e:
+            _safe_print(f"[thumb] failed from bytes: {e}")
             return None
 
     # ------------------------------------------------------------------

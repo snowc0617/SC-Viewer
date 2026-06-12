@@ -19,6 +19,7 @@
                 SC-Viewer
             </h1>
             <span class="manga-count" id="header-count">尚未選擇目錄</span>
+            <button id="btn-change-folder" class="header-change-folder-btn" title="更換漫畫目錄 (Ctrl+Shift+O)">📂</button>
         </div>
 
         <div class="header-center">
@@ -145,7 +146,7 @@
         </div>
 
         <!-- 圖片顯示區域 -->
-        <div id="reader-viewport" class="reader-viewport">
+        <div id="reader-viewport" class="reader-viewport" tabindex="-1">
             <img id="reader-image" class="reader-image" src="" alt="漫畫頁面">
 
             <!-- 長條模式容器 -->

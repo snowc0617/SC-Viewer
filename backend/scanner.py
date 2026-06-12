@@ -1,20 +1,28 @@
 """
 SC-Viewer 漫畫掃描模組
 ======================
-負責掃描使用者指定的「漫畫總資料夾」，找出所有子資料夾（漫畫），
+負責掃描使用者指定的「漫畫總資料夾」，找出所有子資料夾與壓縮檔（漫畫），
 並為每個漫畫提取封面圖片、計算檔案數量等中繼資料。
 
 封面提取優先順序：
 1. cover.* / Cover.* / COVER.*
 2. 01.* / 001.* / 0001.*
-3. 資料夾內第一個圖片檔（依檔名字母排序）
+3. 自然排序後的第一個圖片檔（natsort）
 4. 使用者自訂封面（若以上皆無且使用者曾手動設定）
 
 無封面的漫畫仍會顯示在清單中，讓使用者可以手動新增封面。
+
+支援格式：
+- 實體資料夾（傳統漫畫目錄）
+- ZIP / CBZ 壓縮檔
+- RAR / CBR 壓縮檔（需安裝 unrar 命令列工具）
 """
 
 import hashlib
+import io
+import os
 import re
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -22,6 +30,22 @@ from typing import Optional
 from .covers import CoverManager
 from .thumbnail import ThumbnailManager, ALLOWED_EXTENSIONS
 from .utils import safe_print as _safe_print
+
+# 嘗試匯入 RAR 支援（非必要，若 unrar 未安裝則跳過 RAR 檔案）
+try:
+    import rarfile
+    _RARFILE_AVAILABLE = True
+except ImportError:
+    rarfile = None  # type: ignore
+    _RARFILE_AVAILABLE = False
+
+# 嘗試匯入自然排序（用於封面偵測 fallback）
+try:
+    import natsort
+    _NATSORT_AVAILABLE = True
+except ImportError:
+    natsort = None  # type: ignore
+    _NATSORT_AVAILABLE = False
 
 
 # ------------------------------------------------------------------
@@ -35,6 +59,60 @@ COVER_PRIORITY_PATTERNS = [
     re.compile(r"^vol\.?00*1\.(jpg|jpeg|png|webp|bmp|gif)$", re.IGNORECASE),
     re.compile(r"^vol_00*1\.(jpg|jpeg|png|webp|bmp|gif)$", re.IGNORECASE),
 ]
+
+# ------------------------------------------------------------------
+# 壓縮檔副檔名（視為一部漫畫）
+# ------------------------------------------------------------------
+ARCHIVE_EXTENSIONS = {".zip", ".cbz", ".rar", ".cbr"}
+# RAR 格式需要 unrar 工具
+_RAR_EXTENSIONS = {".rar", ".cbr"}
+
+# 圖片副檔名（用於過濾壓縮檔內的圖片檔案）
+_IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+
+
+# ------------------------------------------------------------------
+# 通用封面尋找函數（兩段式偵測）
+# ------------------------------------------------------------------
+def get_cover_filename(file_list: list[str]) -> Optional[str]:
+    """
+    通用的兩段式封面偵測函數。
+    適用於壓縮檔的 namelist() 清單或實體資料夾的檔案路徑清單。
+
+    階段一（精準打擊）：使用 Regex 比對檔名（忽略路徑前綴，只看 basename）
+    階段二（終極防線）：過濾出所有圖片檔，以 natsort 自然排序後，
+                       強制回傳排序後的第一張圖片
+
+    :param file_list: 檔案名稱清單（可含路徑前綴，例如 "vol01/cover.jpg"）
+    :return: 最適合當封面的檔案名稱，找不到圖片則回傳 None
+    """
+    if not file_list:
+        return None
+
+    # --- 階段一：Regex 精準比對 ---
+    # 只比對純檔名（去除路徑），避免資料夾名稱干擾
+    for pattern in COVER_PRIORITY_PATTERNS:
+        for fname in file_list:
+            basename = os.path.basename(fname)
+            if pattern.match(basename):
+                return fname
+
+    # --- 階段二：natsort 自然排序 fallback ---
+    # 過濾出所有圖片檔案
+    imgs = [
+        f for f in file_list
+        if os.path.splitext(f)[1].lower() in _IMG_EXTS
+    ]
+    if not imgs:
+        return None
+
+    # 使用 natsort 做自然排序（人類直覺的數字順序）
+    # 例如：page_2.jpg → page_9.jpg → page_10.jpg（而非 page_10, page_2, page_9）
+    if _NATSORT_AVAILABLE and natsort is not None:
+        return natsort.natsorted(imgs)[0]
+    else:
+        # fallback：標準字母排序（無 natsort 時）
+        return sorted(imgs, key=lambda f: os.path.basename(f).lower())[0]
 
 
 class MangaScanner:
@@ -83,7 +161,9 @@ class MangaScanner:
     # ------------------------------------------------------------------
     def _find_cover(self, folder: Path) -> Optional[Path]:
         """
-        依照優先順序尋找資料夾中的封面圖片
+        依照優先順序尋找資料夾中的封面圖片。
+        使用通用 get_cover_filename() 做兩段式偵測。
+
         :param folder: 漫畫資料夾路徑
         :return: 封面圖片路徑，找不到則回傳 None
         """
@@ -100,16 +180,17 @@ class MangaScanner:
         if not images:
             return None
 
-        # 按檔名排序（確保一致性）
-        images.sort(key=lambda p: p.name.lower())
+        # 使用通用兩段式封面偵測
+        file_names = [img.name for img in images]
+        best_name = get_cover_filename(file_names)
 
-        # 步驟 1：嘗試比對優先封面名稱
-        for pattern in COVER_PRIORITY_PATTERNS:
+        if best_name:
+            # 找出對應的 Path 物件
             for img in images:
-                if pattern.match(img.name):
+                if img.name == best_name:
                     return img
 
-        # 步驟 2：回傳第一個圖片檔（字母排序）
+        # fallback：回傳第一個圖片檔
         return images[0] if images else None
 
     # ------------------------------------------------------------------
@@ -185,6 +266,109 @@ class MangaScanner:
             "date_modified": datetime.fromtimestamp(
                 folder.stat().st_mtime, tz=timezone.utc
             ).isoformat(),
+            "type": "folder",
+        }
+        self._manga_list.append(manga_info)
+
+    # ------------------------------------------------------------------
+    # 掃描單一壓縮檔（ZIP/CBZ/RAR/CBR）
+    # ------------------------------------------------------------------
+    def _scan_single_archive(self, archive_path: Path, valid_ids: set) -> None:
+        """
+        掃描單一漫畫壓縮檔。
+        核心要求：絕不解壓到實體硬碟，所有操作在記憶體中完成。
+
+        流程：
+        1. 讀取壓縮檔內檔案清單
+        2. 使用 get_cover_filename() 找出封面
+        3. 從記憶體讀取封面 → 直接生成縮圖快取
+        4. 計算內部圖片數量
+        """
+        ext = archive_path.suffix.lower()
+
+        # 檢查 RAR 支援
+        if ext in _RAR_EXTENSIONS and not _RARFILE_AVAILABLE:
+            _safe_print(f"[scan] skipping RAR (unrar not installed): {archive_path.name}")
+            return
+
+        # 產生漫畫 ID
+        relative = archive_path.relative_to(self.root)
+        manga_id = self.make_id(relative)
+        valid_ids.add(manga_id)
+
+        has_cover = True
+        image_count = 0
+
+        try:
+            if ext in (".zip", ".cbz"):
+                # --- ZIP / CBZ 處理 ---
+                with zipfile.ZipFile(archive_path, "r") as zf:
+                    file_list = zf.namelist()
+                    cover_name = get_cover_filename(file_list)
+                    image_count = sum(
+                        1 for f in file_list
+                        if os.path.splitext(f)[1].lower() in _IMG_EXTS
+                    )
+
+                    if cover_name:
+                        source_mtime = archive_path.stat().st_mtime
+                        if not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
+                            cover_bytes = zf.read(cover_name)
+                            self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)
+                    else:
+                        has_cover = False
+                        _safe_print(f"[scan] no cover in archive: {archive_path.name}")
+
+            elif ext in _RAR_EXTENSIONS and _RARFILE_AVAILABLE and rarfile is not None:
+                # --- RAR / CBR 處理 ---
+                with rarfile.RarFile(archive_path, "r") as rf:
+                    file_list = rf.namelist()
+                    cover_name = get_cover_filename(file_list)
+                    image_count = sum(
+                        1 for f in file_list
+                        if os.path.splitext(f)[1].lower() in _IMG_EXTS
+                    )
+
+                    if cover_name:
+                        source_mtime = archive_path.stat().st_mtime
+                        if not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
+                            cover_bytes = rf.read(cover_name)
+                            self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)
+                    else:
+                        has_cover = False
+                        _safe_print(f"[scan] no cover in archive: {archive_path.name}")
+
+        except Exception as e:
+            _safe_print(f"[scan] archive read error {archive_path.name}: {e}")
+            # 即使讀取失敗，仍納入清單（讓使用者知道該檔案存在）
+            has_cover = False
+
+        # --- 檢查是否有自訂封面 ---
+        cover_path = None
+        if not has_cover:
+            custom_cover = self.cover_mgr.get_cover_path(manga_id)
+            if custom_cover:
+                cover_path = custom_cover
+                has_cover = True
+                _safe_print(f"[scan] using custom cover for archive: {archive_path.name}")
+
+        # --- 建立漫畫中繼資料 ---
+        manga_info = {
+            "id": manga_id,
+            "name": archive_path.stem,  # 檔名不含副檔名
+            "relative_path": str(relative).replace("\\", "/"),
+            "full_path": str(archive_path),
+            "cover_path": str(cover_path) if cover_path else None,
+            "has_cover": has_cover,
+            "is_custom_cover": (
+                cover_path is not None
+                and self.cover_mgr.has_custom_cover(manga_id)
+            ),
+            "file_count": image_count,
+            "date_modified": datetime.fromtimestamp(
+                archive_path.stat().st_mtime, tz=timezone.utc
+            ).isoformat(),
+            "type": "archive",
         }
         self._manga_list.append(manga_info)
 
@@ -213,21 +397,41 @@ class MangaScanner:
         ]
         subdirs.sort(key=lambda d: d.name.lower())
 
-        total = len(subdirs)
-        _safe_print(f"[scan] found {total} subdirectories in: {self.root}")
+        # 收集所有壓縮檔（ZIP/CBZ/RAR/CBR）
+        archives = [
+            f for f in self.root.iterdir()
+            if f.is_file()
+            and f.suffix.lower() in ARCHIVE_EXTENSIONS
+            and not f.name.startswith(".")        # 跳過隱藏檔案
+        ]
+        archives.sort(key=lambda f: f.name.lower())
+
+        total = len(subdirs) + len(archives)
+        _safe_print(f"[scan] found {len(subdirs)} dirs + {len(archives)} archives in: {self.root}")
 
         self._manga_list = []
         valid_ids: set[str] = set()
 
+        # 掃描實體資料夾
         for idx, folder in enumerate(subdirs):
             try:
                 self._scan_single_folder(folder, valid_ids)
             except Exception as e:
                 _safe_print(f"[scan] skipped bad folder {folder.name}: {e}")
 
-            # 回報進度
             if progress_callback:
                 progress_callback(idx + 1, total)
+
+        # 掃描壓縮檔
+        offset = len(subdirs)
+        for idx, archive in enumerate(archives):
+            try:
+                self._scan_single_archive(archive, valid_ids)
+            except Exception as e:
+                _safe_print(f"[scan] skipped bad archive {archive.name}: {e}")
+
+            if progress_callback:
+                progress_callback(offset + idx + 1, total)
 
         # 清理不再有效的孤立快取
         self.thumbnail_mgr.clean_orphans(valid_ids)

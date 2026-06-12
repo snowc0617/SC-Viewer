@@ -5,9 +5,11 @@ FastAPI 應用程式，提供漫畫掃描、縮圖提供、書籤管理、設定
 所有 API 均以 /api/ 為前綴，僅供本機前端網頁調用。
 """
 
+import io
 import os
 import random
 import sys
+import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -15,7 +17,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 # 確保 backend 目錄在 sys.path 中（供直接執行此檔時使用）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -26,6 +28,21 @@ from backend.scanner import MangaScanner
 from backend.settings import SettingsManager
 from backend.thumbnail import ThumbnailManager
 from backend.utils import safe_print as _safe_print
+
+# 嘗試匯入 RAR 與 natsort（用於壓縮檔內頁面讀取）
+try:
+    import rarfile as _rarfile
+    _RARFILE_AVAILABLE = True
+except ImportError:
+    _rarfile = None  # type: ignore
+    _RARFILE_AVAILABLE = False
+
+try:
+    import natsort as _natsort
+    _NATSORT_AVAILABLE = True
+except ImportError:
+    _natsort = None  # type: ignore
+    _NATSORT_AVAILABLE = False
 
 # ------------------------------------------------------------------
 # 全域管理器實例（單一使用者，無需複雜的並行控制）
@@ -39,6 +56,67 @@ thumbnail_mgr = ThumbnailManager()
 _manga_list: list[dict] = []
 # 當前根目錄
 _current_root: Optional[str] = None
+
+# 圖片副檔名（與 scanner.py 保持一致）
+_IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+
+
+# ------------------------------------------------------------------
+# 壓縮檔輔助函式（記憶體操作，不解壓到硬碟）
+# ------------------------------------------------------------------
+
+def _get_archive_image_list(archive_path: Path) -> list[str]:
+    """
+    讀取壓縮檔內所有圖片檔案的檔名，並以自然排序後回傳。
+    僅回傳純檔名清單（以 os.path.basename 去除路徑前綴），
+    用於比對時不受壓縮檔內部目錄結構影響。
+
+    :param archive_path: 壓縮檔路徑
+    :return: 排序後的圖片檔名清單
+    """
+    ext = archive_path.suffix.lower()
+    file_list: list[str] = []
+
+    if ext in (".zip", ".cbz"):
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            file_list = zf.namelist()
+    elif ext in (".rar", ".cbr") and _RARFILE_AVAILABLE and _rarfile is not None:
+        with _rarfile.RarFile(archive_path, "r") as rf:
+            file_list = rf.namelist()
+    else:
+        return []
+
+    # 過濾圖片檔案
+    imgs = [f for f in file_list if Path(f).suffix.lower() in _IMG_EXTS]
+
+    # 自然排序
+    if _NATSORT_AVAILABLE and _natsort is not None:
+        return _natsort.natsorted(imgs)  # type: ignore[no-any-return]
+    else:
+        return sorted(imgs, key=lambda f: Path(f).name.lower())
+
+
+def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[bytes]:
+    """
+    從壓縮檔中讀取指定檔案的內容為位元組（記憶體操作）。
+
+    :param archive_path: 壓縮檔路徑
+    :param filename: 壓縮檔內的檔案名稱（需與 namelist 中的名稱完全一致）
+    :return: 檔案內容位元組，失敗回傳 None
+    """
+    ext = archive_path.suffix.lower()
+
+    try:
+        if ext in (".zip", ".cbz"):
+            with zipfile.ZipFile(archive_path, "r") as zf:
+                return zf.read(filename)
+        elif ext in (".rar", ".cbr") and _RARFILE_AVAILABLE and _rarfile is not None:
+            with _rarfile.RarFile(archive_path, "r") as rf:
+                return rf.read(filename)
+    except Exception as e:
+        _safe_print(f"[API] archive read error {archive_path.name}/{filename}: {e}")
+
+    return None
 
 
 # ==================================================================
@@ -272,6 +350,10 @@ async def get_thumbnail(manga_id: str):
     回傳指定漫畫的縮圖（JPEG 格式）。
     前端嚴禁直接請求原始圖片，所有縮圖均由此端點提供，
     確保只回傳經過 Pillow 壓縮的快取版本。
+
+    若快取不存在，會嘗試重新生成：
+    - 實體資料夾 → 從 cover_path 重新生成
+    - 壓縮檔 → 從壓縮檔記憶體讀取封面重新生成
     """
     cache_path = thumbnail_mgr.get_cache_path(manga_id)
 
@@ -279,10 +361,23 @@ async def get_thumbnail(manga_id: str):
         # 嘗試重新生成（漫畫可能仍在清單中但快取被刪除）
         manga = next((m for m in _manga_list if m["id"] == manga_id), None)
         if manga:
-            cover = Path(manga["cover_path"])
-            if cover.exists():
-                thumbnail_mgr.generate(cover, manga_id)
-                cache_path = thumbnail_mgr.get_cache_path(manga_id)
+            if manga.get("type") == "archive":
+                # 壓縮檔：從記憶體讀取封面並重新生成縮圖
+                archive_path = Path(manga["full_path"])
+                if archive_path.is_file():
+                    img_list = _get_archive_image_list(archive_path)
+                    if img_list:
+                        # 使用第一張圖片作為封面
+                        cover_data = _read_archive_file_bytes(archive_path, img_list[0])
+                        if cover_data:
+                            thumbnail_mgr.generate_from_bytes(cover_data, manga_id)
+                            cache_path = thumbnail_mgr.get_cache_path(manga_id)
+            else:
+                # 實體資料夾：從 cover_path 重新生成
+                cover = Path(manga.get("cover_path", ""))
+                if cover.exists():
+                    thumbnail_mgr.generate(cover, manga_id)
+                    cache_path = thumbnail_mgr.get_cache_path(manga_id)
 
     if not cache_path.exists():
         raise HTTPException(status_code=404, detail="縮圖不存在")
@@ -303,27 +398,46 @@ async def get_thumbnail(manga_id: str):
 @app.post("/api/open/{manga_id}")
 async def open_manga_folder(manga_id: str):
     """
-    使用作業系統的檔案總管開啟指定漫畫的資料夾。
-    Windows → explorer, macOS → open, Linux → xdg-open
+    使用作業系統的檔案總管開啟指定漫畫的資料夾或壓縮檔。
+    - 實體資料夾 → 開啟檔案總管
+    - 壓縮檔 → 使用系統預設程式（漫畫閱讀器或解壓縮軟體）開啟
+    Windows → explorer / os.startfile, macOS → open, Linux → xdg-open
     """
     # 尋找對應漫畫
     manga = next((m for m in _manga_list if m["id"] == manga_id), None)
     if not manga:
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 
-    folder_path = manga["full_path"]
-    if not os.path.isdir(folder_path):
+    target_path = manga["full_path"]
+
+    # 壓縮檔：直接用 os.startfile 以預設程式開啟
+    if manga.get("type") == "archive":
+        if not os.path.isfile(target_path):
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
+        try:
+            if sys.platform == "win32":
+                os.startfile(target_path)
+            elif sys.platform == "darwin":
+                os.system(f'open "{target_path}"')
+            else:
+                os.system(f'xdg-open "{target_path}"')
+            return {"success": True, "path": target_path}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"無法開啟壓縮檔：{e}")
+
+    # 實體資料夾
+    if not os.path.isdir(target_path):
         raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
 
     try:
         # 跨平台開啟檔案總管
         if sys.platform == "win32":
-            os.startfile(folder_path)  # Windows
+            os.startfile(target_path)  # Windows
         elif sys.platform == "darwin":
-            os.system(f'open "{folder_path}"')  # macOS
+            os.system(f'open "{target_path}"')  # macOS
         else:
-            os.system(f'xdg-open "{folder_path}"')  # Linux
-        return {"success": True, "path": folder_path}
+            os.system(f'xdg-open "{target_path}"')  # Linux
+        return {"success": True, "path": target_path}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"無法開啟資料夾：{e}")
 
@@ -474,24 +588,46 @@ async def update_settings(updates: dict):
 @app.get("/api/manga/{manga_id}/pages")
 async def get_manga_pages(manga_id: str):
     """
-    回傳指定漫畫資料夾內所有圖片檔案的資訊，
-    供前端閱讀器依序顯示每一頁。
+    回傳指定漫畫內所有圖片檔案的資訊，供前端閱讀器依序顯示每一頁。
+    支援實體資料夾與壓縮檔（ZIP/CBZ/RAR/CBR）。
     """
     # 尋找對應漫畫
     manga = next((m for m in _manga_list if m["id"] == manga_id), None)
     if not manga:
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 
+    # --- 壓縮檔：從記憶體讀取檔案清單 ---
+    if manga.get("type") == "archive":
+        archive_path = Path(manga["full_path"])
+        if not archive_path.is_file():
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
+
+        img_names = _get_archive_image_list(archive_path)
+
+        return {
+            "manga_id": manga_id,
+            "manga_name": manga["name"],
+            "total_pages": len(img_names),
+            "pages": [
+                {
+                    "index": i,
+                    "filename": Path(fname).name,
+                    "size_bytes": 0,  # 壓縮檔內無法取得精確解壓後大小
+                }
+                for i, fname in enumerate(img_names)
+            ],
+        }
+
+    # --- 實體資料夾 ---
     folder_path = Path(manga["full_path"])
     if not folder_path.is_dir():
         raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
 
     # 收集所有圖片檔案（依檔名字母排序）
-    img_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
     images = sorted(
         [
             f for f in folder_path.iterdir()
-            if f.is_file() and f.suffix.lower() in img_exts
+            if f.is_file() and f.suffix.lower() in _IMG_EXTS
         ],
         key=lambda f: f.name.lower(),
     )
@@ -516,31 +652,15 @@ async def get_manga_page(manga_id: str, page_index: int):
     """
     回傳漫畫的指定頁面圖片（原始檔案）。
     page_index 從 0 開始，對應 get_manga_pages 回傳的 index。
+
+    支援實體資料夾與壓縮檔：
+    - 資料夾 → 直接回傳 FileResponse
+    - 壓縮檔 → 從記憶體讀取後以 Response(bytes) 回傳（不解壓到硬碟）
     """
     # 尋找對應漫畫
     manga = next((m for m in _manga_list if m["id"] == manga_id), None)
     if not manga:
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
-
-    folder_path = Path(manga["full_path"])
-    if not folder_path.is_dir():
-        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
-
-    # 重新排序取得目標檔案
-    img_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
-    images = sorted(
-        [
-            f for f in folder_path.iterdir()
-            if f.is_file() and f.suffix.lower() in img_exts
-        ],
-        key=lambda f: f.name.lower(),
-    )
-
-    if page_index < 0 or page_index >= len(images):
-        raise HTTPException(status_code=404, detail="頁碼超出範圍")
-
-    img_path = images[page_index]
-    ext = img_path.suffix.lower()
 
     # 根據副檔名決定 MIME 類型
     mime_map = {
@@ -551,6 +671,56 @@ async def get_manga_page(manga_id: str, page_index: int):
         ".bmp": "image/bmp",
         ".gif": "image/gif",
     }
+
+    # --- 壓縮檔：從記憶體讀取 ---
+    if manga.get("type") == "archive":
+        archive_path = Path(manga["full_path"])
+        if not archive_path.is_file():
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
+
+        img_names = _get_archive_image_list(archive_path)
+
+        if page_index < 0 or page_index >= len(img_names):
+            raise HTTPException(status_code=404, detail="頁碼超出範圍")
+
+        target_file = img_names[page_index]
+        data = _read_archive_file_bytes(archive_path, target_file)
+
+        if data is None:
+            raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
+
+        ext = Path(target_file).suffix.lower()
+        media_type = mime_map.get(ext, "image/jpeg")
+
+        return Response(
+            content=data,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "X-Page-Index": str(page_index),
+                "X-Page-Filename": Path(target_file).name,
+            },
+        )
+
+    # --- 實體資料夾 ---
+    folder_path = Path(manga["full_path"])
+    if not folder_path.is_dir():
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+
+    # 重新排序取得目標檔案
+    images = sorted(
+        [
+            f for f in folder_path.iterdir()
+            if f.is_file() and f.suffix.lower() in _IMG_EXTS
+        ],
+        key=lambda f: f.name.lower(),
+    )
+
+    if page_index < 0 or page_index >= len(images):
+        raise HTTPException(status_code=404, detail="頁碼超出範圍")
+
+    img_path = images[page_index]
+    ext = img_path.suffix.lower()
     media_type = mime_map.get(ext, "image/jpeg")
 
     return FileResponse(

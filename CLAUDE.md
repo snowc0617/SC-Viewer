@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v1.1.4（含長條式閱讀模式）
+- **當前版本**：v1.3（含長條式縮放重構）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）
@@ -104,8 +104,8 @@ async def lifespan(app: FastAPI):
 |------|------|----------|
 | `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗；掛載 `/logo` 靜態資源 |
 | `backend/main.py` | API 路由 | 17 個 API 端點（含 manga/pages、manga/page、cache/clear、cache/stats），lifespan 啟動掃描，CORS 開放所有來源 |
-| `backend/scanner.py` | 漫畫掃描 | MD5 ID、_safe_print、CoverManager 整合、每資料夾 try/except 保護 |
-| `backend/thumbnail.py` | 縮圖生成 | 400px 寬、JPEG 75% 品質、LANCZOS 重採樣、孤立快取清理 |
+| `backend/scanner.py` | 漫畫掃描 | MD5 ID、_safe_print、CoverManager 整合、每資料夾 try/except 保護；v1.2 新增壓縮檔掃描與兩段式封面偵測 |
+| `backend/thumbnail.py` | 縮圖生成 | 400px 寬、JPEG 75% 品質、LANCZOS 重採樣、孤立快取清理；v1.2 新增 generate_from_bytes() 記憶體模式 |
 | `backend/covers.py` | 自訂封面 | JSON 持久化、shutil.copy2 複製圖片 |
 | `backend/bookmarks.py` | 書籤管理 | JSON 持久化、set 資料結構 O(1) 查詢 |
 | `backend/settings.py` | 設定管理 | 預設 per_page=28、合併式載入 |
@@ -276,12 +276,14 @@ pip install -r requirements.txt
 ### 新增功能
 - ✅ 閱讀器新增兩種閱讀模式，可隨時切換：
   - **翻頁式 (📄)**：原有模式，一次顯示一頁，左右翻頁
-  - **長條式 (📜)**：所有頁面垂直排列，滾輪自然捲動瀏覽
+  - **長條式 (📜)**：所有頁面垂直排列，Alt+滾輪縮放圖片、滾輪/捲軸/鍵盤瀏覽
 - ✅ 頂部工具列新增模式切換按鈕，一鍵在兩種模式間切換
 - ✅ 長條模式特色：
-  - **自然捲動**：滑鼠滾輪直接捲動頁面（不需按 Ctrl）
+  - **滾輪自然捲動**：滑鼠滾輪直接捲動頁面，流暢瀏覽
+  - **Alt+滾輪縮放**：按住 Alt 搭配滾輪縮放圖片（30%~500%，v1.3 重構為 wrapper 寬度控制），雙擊重設；≥100% 滑鼠指向式、<100% 畫面中心式；防止 Alt 鍵觸發 Windows 選單焦點轉移
+  - **拖曳平移**：任意縮放倍率下皆可拖曳捲動畫面（游標 grab/grabbing），直接對應 viewport scroll 位置
   - **延遲載入**：使用 Intersection Observer，只載入可見區域附近的圖片，節省記憶體
-  - **Ctrl+滾輪縮放**：按住 Ctrl 搭配滾輪仍可縮放圖片
+  - **進度指示器**：底部顯示目前捲動到的頁碼位置
   - **進度指示器**：底部顯示目前捲動到的頁碼位置
   - **鍵盤支援**：← → 上下捲動 300px、Home/End 跳到頂端/底部
   - **雙擊重設**：雙擊圖片恢復原始大小
@@ -298,9 +300,209 @@ pip install -r requirements.txt
 ### 閱讀器操作方式
 | 操作 | 翻頁模式 | 長條模式 |
 |------|----------|----------|
-| 滾輪 | 縮放 | 捲動（Ctrl+滾輪 = 縮放） |
+| 滾輪 | 縮放（滑鼠指向式） | 自然捲動（Alt+滾輪 = ≥100% 滑鼠指向式縮放，<100% 中心縮放） |
 | ← → | 翻頁 | 上下捲動 300px |
 | Home / End | 第一頁 / 最後頁 | 捲到頂 / 捲到底 |
 | 點擊左/右側 | 翻頁 | 無作用（自然捲動） |
+| 拖曳 | 放大時平移圖片 | 任意倍率皆可拖曳捲動（grab 游標） |
 | 雙擊圖片 | 重設縮放 | 重設縮放 |
 | ESC | 關閉閱讀器 | 關閉閱讀器 |
+
+## v1.2 更新內容（壓縮檔漫畫支援）
+
+**日期**：2026-06-11
+
+### 新增功能
+- ✅ 直接讀取壓縮檔（ZIP/CBZ、RAR/CBR）：不需解壓到硬碟，完整在記憶體中操作
+- ✅ 掃描器自動偵測 `.zip`, `.cbz`, `.rar`, `.cbr` 檔案，視為一部漫畫
+- ✅ 兩段式封面偵測機制（`get_cover_filename()`）：
+  - **階段一（精準打擊）**：Regex 比對 cover.* / 01.* / vol.01.* 等常見封面命名
+  - **階段二（終極防線）**：使用 `natsort` 自然排序所有圖片，取第一張作為封面
+- ✅ 縮圖直接從記憶體生成（`generate_from_bytes()`），絕不寫入暫存檔
+- ✅ 縮圖快取以壓縮檔 MD5 + mtime 比對，避免重複開啟壓縮檔
+- ✅ 內建閱讀器完整支援壓縮檔：從記憶體列出頁面清單，按需逐頁讀取
+- ✅ 系統開啟功能：壓縮檔使用 `os.startfile()` 以預設程式（漫畫閱讀器）開啟
+- ✅ 前端卡片顯示壓縮檔格式徽章（ZIP/CBZ/RAR/CBR），燈箱資訊區分資料夾與壓縮檔
+- ✅ RAR/CBR 需要安裝 `unrar` 命令列工具，未安裝時自動跳過並顯示警告
+
+### 核心設計決策
+
+#### 1. 記憶體操作（嚴禁解壓到硬碟）
+
+所有壓縮檔操作均透過 `zipfile.read()` / `rarfile.read()` 將位元組讀入記憶體，
+透過 `io.BytesIO` 傳遞給 Pillow 處理。縮圖生成後直接寫入 `.thumb_cache`，
+原始圖片絕不落地。
+
+```python
+# scanner.py: _scan_single_archive()
+cover_bytes = zf.read(cover_name)                           # bytes in memory
+self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)  # → cache
+```
+
+#### 2. 通用封面尋找函數（`get_cover_filename()`）
+
+獨立於類別的純函數，同時服務「實體資料夾」和「壓縮檔」兩種場景：
+
+```python
+def get_cover_filename(file_list: list[str]) -> Optional[str]:
+    # 階段一：Regex 比對（只看 basename，忽略路徑前綴）
+    for pattern in COVER_PRIORITY_PATTERNS:
+        for fname in file_list:
+            if pattern.match(os.path.basename(fname)):
+                return fname
+    # 階段二：natsort 自然排序
+    imgs = [f for f in file_list if ext(f) in IMG_EXTS]
+    return natsort.natsorted(imgs)[0] if imgs else None
+```
+
+#### 3. 壓縮檔內建閱讀器支援
+
+閱讀器 API (`/api/manga/{id}/pages`、`/api/manga/{id}/page/{index}`)
+完整支援壓縮檔：
+
+- `get_manga_pages`：從壓縮檔 namelist 過濾圖片 + natsort 排序後回傳頁面清單
+- `get_manga_page`：從壓縮檔記憶體讀取指定頁面，以 `Response(content=bytes)` 回傳
+
+#### 4. 漫畫類型欄位（`type`）
+
+中繼資料新增 `type` 欄位，值為 `"folder"` 或 `"archive"`。
+前端根據此欄位調整 UI：
+- 卡片：壓縮檔顯示 `📦` 圖示與格式徽章
+- 燈箱：壓縮檔按鈕改為「📦 開啟壓縮檔」
+- 詳細資訊：顯示「（壓縮檔）」標記
+
+### 修改檔案
+
+| 檔案 | 變更內容 |
+|------|----------|
+| `requirements.txt` | 新增 `rarfile>=4.1`、`natsort>=8.4.0` 依賴 |
+| `backend/scanner.py` | 新增 `get_cover_filename()` 通用封面偵測；新增 `ARCHIVE_EXTENSIONS` 常數；`_find_cover()` 改為使用 `get_cover_filename()`；新增 `_scan_single_archive()` 壓縮檔掃描；`scan()` 新增壓縮檔收集迴圈；漫畫中繼資料新增 `type` 欄位 |
+| `backend/thumbnail.py` | 新增 `generate_from_bytes(data, manga_id)` 從記憶體生成縮圖 |
+| `backend/main.py` | 新增 `_get_archive_image_list()` 與 `_read_archive_file_bytes()` 輔助函式；`open_manga_folder` 支援壓縮檔 `os.startfile()`；`get_manga_pages` 支援壓縮檔頁面清單；`get_manga_page` 支援壓縮檔頁面記憶體讀取；`get_thumbnail` 支援壓縮檔縮圖重新生成 |
+| `frontend/js/app.js` | `openLightbox()` 區分資料夾/壓縮檔圖示與文字；`openMangaFolder()` 區分 toast 訊息；`createMangaCard()` 新增壓縮檔格式徽章 |
+| `frontend/css/style.css` | 新增 `.card-archive-badge` 樣式 |
+| `CLAUDE.md` | 新增 v1.2 更新內容 |
+
+### 已知限制
+
+- **RAR/CBR**：需要作業系統安裝 `unrar` 命令列工具（Windows 可安裝 WinRAR）
+- **壓縮檔內建閱讀器效能**：大型壓縮檔（100+ 頁）每次翻頁需解壓單一檔案，略有延遲
+- **不支援 7z/CB7**：目前未實作 py7zr 支援
+- **壓縮檔內檔案大小**：`get_manga_pages` 回傳的 `size_bytes` 對壓縮檔固定為 0（無法精確取得解壓後大小）
+
+## v1.2.1 更新內容（更換漫畫目錄按鈕 + apiCall 修復）
+
+**日期**：2026-06-11
+
+### 新增功能
+- ✅ Header 左側（Logo 旁邊）新增「📂 更換目錄」按鈕，一鍵切換到其他漫畫總資料夾
+- ✅ 按鈕放置於 `.header-left` 區塊，緊鄰漫畫數量顯示（`#header-count`），視覺上與 Logo/名稱屬同一群組
+- ✅ 更換目錄後自動掃描新資料夾，無需重啟應用程式
+- ✅ 若取消選擇或 API 回應異常，自動恢復為原來的漫畫清單
+- ✅ 新增鍵盤快捷鍵 `Ctrl+Shift+O` 直接開啟目錄選擇對話框
+
+### Bug 修復
+| Bug | 原因 | 修復方式 |
+|-----|------|----------|
+| `apiCall()` 對所有請求（含無 body 的 POST/GET）自動附加 `Content-Type: application/json` 標頭 | 可能觸發不必要的 CORS preflight，或導致某些環境下請求異常 | `apiCall()` 只對攜帶 body 的請求設定 `Content-Type: application/json`；無 body 的 POST（如 `/select-folder`、`/rescan`、`/open/{id}` 等）不再強制附加此標頭 |
+| `selectAndScanFolder()` 在 apiCall 回傳 null 時 UI 卡在空白狀態 | 只處理了 `cancelled` 與成功兩種情況，null 未處理 | 簡化分支邏輯，非成功路徑一律恢復先前 UI 狀態 |
+
+### 修改檔案
+| 檔案 | 變更內容 |
+|------|----------|
+| `frontend/index.html` | 從 Header 工具列移除 `#btn-change-folder`；改為放置於 `.header-left` 區塊（Logo 與漫畫數量旁邊） |
+| `frontend/css/style.css` | 新增 `.header-change-folder-btn` 樣式（透明背景、圓角邊框、hover 效果） |
+| `frontend/js/app.js` | `apiCall()` 改為僅在攜帶 body 時設定 Content-Type；`selectAndScanFolder()` 簡化分支邏輯，增加 null guard |
+| `CLAUDE.md` | 更新 v1.2.1 變更內容 |
+
+## v1.3 更新內容（長條式閱讀縮放重構）
+
+**日期**：2026-06-12
+
+### 動機
+
+v1.1.4 / v1.2 的長條式縮放使用 CSS `transform: scale()` + `transformOrigin` + `paddingBottom`/`paddingRight`
+實現，存在以下根本性問題：
+
+- `transform: scale()` 不影響佈局尺寸，scrollable 區域維持原始大小
+- 用 padding 延伸 scrollable 區域需要精確測量自然高度/寬度，時機難以掌握
+- `transformOrigin` 與 flex 容器的 `align-items` 互相干擾
+- 拖曳時螢幕像素需除以縮放倍率才能正確換算，且 padding 誤差導致範圍受限
+- 各種 edge case（縮放低於 100%、圖片延遲載入、視窗縮放）不斷產生新 bug
+
+### 重構方案
+
+**從 `transform: scale()` 切換為設定 wrapper 實際寬度**，讓瀏覽器原生 overflow 捲動處理一切：
+
+| 舊方案 | 新方案 |
+|--------|--------|
+| `transform: scale()` 在 strip 上 | 直接在 `.reader-strip-wrapper` 設定 `width: viewportWidth × zoom` |
+| `paddingBottom` / `paddingRight` 延伸 scroll 區域 | 原生 `overflow-x: auto` + `overflow-y: auto` |
+| `transformOrigin` 控制縮放錨點 | 調整 `scrollLeft` / `scrollTop` 補償：`(scroll + anchor) × ratio - anchor` |
+| 拖曳需除以縮放倍率換算 | 直接對應 viewport scroll 位置，無需換算 |
+
+### 修改檔案
+
+| 檔案 | 變更內容 |
+|------|----------|
+| `frontend/css/style.css` | `.reader-viewport.scroll-mode`：`overflow-x: hidden` → `overflow-x: auto` |
+| `frontend/js/app.js` | 重寫 `applyScrollZoom()`：改為設定 wrapper 寬度 + 圖片填滿；`handleReaderWheel()` 簡化長條分支；`buildScrollStrip()` 預設 `align-items: center`；`img.onload` 套用當前縮放至新載入的 wrapper；移除 `readerStripNaturalHeight`/`readerStripNaturalWidth` 狀態；`readerDragStart()` 長條拖曳不再限於縮放狀態 |
+| `CLAUDE.md` | 更新版本號與 v1.3 變更內容 |
+
+### 核心設計決策
+
+#### 1. Wrapper 控制佈局，圖片填滿容器
+
+```javascript
+// applyScrollZoom(newZoom, anchorX, anchorY)
+const scaledW = Math.round(vp.clientWidth * newZoom);
+wrappers.forEach(w => { w.style.width = `${scaledW}px`; });
+images.forEach(img => {
+    img.style.width = "100%";
+    img.style.maxWidth = "none";
+});
+```
+
+Wrapper 的寬度直接決定佈局尺寸，圖片設為 `width: 100%` 填滿 wrapper。
+瀏覽器自動計算正確的 `scrollWidth`/`scrollHeight`，overflow 捲動完全原生。
+
+#### 2. 對齊模式動態切換
+
+- **> 100%**：`align-items: flex-start` — scrollLeft=0 即圖片左緣，可向右捲動
+- **≤ 100%**：`align-items: center` — 圖片置中，視覺平衡
+
+在 100% 交界處 wrapper 恰好填滿 viewport，center 與 flex-start 視覺上無差異，切換無畫面跳動。
+
+#### 3. 縮放錨點策略
+
+- **≥ 100%**：錨點 = 滑鼠位置 `(mx, my)` — 滑鼠指向式精準縮放
+- **< 100%**：錨點 = viewport 中心 — 以畫面中央為基準縮小，保持平衡
+
+#### 4. 強制佈局重算
+
+設定 wrapper 寬度後、調整 scroll 位置前，呼叫 `void vp.offsetWidth` 強制瀏覽器
+reflow，確保 `scrollWidth` 反映新的 wrapper 尺寸後再設定 scroll 位置。
+
+#### 5. 延遲載入圖片自動套用縮放
+
+`img.onload` 回調中檢查當前縮放狀態，自動為新載入的圖片套用對應的 wrapper 寬度：
+
+```javascript
+if (Math.abs(state.readerZoom - 1.0) >= 0.01 && state.readerMode === "scroll") {
+    const zoomedW = Math.round(DOM.readerViewport.clientWidth * state.readerZoom);
+    wrapper.style.width = `${zoomedW}px`;
+    img.style.width = "100%";
+    img.style.maxWidth = "none";
+}
+```
+
+### 已棄用的程式碼
+
+| 棄用項目 | 原因 |
+|----------|------|
+| `state.readerStripNaturalHeight` / `readerStripNaturalWidth` | 新方案不再需要測量自然尺寸 |
+| `DOM.readerStrip.style.transform` | 不再使用 CSS transform 縮放 |
+| `DOM.readerStrip.style.transformOrigin` | 不再需要 transform-origin |
+| `DOM.readerStrip.style.paddingBottom` / `paddingRight` | 原生 overflow 取代 padding hack |
+| `applyScrollZoom(originXPct)` 舊簽名 | 改為 `applyScrollZoom(newZoom, anchorX, anchorY)` |
+| `readerDragStart` 中 `zoom <= 1.01 return` | 長條拖曳不再限於縮放狀態，任何倍率皆可拖曳 |

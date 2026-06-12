@@ -17,5 +17,11 @@ pywebview>=4.4.0
 # 檔案上傳（自訂封面上傳功能）
 python-multipart>=0.0.5
 
+# 壓縮檔支援（ZIP/CBZ、RAR/CBR 漫畫格式）
+rarfile>=4.1
+
+# 自然排序（封面偵測 fallback：對檔名做人類直覺的數字排序）
+natsort>=8.4.0
+
 # 靜態檔案服務（FastAPI 內建，無需額外安裝）
 # aiofiles>=23.2.0  # 可選：提升 StaticFiles 效能
