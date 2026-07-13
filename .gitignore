@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -27,9 +27,9 @@ Desktop.ini
 
 # SC-Viewer (runtime data)
 .thumb_cache/
-bookmarks.json
-settings.json
-custom_covers.json
+user_config/bookmarks.json
+user_config/settings.json
+user_config/custom_covers.json
 
 # Logs
 *.log

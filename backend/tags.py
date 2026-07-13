@@ -19,8 +19,9 @@ from typing import Any, Optional
 from .utils import safe_print as _safe_print
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TAG_DEFINITIONS_FILE = PROJECT_ROOT / "tag_definitions.json"
-MANGA_TAGS_FILE = PROJECT_ROOT / "manga_tags.json"
+USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+TAG_DEFINITIONS_FILE = USER_CONFIG_DIR / "tag_definitions.json"
+MANGA_TAGS_FILE = USER_CONFIG_DIR / "manga_tags.json"
 
 
 class TagManager:
@@ -29,6 +30,7 @@ class TagManager:
     def __init__(self) -> None:
         self._definitions: list[dict] = []   # 標籤定義列表 [{id, name, color}]
         self._mappings: dict[str, list[str]] = {}  # manga_id → [tag_id, ...]
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         self.load()
 
     # ------------------------------------------------------------------

@@ -5,7 +5,7 @@
  *
  * 設計原則：
  * - IIFE 封裝，僅暴露 window.ContextMenu 命名空間
- * - 選單項目：修改標題、刪除
+ * - 選單項目：修改標題、更換封面、刪除
  */
 
 (function () {
@@ -15,6 +15,7 @@
     var _currentMangaId = null;
     var _onRename = null;
     var _onDelete = null;
+    var _onCoverChange = null;
 
     function _ensureMenu() {
         if (_menu) return;
@@ -34,7 +35,7 @@
 
         // 確保選單不超出視窗邊界
         var menuW = _menu.offsetWidth || 180;
-        var menuH = _menu.offsetHeight || 90;
+        var menuH = _menu.offsetHeight || 130;
         var winW = window.innerWidth;
         var winH = window.innerHeight;
         if (x + menuW > winW) x = winW - menuW - 8;
@@ -64,9 +65,15 @@
         if (_onDelete && id) _onDelete(id);
     }
 
+    function _handleCoverChange() {
+        var id = _currentMangaId;
+        hide();
+        if (_onCoverChange && id) _onCoverChange(id);
+    }
+
     /**
      * 初始化選單事件（僅需呼叫一次）
-     * @param {{onRename: function, onDelete: function}} callbacks
+     * @param {{onRename: function, onCoverChange: function, onDelete: function}} callbacks
      */
     function init(callbacks) {
         _ensureMenu();
@@ -74,11 +81,14 @@
         _menu._bound = true;
 
         _onRename = (callbacks && callbacks.onRename) || null;
+        _onCoverChange = (callbacks && callbacks.onCoverChange) || null;
         _onDelete = (callbacks && callbacks.onDelete) || null;
 
         var btnRename = document.getElementById("ctx-rename");
+        var btnCoverChange = document.getElementById("ctx-change-cover");
         var btnDelete = document.getElementById("ctx-delete");
         if (btnRename) btnRename.addEventListener("click", _handleRename);
+        if (btnCoverChange) btnCoverChange.addEventListener("click", _handleCoverChange);
         if (btnDelete) btnDelete.addEventListener("click", _handleDelete);
 
         // 點擊選單外部關閉

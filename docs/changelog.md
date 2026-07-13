@@ -1,6 +1,6 @@
 ﻿# SC-Viewer 版本更新歷史
 
-> 按時間倒序排列（最新在前）。所有版本號使用 `Demo` 前綴。
+> 按時間倒序排列（最新在前）。
 
 ---
 
@@ -48,17 +48,32 @@
 - 長條式閱讀器右上角顯示當前頁面檔名
 - 預覽頁換頁按鈕在淺色主題下改為主題色，解決不可見問題
 - 清除快取確認從瀏覽器 `confirm()` 改為自訂模態框
+- 右鍵選單新增「更換封面」快捷選項
+- 用戶設定檔整合至 `user_config/` 資料夾
+- 多語言支援（繁體中文 / 簡體中文 / English），自動偵測 OS locale
+- 設定面板新增語言選擇區塊
 
 ### 修改檔案
 | 檔案 | 變更 |
 |------|------|
-| `backend/main.py` | `asyncio`、`_ScanState`、async lifespan、scan_state API、修正重複 import |
+| `backend/main.py` | `asyncio`、`_ScanState`、async lifespan、scan_state API、修正重複 import；settings PUT 新增 `lang` |
 | `backend/scanner.py` | `_find_cover()` 重構為 scandir + early exit |
-| `frontend/index.html` | `#restore-indicator`、`#cache-clear-modal` |
+| `backend/settings.py` | 新增 `_detect_os_lang()`、`lang` 預設值；路徑改為 `user_config/` |
+| `backend/bookmarks.py` | 路徑改為 `user_config/` |
+| `backend/covers.py` | 路徑改為 `user_config/` |
+| `backend/tags.py` | 路徑改為 `user_config/` |
+| `frontend/index.html` | `#restore-indicator`、`#cache-clear-modal`、`#ctx-change-cover`、語言選擇器、`data-i18n`、`i18n.js` |
+| `frontend/js/i18n.js` | **新檔案** — 國際化模組（IIFE，`window.I18n`） |
 | `frontend/js/loading.js` | `showRestore()` / `hideRestore()` |
-| `frontend/js/app.js` | 恢復輪詢、cache-clear-modal、scroll mode 檔名顯示 |
+| `frontend/js/app.js` | 恢復輪詢、cache-clear-modal、scroll mode 檔名顯示、ContextMenu onCoverChange、I18n 整合 |
+| `frontend/js/context-menu.js` | 新增 `_onCoverChange` / `_handleCoverChange` |
+| `frontend/lang/zh-TW.json` | **新檔案** — 繁體中文語言包 |
+| `frontend/lang/zh-CN.json` | **新檔案** — 簡體中文語言包 |
+| `frontend/lang/en.json` | **新檔案** — 英文語言包 |
 | `frontend/css/style.css` | 預覽頁換頁按鈕主題色修復 |
-| `run.py` | `maximized=True` |
+| `icon/languages.svg` | **新檔案** — 語言選擇圖標 |
+| `run.py` | `maximized=True`；新增 `/lang` 靜態路由 |
+| `.gitignore` | 更新為 `user_config/` 目錄 |
 
 
 ---

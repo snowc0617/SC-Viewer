@@ -16,7 +16,8 @@ from typing import Optional
 from .utils import safe_print as _safe_print
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-BOOKMARKS_FILE = PROJECT_ROOT / "bookmarks.json"
+USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+BOOKMARKS_FILE = USER_CONFIG_DIR / "bookmarks.json"
 
 
 class BookmarkManager:
@@ -24,6 +25,7 @@ class BookmarkManager:
 
     def __init__(self) -> None:
         self._bookmarks: set[str] = set()  # 使用 set 確保 O(1) 查詢
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         self.load()
 
     # ------------------------------------------------------------------

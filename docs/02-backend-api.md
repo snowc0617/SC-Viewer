@@ -202,7 +202,7 @@ app.add_middleware(CORSMiddleware,
 回傳完整設定字典。
 
 **`PUT /api/settings`**
-部分更新設定。僅允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`
+ 部分更新設定。僅允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`, `lang`
 
 ---
 

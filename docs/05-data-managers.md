@@ -9,7 +9,7 @@
 管理使用者為「無封面漫畫」手動新增的自訂封面圖片。
 
 ### 檔案位置
-- 對應關係：`custom_covers.json`（專案根目錄）
+- 對應關係：`user_config/custom_covers.json`
 - 封面圖片：`.thumb_cache/custom_covers/`
 
 ### JSON 結構
@@ -47,7 +47,7 @@ set_cover(manga_id, source_path)
 管理使用者標記的書籤（最愛漫畫）。
 
 ### 檔案位置
-- `bookmarks.json`（專案根目錄）
+- `user_config/bookmarks.json`
 
 ### JSON 結構
 ```json
@@ -78,7 +78,7 @@ set_cover(manga_id, source_path)
 管理應用程式使用者設定。
 
 ### 檔案位置
-- `settings.json`（專案根目錄）
+- `user_config/settings.json`
 
 ### 預設值
 ```python

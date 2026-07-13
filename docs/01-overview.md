@@ -1,6 +1,6 @@
 ﻿# SC-Viewer 專案概覽
 
-> 給 AI 助手（Claude 等）的專案上下文入口。本文件提供整體架構理解，詳細技術內容請參閱對應模組文檔。
+> 給開發人員的專案上下文入口。本文件提供整體架構理解，詳細技術內容請參閱對應模組文檔。
 
 ## 專案簡介
 
@@ -57,14 +57,19 @@
 | `backend/utils.py` | 共用工具 | safe_print() 函式 |
 | `frontend/index.html` | 主頁面 | SC-Viewer logo、搜尋框、網格容器、燈箱、封面模態框、設定模態框、預覽頁、閱讀器、分頁器 |
 | `frontend/css/style.css` | 樣式 | 5 主題（CSS 變數 + `--icon-color`）、SVG 圖標系統、標籤徽章樣式、無封面卡片樣式、設定模態框樣式、閱讀器樣式、RWD |
-| `frontend/js/app.js` | 前端邏輯 | 全功能：掃描、搜尋、排序、分頁、書籤、燈箱、封面新增、設定管理、預覽頁、閱讀器 |
+| `frontend/js/app.js` | 前端邏輯 | 全功能：掃描、搜尋、排序、分頁、書籤、燈箱、封面新增、設定管理、預覽頁、閱讀器、語言切換 |
+| `frontend/js/i18n.js` | 國際化 | 語言載入、DOM 翻譯、參數替換（v0.5.4-alpha） |
 | `frontend/js/tags.js` | 標籤前端 | 標籤徽章渲染、標籤選擇器下拉選單、標籤過濾（v1.5） |
-| `frontend/js/loading.js` | 載入模組 | 區域性載入覆蓋層控制（v1.5.2） |
-| `frontend/js/context-menu.js` | 右鍵選單 | 漫畫卡片右鍵操作選單（v1.5.3） |
-| `tag_definitions.json` | 標籤定義 | 使用者自訂標籤定義，可匯出/匯入（v1.5） |
-| `manga_tags.json` | 漫畫標籤對應 | 漫畫 ID → 標籤 ID 對應表，不可匯出/匯入（v1.5） |
-| `logo/sclogo.png` | 應用程式 Logo | 顯示於 Header 標題與瀏覽器 favicon |
-| `icon/*.svg` | SVG 圖標 | 12 款，含 `funnel.svg` 標籤過濾圖標（v1.5） |
+| `frontend/js/loading.js` | 載入模組 | 區域性載入覆蓋層、背景恢復輪詢（v1.5.2） |
+| `frontend/js/context-menu.js` | 右鍵選單 | 漫畫卡片右鍵操作選單（修改標題/更換封面/刪除） |
+| `frontend/lang/zh-TW.json` | 繁體中文語言包 | 179 個 key（v0.5.4-alpha） |
+| `frontend/lang/zh-CN.json` | 簡體中文語言包 | 179 個 key（v0.5.4-alpha） |
+| `frontend/lang/en.json` | 英文語言包 | 179 個 key（v0.5.4-alpha） |
+| `user_config/settings.json` | 應用設定 | 主題、語言、排序等偏好（v0.5.4-alpha 整合至 user_config/） |
+| `user_config/tag_definitions.json` | 標籤定義 | 可匯出/匯入 |
+| `user_config/manga_tags.json` | 漫畫標籤對應 | 漫畫 ID → 標籤 ID 對應表 |
+| `logo/sclogo.png` | 應用程式 Logo | Header 標題與瀏覽器 favicon |
+| `icon/*.svg` | SVG 圖標 | 16 款，含 `languages.svg` 語言圖標 |
 
 ## 快速指令
 
@@ -93,4 +98,4 @@ pip install -r requirements.txt
 - [桌面進入點](08-run-entry.md) — run.py、pywebview、生命週期
 - [已知陷阱](09-pitfalls.md) — 開發注意事項與規範
 - [設定檔與快取](10-config.md) — 設定檔位置與快取結構
-- [版本歷史](changelog.md) — v0.0.0-alpha ~ v1.5.3 完整更新記錄
+- [版本歷史](changelog.md) — v0.0.0-alpha ~ v0.5.4-alpha 完整更新記錄

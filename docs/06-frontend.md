@@ -405,7 +405,7 @@ window.Loading = {
 
 | 方法 | 說明 |
 |------|------|
-| `init(callbacks)` | 初始化選單事件，傳入 `{ onRename, onDelete }` 回調 |
+| `init(callbacks)` | 初始化選單事件，傳入 `{ onRename, onCoverChange, onDelete }` 回調 |
 | `show(mangaId, x, y)` | 在指定座標顯示選單，自動貼齊視窗邊界 |
 | `hide()` | 隱藏選單，清除當前漫畫 ID |
 
@@ -420,8 +420,9 @@ window.Loading = {
 ```javascript
 // initApp() 中初始化
 ContextMenu.init({
-    onRename: (mangaId) => { /* 查找漫畫 → openRenameModal */ },
-    onDelete: (mangaId) => { /* 查找漫畫 → handleDeleteManga */ },
+    onRename: (mangaId) => { /* openRenameModal */ },
+    onCoverChange: (mangaId) => { /* openCoverUploadModal */ },
+    onDelete: (mangaId) => { /* handleDeleteManga */ },
 });
 
 // createMangaCard() 中綁定右鍵事件
@@ -512,6 +513,54 @@ function startRestorePolling() {
 showRestore: function () { _show("restore-indicator"); },
 hideRestore: function () { _hide("restore-indicator"); },
 ```
+
+---
+
+## 國際化模組 — i18n.js（v0.5.4-alpha）
+
+`frontend/js/i18n.js` 是遵循 J1 慣例的獨立 IIFE 模組，提供多語言支援。
+
+### 支援語言
+
+| 代碼 | 語言 | 語言包路徑 |
+|------|------|-----------|
+| `zh-TW` | 繁體中文 | `frontend/lang/zh-TW.json` |
+| `zh-CN` | 簡體中文 | `frontend/lang/zh-CN.json` |
+| `en` | English | `frontend/lang/en.json` |
+
+### 公開 API
+
+```javascript
+window.I18n = {
+    load: async function(lang),   // 載入語言包（含 DOM 更新）
+    t: function(key, params),     // 翻譯，找不到回傳 null（非 raw key）
+    getLang: function(),          // 目前語言代碼
+    applyToDOM: function(),       // 掃描 [data-i18n] 替換 DOM（僅在有翻譯時）
+};
+```
+
+### JS 動態文字整合
+
+`app.js` 與 `tags.js` 均使用 `_tt(key, params, fallback)` 輔助函式包裝：
+
+```javascript
+function _tt(key, params, fallback) {
+    if (window.I18n && typeof window.I18n.t === "function") {
+        var v = window.I18n.t(key, params);
+        if (v !== null) return v;
+    }
+    return fallback || key;
+}
+```
+
+- `t()` 找不到 key 時回傳 `null`，`_tt()` 退回使用 fallback（原始中文）
+- 確保語言檔載入失敗時 UI 不會顯示 raw key
+- **179 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags）
+
+### 語言偵測流程
+
+後端啟動時透過 `locale.getdefaultlocale()` 自動偵測 OS 語言，寫入 `user_config/settings.json`。
+前端載入設定後以 `I18n.load()` 載入對應語言包，用戶可在設定面板手動切換。
 
 ---
 

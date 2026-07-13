@@ -222,6 +222,28 @@ import shutil
 
 ---
 
+## 陷阱 17：data-i18n 不適用於 `<option>` 內嵌 span
+
+❌ **問題**：`<span>` 在 `<option>` 內會被瀏覽器忽略。
+
+```html
+<!-- ❌ 無效 — span 不會渲染 -->
+<option value="12"><span data-i18n="key">12 部</span></option>
+
+<!-- ✅ 正確 — data-i18n 直接加在 option 上 -->
+<option value="12" data-i18n="settings.per_page_12">12 部</option>
+```
+
+---
+
+## 陷阱 18：batch replace 可能破壞字串拼接
+
+❌ **問題**：使用 `_tt()` 包裝靜態字串時，若該字串同時出現在純字串賦值與字串拼接語境中，bulk replace 可能把 `_tt("key", ...)` 插入 `+ "text"` 內，破壞語法。
+
+✅ **必須**：檢查替換目標的上下文，避免在 `+ "..."` 拼接中套用 `_tt()`。
+
+---
+
 ## 相關文檔
 
 - [漫畫掃描器](03-scanner.md) — ID 系統與 safe_print 詳細說明

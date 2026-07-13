@@ -20,8 +20,10 @@
 │  ┌───────────────────────────────────┐  │
 │  │  frontend/ (HTML/CSS/JS)          │  │
 │  │  - index.html                     │  │
-│  │  - css/style.css (5 主題)         │  │
+│  │  - css/style.css (6 主題)         │  │
+│  │  - lang/ (zh-TW/zh-CN/en 語言包)  │  │
 │  │  - js/app.js (主要邏輯)           │  │
+│  │  - js/i18n.js (國際化)            │  │
 │  │  - js/tags.js (標籤系統)           │  │
 │  │  - js/loading.js (載入指示)        │  │
 │  │  - js/context-menu.js (右鍵選單)    │  │
@@ -35,6 +37,7 @@
 │  │  - covers.py (自訂封面)           │  │
 │  │  - bookmarks.py (書籤)            │  │
 │  │  - settings.py (設定)             │  │
+│  │  - tags.py (標籤管理器)            │  │
 │  │  - utils.py (safe_print)          │  │
 │  └───────────────────────────────────┘  │
 └─────────────────────────────────────────┘
@@ -49,12 +52,12 @@
 | [漫畫掃描器](docs/03-scanner.md) | ID 系統、封面偵測、壓縮檔支援 | 修改掃描邏輯 |
 | [縮圖與快取](docs/04-thumbnail.md) | 縮圖生成、快取管理、清理機制 | 修改縮圖行為 |
 | [資料管理器](docs/05-data-managers.md) | CoverManager、BookmarkManager、SettingsManager | 修改持久化邏輯 |
-| [前端架構](docs/06-frontend.md) | HTML/CSS/JS 架構、狀態管理、6 種主題（含黑白漫畫風格）、右鍵選單、標籤系統 | 修改前端功能 |
+| [前端架構](docs/06-frontend.md) | HTML/CSS/JS 架構、狀態管理、6 種主題、右鍵選單、標籤系統、國際化 | 修改前端功能 |
 | [漫畫閱讀器](docs/07-reader.md) | 翻頁式、長條式閱讀、預覽頁 | 修改閱讀器 |
-| [桌面進入點](docs/08-run-entry.md) | run.py、pywebview、生命週期 | 修改啟動流程 |
+| [桌面進入點](docs/08-run-entry.md) | run.py、pywebview、生命週期、靜態路由 | 修改啟動流程 |
 | [已知陷阱](docs/09-pitfalls.md) | 開發注意事項與規範 | 開發前必讀 |
-| [設定檔與快取](docs/10-config.md) | JSON 設定檔位置與快取結構 | 了解持久化 |
-| [版本歷史](docs/changelog.md) | v0.0.0-alpha ~ v0.4.0-alpha 更新記錄 | 查閱過往變更 |
+| [設定檔與快取](docs/10-config.md) | user_config/ 設定檔、.thumb_cache/ 快取結構 | 了解持久化 |
+| [版本歷史](docs/changelog.md) | v0.0.0-alpha ~ v0.5.4-alpha 更新記錄 | 查閱過往變更 |
 
 ## 快速指令
 

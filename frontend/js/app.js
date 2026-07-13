@@ -53,6 +53,8 @@ const state = {
     tagFilter: [],
     /** 當前主題名稱 */
     theme: "dark",
+    /** 當前語言代碼 */
+    lang: "zh-TW",
     /** 當前頁面的漫畫資料陣列 */
     mangaItems: [],
     /** 是否正在載入中 */
@@ -279,7 +281,7 @@ async function apiCall(endpoint, options = {}) {
     } catch (error) {
         // 網路錯誤（後端未啟動等）
         if (error.name === "TypeError" && error.message.includes("fetch")) {
-            showToast("❌ 無法連線到後端伺服器，請確認應用程式已正確啟動", "error");
+            showToast(_tt("toast.api_error", null, "❌ 無法連線到後端伺服器，請確認應用程式已正確啟動"), "error");
         } else {
             console.error("[API] 請求失敗：", error);
             showToast(`❌ ${error.message}`, "error");
@@ -422,11 +424,11 @@ function renderGrid() {
         DOM.mangaGrid.style.display = "none";
         DOM.emptyState.style.display = "flex";
         DOM.emptyState.querySelector("h2").textContent =
-            state.searchQuery ? "找不到符合的漫畫" : "沒有漫畫";
+            state.searchQuery ? _tt("grid.no_match", null, "找不到符合的漫畫") : _tt("grid.no_manga", null, "沒有漫畫");
         DOM.emptyState.querySelector("p").textContent =
             state.searchQuery
-                ? `沒有名稱包含「${state.searchQuery}」的漫畫，請嘗試其他關鍵字`
-                : "請選擇包含漫畫子資料夾的目錄";
+                ? _tt("grid.no_name_match", {q: state.searchQuery}, "沒有名稱包含「" + state.searchQuery + "」的漫畫，請嘗試其他關鍵字")
+                : _tt("grid.select_folder_hint", null, "請選擇包含漫畫子資料夾的目錄");
         DOM.btnSelectFolderEmpty.style.display =
             state.searchQuery ? "none" : "inline-block";
         DOM.appFooter.style.display = "none";
@@ -510,7 +512,7 @@ function createMangaCard(manga, index) {
         noCoverPlaceholder.className = "card-placeholder no-cover-placeholder";
         noCoverPlaceholder.innerHTML = `
             <span class="no-cover-icon"><img src="/icon/file-question-mark.svg" style="width:2.5rem;height:2.5rem;opacity:0.6" alt=""></span>
-            <span class="no-cover-text">點擊新增封面</span>
+            <span class="no-cover-text">_tt("card.click_add_cover", null, "點擊新增封面")</span>
         `;
         // 顯示為可見（不加 hidden 類別）
         noCoverPlaceholder.style.opacity = "1";
@@ -523,7 +525,7 @@ function createMangaCard(manga, index) {
         // 自訂封面標籤
         const noCoverBadge = document.createElement("span");
         noCoverBadge.className = "card-no-cover-badge";
-        noCoverBadge.textContent = "無封面";
+        noCoverBadge.textContent = _tt("card.no_cover", null, "無封面");
 
         coverWrapper.appendChild(noCoverPlaceholder);
         coverWrapper.appendChild(bookmarkIndicator);
@@ -698,7 +700,7 @@ async function toggleOrder() {
     } else {
         DOM.orderIcon.classList.remove("rotated");
     }
-    DOM.orderToggle.title = state.order === "asc" ? "目前：升冪排序" : "目前：降冪排序";
+    DOM.orderToggle.title = state.order === "asc" ? _tt("header.sort_asc", null, "目前：升冪排序") : _tt("header.sort_desc", null, "目前：降冪排序");
     state.page = 1;
     await loadManga();
 }
@@ -794,7 +796,7 @@ async function toggleBookmark(mangaId) {
                 updateLightboxBookmarkButton();
             }
             showToast(
-                result.bookmarked ? "⭐ 已加入書籤" : "已取消書籤",
+                result.bookmarked ? _tt("toast.bookmark_added_full", null, "⭐ 已加入書籤") : _tt("toast.bookmark_removed_full", null, "已取消書籤"),
                 "success"
             );
             // 重新渲染當前頁面以更新卡片書籤圖示
@@ -831,14 +833,14 @@ function openLightbox(manga) {
         ? '<img src="/icon/package.svg" class="icon-svg-sm" alt="">'
         : '<img src="/icon/folder.svg" class="icon-svg-sm" alt="">';
     const typeLabel = isArchive
-        ? (manga.relative_path || manga.name) + "（壓縮檔）"
+        ? (manga.relative_path || manga.name)
         : (manga.relative_path || manga.name);
-    DOM.lightboxDetails.innerHTML = typeIconHtml + " " + typeLabel + " ｜ " + '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0) + " 張圖片";
+    DOM.lightboxDetails.innerHTML = typeIconHtml + " " + typeLabel + _tt("label.separator", null, " ｜ ") + '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0);
 
     // 更新「開啟」按鈕文字
     DOM.lightboxOpenFolder.innerHTML = isArchive
-        ? '<img src="/icon/package.svg" class="icon-svg" alt=""> 開啟壓縮檔'
-        : '<img src="/icon/folder.svg" class="icon-svg" alt=""> 開啟資料夾';
+        ? '<img src="/icon/package.svg" class="icon-svg" alt=""> ' + _tt("lightbox.open_archive", null, "開啟壓縮檔")
+        : '<img src="/icon/folder.svg" class="icon-svg" alt=""> ' + _tt("lightbox.open_folder", null, "開啟資料夾");
 
     updateLightboxBookmarkButton();
 
@@ -860,8 +862,8 @@ function updateLightboxBookmarkButton() {
     if (!state.lightboxManga) return;
     const isBookmarked = state.lightboxManga.bookmarked;
     DOM.lightboxBookmark.innerHTML = isBookmarked
-        ? '<img src="/icon/star.svg" class="icon-svg" alt=""> 取消書籤'
-        : '<img src="/icon/star.svg" class="icon-svg icon-star-inactive" alt=""> 加入書籤';
+        ? '<img src="/icon/star.svg" class="icon-svg" alt=""> ' + _tt("lightbox.unbookmark", null, "取消書籤")
+        : '<img src="/icon/star.svg" class="icon-svg icon-star-inactive" alt=""> ' + _tt("lightbox.bookmark", null, "加入書籤");
 }
 
 // ==================================================================
@@ -889,7 +891,7 @@ async function openMangaPreview(manga) {
     const typeLabel = isArchive
         ? (manga.relative_path || manga.name) + "（壓縮檔）"
         : (manga.relative_path || manga.name);
-    DOM.previewDetails.innerHTML = typeIconHtml + " " + typeLabel + " ｜ " + '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0) + " 張圖片";
+    DOM.previewDetails.innerHTML = typeIconHtml + " " + typeLabel + _tt("label.separator", null, " ｜ ") + '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0);
 
     // 顯示預覽頁（先顯示資訊區，縮圖區顯示 loading）
     DOM.preview.style.display = "flex";
@@ -944,7 +946,7 @@ function renderPreviewThumbnails() {
     grid.innerHTML = "";
 
     if (totalPages === 0) {
-        grid.innerHTML = '<div class="preview-pages-empty">尚無頁面資訊</div>';
+        grid.innerHTML = '<div class="preview-pages-empty">' + _tt("preview.no_pages", null, "尚無頁面資訊") + '</div>';
         DOM.previewPagesPagination.style.display = "none";
         return;
     }
@@ -956,7 +958,7 @@ function renderPreviewThumbnails() {
         const page = state.previewPages[i];
         const card = document.createElement("div");
         card.className = "preview-page-thumb";
-        card.title = `第 ${i + 1} 頁 — ${page.filename}`;
+        card.title = _tt("preview.page_hint", {page: i+1, file: page.filename}, "第 " + (i+1) + " 頁 — " + page.filename);
         card.addEventListener("click", () => {
             const manga = state.previewManga;
             closeMangaPreview();
@@ -967,7 +969,7 @@ function renderPreviewThumbnails() {
 
         const img = document.createElement("img");
         img.src = `${API_BASE}/manga/${encodeURIComponent(state.previewManga.id)}/page/${i}/thumb`;
-        img.alt = `第 ${i + 1} 頁`;
+        img.alt = _tt("preview.page_num", {page: i+1}, "第 " + (i+1) + " 頁");
         img.loading = "lazy";
 
         const idxLabel = document.createElement("span");
@@ -1089,9 +1091,9 @@ async function loadCacheStats() {
         const response = await fetch(`${API_BASE}/cache/stats`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const stats = await response.json();
-        statsEl.textContent = `${stats.file_count} 個檔案，共 ${stats.total_size}`;
+        statsEl.textContent = _tt("settings.cache_stats_detail", {count: stats.file_count, size: stats.total_size}, stats.file_count + " 個檔案，共 " + stats.total_size);
     } catch {
-        statsEl.textContent = "無法取得統計";
+        statsEl.textContent = _tt("settings.cache_stats_unavailable", null, "無法取得統計");
     }
 }
 
@@ -1114,18 +1116,18 @@ function closeCacheClearModal() {
 async function handleCacheClearConfirm() {
     DOM.cacheClearConfirmBtn.disabled = true;
     DOM.cacheClearStatus.style.display = "block";
-    DOM.cacheClearStatus.textContent = "⏳ 正在清除…";
+    DOM.cacheClearStatus.textContent = _tt("modal.clearing", null, "⏳ 正在清除…");
     DOM.cacheClearStatus.className = "cover-upload-status loading";
 
     try {
         const result = await apiCall("/cache/clear", { method: "POST" });
         if (result && result.success) {
             closeCacheClearModal();
-            showToast("🗑 " + result.message, "success");
+            showToast(result.message, "success");
             await loadCacheStats();
         }
     } catch {
-        DOM.cacheClearStatus.textContent = "❌ 清除快取失敗";
+        DOM.cacheClearStatus.textContent = _tt("toast.cache_clear_failed", null, "❌ 清除快取失敗");
         DOM.cacheClearStatus.className = "cover-upload-status error";
         DOM.cacheClearConfirmBtn.disabled = false;
     }
@@ -1149,11 +1151,11 @@ function openCoverUploadModal(manga) {
 
     // 重設對話框狀態
     DOM.coverUploadTitle.innerHTML = isReplace
-        ? `更換封面：<br>「${manga.name}」`
-        : `新增封面：<br>「${manga.name}」`;
+        ? _tt("modal.cover_change_title", {name: manga.name}, "更換封面：<br>「" + manga.name + "」")
+        : _tt("modal.cover_add_title", {name: manga.name}, "新增封面：<br>「" + manga.name + "」");
     document.querySelector(".modal-description").textContent = isReplace
-        ? "選擇一張新圖片來取代目前的封面。"
-        : "此漫畫資料夾內尚無封面圖片。請選擇一張圖片作為封面。";
+        ? _tt("modal.cover_change_desc", null, "選擇一張新圖片來取代目前的封面。")
+        : _tt("modal.cover_add_desc", null, "此漫畫資料夾內尚無封面圖片。請選擇一張圖片作為封面。");
     document.querySelector(".modal-icon").innerHTML = isReplace
         ? '<img src="/icon/refresh-cw.svg" class="icon-hero" alt="">'
         : '<img src="/icon/image.svg" class="icon-hero" alt="">';
@@ -1196,14 +1198,14 @@ function handleCoverFileSelected(event) {
     // 驗證檔案類型
     const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/gif"];
     if (!allowedTypes.includes(file.type)) {
-        showToast("❌ 不支援的圖片格式，請使用 JPG、PNG、WebP、BMP 或 GIF", "error");
+        showToast(_tt("toast.unsupported_format", null, "❌ 不支援的圖片格式，請使用 JPG、PNG、WebP、BMP 或 GIF"), "error");
         DOM.coverFileInput.value = "";
         return;
     }
 
     // 驗證檔案大小（限制 20MB）
     if (file.size > 20 * 1024 * 1024) {
-        showToast("❌ 圖片檔案過大，請選擇小於 20MB 的圖片", "error");
+        showToast(_tt("toast.file_too_large", null, "❌ 圖片檔案過大，請選擇小於 20MB 的圖片"), "error");
         DOM.coverFileInput.value = "";
         return;
     }
@@ -1234,7 +1236,7 @@ async function confirmCoverUpload() {
     // 顯示上傳中狀態
     DOM.coverUploadConfirmBtn.disabled = true;
     DOM.coverUploadStatus.style.display = "block";
-    DOM.coverUploadStatus.textContent = "⏳ 正在上傳並處理封面…";
+    DOM.coverUploadStatus.textContent = _tt("modal.uploading", null, "⏳ 正在上傳並處理封面…");
     DOM.coverUploadStatus.className = "cover-upload-status loading";
 
     try {
@@ -1263,7 +1265,7 @@ async function confirmCoverUpload() {
         manga.cover_path = result.cover_path;
 
         // 顯示成功訊息
-        DOM.coverUploadStatus.textContent = "✅ 封面設定成功！";
+        DOM.coverUploadStatus.textContent = _tt("modal.cover_success", null, "✅ 封面設定成功！");
         DOM.coverUploadStatus.className = "cover-upload-status success";
 
         // 短暫顯示成功訊息後關閉對話框
@@ -1272,14 +1274,14 @@ async function confirmCoverUpload() {
             // 重新渲染網格（該漫畫現在會顯示新的封面圖片）
             renderGrid();
             const msg = wasReplace
-                ? `🔄 「${manga.name}」的封面已更換`
-                : `✅ 「${manga.name}」的封面已設定完成`;
+                ? _tt("toast.cover_replaced", {name: manga.name}, "🔄 「" + manga.name + "」的封面已更換")
+                : _tt("toast.cover_set_done", {name: manga.name}, "✅ 「" + manga.name + "」的封面已設定完成");
             showToast(msg, "success");
         }, 800);
 
     } catch (error) {
         console.error("[封面] 上傳失敗：", error);
-        DOM.coverUploadStatus.textContent = `❌ 上傳失敗：${error.message}`;
+        DOM.coverUploadStatus.textContent = _tt("toast.upload_failed", {msg: error.message}, "❌ 上傳失敗：" + error.message);
         DOM.coverUploadStatus.className = "cover-upload-status error";
     } finally {
         DOM.coverUploadConfirmBtn.disabled = false;
@@ -1300,8 +1302,8 @@ function findMangaById(mangaId) {
 
 function openRenameModal(manga) {
     state.renameManga = manga;
-    DOM.renameTitle.textContent = "修改標題";
-    DOM.renameDesc.textContent = "當前名稱：" + manga.name;
+    DOM.renameTitle.textContent = _tt("modal.rename_title_inline", null, "修改標題");
+    DOM.renameDesc.textContent = _tt("modal.rename_current", {name: manga.name}, "當前名稱：" + manga.name);
     DOM.renameInput.value = manga.name;
     DOM.renameStatus.style.display = "none";
     DOM.renameModal.style.display = "flex";
@@ -1321,7 +1323,7 @@ async function handleRenameSubmit() {
     if (!state.renameManga) return;
     var newName = DOM.renameInput.value.trim();
     if (!newName) {
-        showToast("請輸入新名稱", "error");
+        showToast(_tt("toast.enter_new_name", null, "請輸入新名稱"), "error");
         return;
     }
     if (newName === state.renameManga.name) {
@@ -1331,7 +1333,7 @@ async function handleRenameSubmit() {
 
     DOM.renameConfirmBtn.disabled = true;
     DOM.renameStatus.style.display = "block";
-    DOM.renameStatus.textContent = "⏳ 正在重新命名…";
+    DOM.renameStatus.textContent = _tt("modal.renaming", null, "⏳ 正在重新命名…");
     DOM.renameStatus.className = "cover-upload-status loading";
 
     try {
@@ -1341,12 +1343,12 @@ async function handleRenameSubmit() {
         });
         if (data && data.ok) {
             closeRenameModal();
-            showToast("✅ 已重新命名為「" + newName + "」", "success");
+            showToast(_tt("toast.rename_done", {name: newName}, "✅ 已重新命名為「" + newName + "」"), "success");
             await loadManga(1);
             if (window.Tags) window.Tags.refreshAfterFolderScan();
         }
     } catch (err) {
-        DOM.renameStatus.textContent = "❌ 重新命名失敗：" + (err.message || "未知錯誤");
+        DOM.renameStatus.textContent = _tt("toast.rename_failed", {msg: (err.message || "未知錯誤")}, "❌ 重新命名失敗：" + (err.message || "未知錯誤"));
         DOM.renameStatus.className = "cover-upload-status error";
     } finally {
         DOM.renameConfirmBtn.disabled = false;
@@ -1359,7 +1361,7 @@ async function handleRenameSubmit() {
 
 function openDeleteModal(mangaId, mangaName) {
     state.deleteManga = { id: mangaId, name: mangaName };
-    DOM.deleteDesc.textContent = "確定要刪除「" + mangaName + "」嗎？此操作無法復原，將會永久刪除檔案！";
+    DOM.deleteDesc.textContent = _tt("modal.delete_desc_inline", {name: mangaName}, "確定要刪除「" + mangaName + "」嗎？此操作無法復原，將會永久刪除檔案！");
     DOM.deleteStatus.style.display = "none";
     DOM.deleteConfirmBtn.disabled = false;
     DOM.deleteModal.style.display = "flex";
@@ -1379,7 +1381,7 @@ async function handleDeleteConfirm() {
 
     DOM.deleteConfirmBtn.disabled = true;
     DOM.deleteStatus.style.display = "block";
-    DOM.deleteStatus.textContent = "⏳ 正在刪除…";
+    DOM.deleteStatus.textContent = _tt("modal.deleting", null, "⏳ 正在刪除…");
     DOM.deleteStatus.className = "cover-upload-status loading";
 
     try {
@@ -1388,12 +1390,12 @@ async function handleDeleteConfirm() {
         });
         if (data && data.ok) {
             closeDeleteModal();
-            showToast("🗑 已刪除「" + name + "」", "success");
+            showToast(_tt("toast.delete_done", {name: name}, "🗑 已刪除「" + name + "」"), "success");
             await loadManga(1);
             if (window.Tags) window.Tags.refreshAfterFolderScan();
         }
     } catch (err) {
-        DOM.deleteStatus.textContent = "❌ 刪除失敗：" + (err.message || "未知錯誤");
+        DOM.deleteStatus.textContent = _tt("toast.delete_failed", {msg: (err.message || "未知錯誤")}, "❌ 刪除失敗：" + (err.message || "未知錯誤"));
         DOM.deleteStatus.className = "cover-upload-status error";
         DOM.deleteConfirmBtn.disabled = false;
     }
@@ -1420,9 +1422,9 @@ async function openMangaFolder(mangaId) {
         await apiCall(`/open/${encodeURIComponent(mangaId)}`, { method: "POST" });
 
         if (isArchive) {
-            showToast("📦 已使用預設程式開啟壓縮檔", "success");
+            showToast(_tt("toast.archive_opened", null, "📦 已使用預設程式開啟壓縮檔"), "success");
         } else {
-            showToast("📂 已在檔案總管中開啟", "success");
+            showToast(_tt("toast.folder_opened", null, "📂 已在檔案總管中開啟"), "success");
         }
     } catch {
         // apiCall 已顯示錯誤提示
@@ -1454,7 +1456,7 @@ async function openReader(manga, options = {}) {
     try {
         const pagesData = await apiCall(`/manga/${encodeURIComponent(manga.id)}/pages`);
         if (!pagesData || pagesData.total_pages === 0) {
-            showToast("❌ 此漫畫資料夾內沒有圖片", "error");
+            showToast(_tt("toast.no_images", null, "❌ 此漫畫資料夾內沒有圖片"), "error");
             return;
         }
 
@@ -1475,7 +1477,7 @@ async function openReader(manga, options = {}) {
         applyReaderMode();
 
     } catch {
-        showToast("❌ 無法載入漫畫頁面", "error");
+        showToast(_tt("toast.cannot_load_pages", null, "❌ 無法載入漫畫頁面"), "error");
     }
 }
 
@@ -1544,7 +1546,7 @@ function loadReaderPage(index) {
     // 設定圖片來源
     const url = `${API_BASE}/manga/${encodeURIComponent(state.readerManga.id)}/page/${index}`;
     DOM.readerImage.src = url;
-    DOM.readerImage.alt = `第 ${index + 1} 頁 - ${page.filename}`;
+    DOM.readerImage.alt = _tt("reader.page_alt", {page: index+1, file: page.filename}, "第 " + (index+1) + " 頁 - " + page.filename);
 
     // 圖片載入完成後移除載入效果
     DOM.readerImage.onload = function () {
@@ -1552,7 +1554,7 @@ function loadReaderPage(index) {
     };
     DOM.readerImage.onerror = function () {
         Loading.hideReader();
-        showToast("❌ 圖片載入失敗", "error");
+        showToast(_tt("toast.image_load_failed", null, "❌ 圖片載入失敗"), "error");
     };
 
     // 更新 UI
@@ -1568,7 +1570,7 @@ function updateReaderUI() {
     const page = state.readerPages[current];
 
     // 頁碼計數器
-    DOM.readerPageCounter.textContent = `${current + 1} / ${total}`;
+    DOM.readerPageCounter.textContent = _tt("reader.page_counter", {current: current + 1, total: total}, (current + 1) + " / " + total);
 
     // 頁面檔名資訊
     if (page) {
@@ -1628,7 +1630,7 @@ function applyReaderMode() {
         DOM.readerNextBtn.style.display = "none";
         DOM.readerPageNav.style.display = "none";
         DOM.readerScrollIndicator.style.display = "";
-        DOM.readerModeToggle.innerHTML = '<img src="/icon/scroll-text.svg" class="icon-svg" alt=""> 長條';
+        DOM.readerModeToggle.innerHTML = '<img src="/icon/scroll-text.svg" class="icon-svg" alt=""> ' + _tt("reader.scroll", null, "長條");
         // 重設縮放狀態
         state.readerZoom = 1.0;
         state.readerPanX = 0;
@@ -1650,7 +1652,7 @@ function applyReaderMode() {
         DOM.readerNextBtn.style.display = "";
         DOM.readerPageNav.style.display = "";
         DOM.readerScrollIndicator.style.display = "none";
-        DOM.readerModeToggle.innerHTML = '<img src="/icon/book-open.svg" class="icon-svg" alt=""> 翻頁';
+        DOM.readerModeToggle.innerHTML = '<img src="/icon/book-open.svg" class="icon-svg" alt=""> ' + _tt("reader.page", null, "翻頁");
 
         // 重設縮放狀態
         state.readerZoom = 1.0;
@@ -1674,8 +1676,8 @@ function toggleReaderMode() {
     state.readerMode = state.readerMode === "page" ? "scroll" : "page";
     applyReaderMode();
 
-    const modeName = state.readerMode === "scroll" ? "長條式" : "翻頁式";
-    showToast(`📖 已切換為${modeName}閱讀`, "info");
+    const modeName = state.readerMode === "scroll" ? _tt("reader.scroll_mode", null, "長條式") : _tt("reader.page_mode", null, "翻頁式");
+    showToast("\u{1F4D6} " + _tt("toast.mode_changed", {mode: modeName}, "已切換為" + modeName + "閱讀"), "info");
 }
 
 /**
@@ -1786,7 +1788,7 @@ function updateScrollIndicator() {
     const scrollHeight = vp.scrollHeight - vp.clientHeight;
 
     if (scrollHeight <= 0) {
-        DOM.readerScrollIndicator.textContent = "1 / 1";
+        DOM.readerScrollIndicator.textContent = _tt("reader.page_counter_simple", {current:1,total:1}, "1 / 1");
         const firstPage = state.readerPages[0];
         if (firstPage) DOM.readerPageInfo.textContent = firstPage.filename;
         return;
@@ -1798,7 +1800,7 @@ function updateScrollIndicator() {
     const total = state.readerPages.length;
     const estimatedPage = Math.max(1, Math.min(total, Math.round(ratio * (total - 1)) + 1));
 
-    DOM.readerScrollIndicator.textContent = `${estimatedPage} / ${total} 頁`;
+    DOM.readerScrollIndicator.textContent = _tt("reader.page_counter", {current: estimatedPage, total: total}, estimatedPage + " / " + total + " 頁");
 
     // 更新右上角檔名顯示
     const page = state.readerPages[estimatedPage - 1];
@@ -2049,7 +2051,7 @@ async function rescanFolder() {
             state.total = data.total || 0;
             state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
             await loadManga(1);
-            showToast(`🔄 掃描完成，共 ${state.total} 部漫畫`, "success");
+            showToast(_tt("toast.rescan_complete", {count: state.total}, "🔄 掃描完成，共 " + state.total + " 部漫畫"), "success");
             if (window.Tags) window.Tags.refreshAfterFolderScan();
         }
     } catch {
@@ -2082,7 +2084,7 @@ async function selectAndScanFolder() {
             // 從設定載入上次的排序與主題偏好
             await loadSettings();
             await loadManga(1);
-            showToast(`✅ 掃描完成，共 ${state.total} 部漫畫`, "success");
+            showToast(_tt("toast.scan_complete", {count: state.total}, "✅ 掃描完成，共 " + state.total + " 部漫畫"), "success");
             if (window.Tags) window.Tags.refreshAfterFolderScan();
         } else {
             // 使用者取消選擇或 data 為 null，恢復先前狀態
@@ -2181,6 +2183,13 @@ async function loadSettings() {
             }
         }
 
+        // 套用語言設定
+        if (settings.lang) {
+            state.lang = settings.lang;
+            var langEl = document.getElementById("lang-select");
+            if (langEl) langEl.value = settings.lang;
+        }
+
         // 套用上次頁碼
         if (settings.last_page) {
             state.page = settings.last_page;
@@ -2273,17 +2282,28 @@ async function checkExistingScan(maxRetries = 30) {
 /** 更新頁首的漫畫數量顯示 */
 function updateHeaderCount() {
     if (state.total > 0) {
-        DOM.headerCount.textContent = `共 ${state.total} 部漫畫`;
-    } else if (state.searchQuery) {
-        DOM.headerCount.textContent = "無搜尋結果";
+    DOM.headerCount.textContent = _tt("header.manga_count", {count: state.total}, "共 " + state.total + " 部漫畫");
+    } else if (state.total === 0 && state.searchQuery) {
+        DOM.headerCount.textContent = _tt("header.no_results", null, "無搜尋結果");
     } else {
-        DOM.headerCount.textContent = "尚未選擇目錄";
+        DOM.headerCount.textContent = _tt("header.no_folder", null, "尚未選擇目錄");
     }
 }
 
 /**
+ * 翻譯輔助函式：從 I18n 取得翻譯，找不到時回傳 fallback
+ */
+function _tt(key, params, fallback) {
+    if (window.I18n && typeof window.I18n.t === "function") {
+        var v = window.I18n.t(key, params);
+        if (v !== null) return v;
+    }
+    return fallback || key;
+}
+
+/**
  * 顯示 Toast 通知
- * @param {string} message - 通知訊息
+ * @param {string} message - 通知訊息或 I18n key
  * @param {string} [type="info"] - 通知類型：info, success, error
  */
 function showToast(message, type = "info") {
@@ -2539,6 +2559,20 @@ function bindEvents() {
         perPageEl.addEventListener("change", updatePerPage);
     }
 
+    // 語言選單
+    const langEl = document.getElementById("lang-select");
+    if (langEl) {
+        langEl.addEventListener("change", async function () {
+            var newLang = langEl.value;
+            state.lang = newLang;
+            await I18n.load(newLang);
+            apiCall("/settings", {
+                method: "PUT",
+                body: JSON.stringify({ lang: newLang }),
+            }).catch(function () {});
+        });
+    }
+
     // 清除快取按鈕 → 開啟確認對話框
     const clearCacheEl = document.getElementById("btn-clear-cache");
     if (clearCacheEl) {
@@ -2611,6 +2645,7 @@ function bindEvents() {
                 sort: state.sort,
                 order: state.order,
                 per_page: state.perPage,
+                lang: state.lang,
             }),
         }).catch(() => {});
     });
@@ -2780,14 +2815,21 @@ async function initApp() {
             var manga = findMangaById(mangaId);
             if (manga) openRenameModal(manga);
         },
+        onCoverChange: function (mangaId) {
+            var manga = findMangaById(mangaId);
+            if (manga) openCoverUploadModal(manga);
+        },
         onDelete: function (mangaId) {
             var manga = findMangaById(mangaId);
             if (manga) handleDeleteManga(mangaId, manga.name);
         },
     });
 
-    // 載入設定（含主題、排序偏好）
+    // 載入設定（含主題、排序偏好、語言）
     await loadSettings();
+
+    // 初始化語言（須在 loadSettings 之後，確保 state.lang 已設定）
+    await I18n.load(state.lang);
 
     // 更新排序圖示
     if (state.order === "asc") {

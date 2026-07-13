@@ -673,9 +673,9 @@ async def get_settings():
 async def update_settings(updates: dict):
     """
     更新使用者設定（部分更新）
-    可更新的欄位：theme, sort, order, per_page, last_page
+    可更新的欄位：theme, sort, order, per_page, last_page, lang
     """
-    allowed_keys = {"theme", "sort", "order", "per_page", "last_page"}
+    allowed_keys = {"theme", "sort", "order", "per_page", "last_page", "lang"}
     filtered = {k: v for k, v in updates.items() if k in allowed_keys}
     if filtered:
         settings_mgr.set_bulk(filtered)

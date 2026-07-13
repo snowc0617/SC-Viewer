@@ -12,6 +12,14 @@
 (function () {
     "use strict";
 
+    function _tt(key, params, fallback) {
+        if (window.I18n && typeof window.I18n.t === "function") {
+            var v = window.I18n.t(key, params);
+            if (v !== null) return v;
+        }
+        return fallback || key;
+    }
+
     var _definitions = [];
     var _selectedTagIds = [];   // Header 過濾選中的 tag_id 陣列
 
@@ -70,7 +78,7 @@
         if (!isAuto) span.style.backgroundColor = "";
         span.textContent = tag.name || tag;
         if (removable && tag.id) {
-            span.title = "點擊移除";
+            span.title = _tt("tags.click_remove", null, "點擊移除");
         }
         // Badge 本體點擊 → 導回首頁依照此標籤過濾
         span.addEventListener("click", function (e) {
@@ -120,7 +128,7 @@
             if (tags.length === 0 && autoTags.length === 0) {
                 var hint = document.createElement("span");
                 hint.style.cssText = "font-size:0.8rem;color:var(--text-muted);font-style:italic;";
-                hint.textContent = "尚無標籤";
+                hint.textContent = _tt("tags.no_tags", null, "尚無標籤");
                 containerEl.appendChild(hint);
             }
         } catch (e) { containerEl.innerHTML = ""; }
@@ -189,7 +197,7 @@
         if (filtered.length === 0) {
             var empty = document.createElement("div");
             empty.className = "preview-tags-dropdown-empty";
-            empty.textContent = kw ? "無符合標籤" : "所有標籤已加入";
+            empty.textContent = kw ? _tt("tags.no_match", null, "無符合標籤") : _tt("tags.all_added", null, "所有標籤已加入");
             dropdown.appendChild(empty);
         } else {
             filtered.forEach(function (tag) {
@@ -259,7 +267,7 @@
             var s = document.createElement("input");
             s.type = "text";
             s.className = "tag-filter-popup-search";
-            s.placeholder = "搜尋標籤…";
+            s.placeholder = _tt("tags.search_placeholder", null, "搜尋標籤…");
             s.autocomplete = "off";
             s.addEventListener("input", function () { _filterPopupItems(); });
             _dom.tagFilterPopup.appendChild(s);
@@ -306,7 +314,7 @@
         if (!clear) {
             clear = document.createElement("div");
             clear.className = "tag-filter-popup-clear";
-            clear.textContent = "清除篩選";
+            clear.textContent = _tt("tags.clear_filter", null, "清除篩選");
             _dom.tagFilterPopup.appendChild(clear);
         }
         clear.onclick = function () {
@@ -414,7 +422,7 @@
         if (userTags.length === 0) {
             var empty = document.createElement("span");
             empty.className = "tags-manage-empty";
-            empty.textContent = "尚無自訂標籤";
+            empty.textContent = _tt("tags.no_custom", null, "尚無自訂標籤");
             _dom.tagsManageList.appendChild(empty);
             return;
         }
@@ -427,14 +435,14 @@
             var editBtn = document.createElement("button");
             editBtn.className = "tag-manage-btn";
             editBtn.textContent = "\u270E";
-            editBtn.title = "編輯";
+            editBtn.title = _tt("tags.edit", null, "編輯");
             editBtn.addEventListener("click", function () { _startEditTag(tag, item); });
             item.appendChild(editBtn);
 
             var delBtn = document.createElement("button");
             delBtn.className = "tag-manage-btn";
             delBtn.textContent = "\u2715";
-            delBtn.title = "刪除";
+            delBtn.title = _tt("tags.delete", null, "刪除");
             delBtn.addEventListener("click", function () { _deleteTag(tag.id); });
             item.appendChild(delBtn);
 
@@ -474,7 +482,7 @@
                 });
                 await loadDefinitions();
                 finish();
-                _showToast("標籤已更新", "success");
+                _showToast(_tt("tags.toast_updated", null, "標籤已更新"), "success");
             } catch (e) { /* ignore */ }
         });
         cancelBtn.addEventListener("click", finish);
@@ -496,16 +504,16 @@
     async function _addTagFromSettings() {
         _ensureDom();
         var name = (_dom.tagNewName && _dom.tagNewName.value || "").trim();
-        if (!name) { _showToast("請輸入標籤名稱", "error"); return; }
+        if (!name) { _showToast(_tt("tags.toast_enter_name", null, "請輸入標籤名稱"), "error"); return; }
         try {
             await _api("/tags/definition", { method: "POST", body: JSON.stringify({ name: name }) });
             await loadDefinitions();
             _renderTagManageList();
             buildFilterPopup();
             if (_dom.tagNewName) _dom.tagNewName.value = "";
-            _showToast("標籤已新增", "success");
+            _showToast(_tt("tags.toast_added", null, "標籤已新增"), "success");
         } catch (err) {
-            _showToast((err.message || "新增失敗"), "error");
+            _showToast((err.message || _tt("tags.toast_add_failed", null, "新增失敗")), "error");
         }
     }
 
@@ -518,13 +526,13 @@
         try {
             var fd = new FormData(); fd.append("file", file);
             var r = await fetch("/api/tags/import", { method: "POST", body: fd });
-            if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).detail || "匯入失敗");
+            if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).detail || _tt("tags.toast_import_failed", null, "匯入失敗"));
             var result = await r.json();
             await loadDefinitions();
             _renderTagManageList();
             buildFilterPopup();
-            _showToast((result.message || "匯入完成"), "success");
-        } catch (err) { _showToast((err.message || "匯入失敗"), "error"); }
+            _showToast((result.message || _tt("tags.toast_imported", null, "匯入完成")), "success");
+        } catch (err) { _showToast((err.message || _tt("tags.toast_import_failed", null, "匯入失敗")), "error"); }
         if (_dom.tagsImportInput) _dom.tagsImportInput.value = "";
     }
 

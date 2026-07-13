@@ -2,9 +2,9 @@
 
 > SC-Viewer 的所有持久化檔案位置與結構說明。
 
-## JSON 設定檔（專案根目錄）
+## JSON 設定檔（`user_config/` 目錄，v0.5.4-alpha 整合）
 
-### `settings.json`
+### `user_config/settings.json`
 ```json
 {
   "theme": "dark",
@@ -12,12 +12,13 @@
   "sort": "name",
   "order": "asc",
   "per_page": 28,
-  "last_page": 1
+  "last_page": 1,
+  "lang": "zh-TW"
 }
 ```
-預設值由 `backend/settings.py` 定義，載入時合併（檔案值優先，缺鍵用預設）。
+預設值由 `backend/settings.py` 定義，`lang` 在首次啟動時自動偵測 OS locale。
 
-### `bookmarks.json`
+### `user_config/bookmarks.json`
 ```json
 {
   "ids": ["abc123def456", "789012abc345"]

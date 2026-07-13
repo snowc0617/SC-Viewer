@@ -56,7 +56,7 @@ webview.start(debug=args.debug, private_mode=True)
 
 使用無痕模式啟動 WebView2。**原因**：解決 WebView2 持久快取導致舊版 JS/CSS 被載入的問題。
 
-- SC-Viewer 所有設定均透過後端 API 持久化（`settings.json`、`bookmarks.json` 等）
+- SC-Viewer 所有設定均透過後端 API 持久化（`user_config/settings.json`、`user_config/bookmarks.json` 等）
 - 前端未使用 `localStorage`
 - private_mode 無任何副作用，且確保每次啟動載入最新靜態檔案
 

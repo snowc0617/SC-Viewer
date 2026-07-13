@@ -6,6 +6,7 @@ SC-Viewer 設定管理模組
 """
 
 import json
+import locale
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -13,9 +14,27 @@ from typing import Any, Optional
 from .utils import safe_print as _safe_print
 
 
+def _detect_os_lang() -> str:
+    """從作業系統 locale 偵測預設語言"""
+    try:
+        raw = locale.getdefaultlocale()[0] or ""
+        raw_lower = raw.lower()
+        if raw_lower.startswith("zh_tw") or raw_lower.startswith("zh_hk"):
+            return "zh-TW"
+        if raw_lower.startswith("zh_cn") or raw_lower.startswith("zh_sg"):
+            return "zh-CN"
+        if raw_lower.startswith("zh"):
+            return "zh-TW"
+    except Exception:
+        pass
+    return "en"
+
+_detected_lang = _detect_os_lang()
+
 # 專案根目錄（backend 的上一層）
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-SETTINGS_FILE = PROJECT_ROOT / "settings.json"
+USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+SETTINGS_FILE = USER_CONFIG_DIR / "settings.json"
 
 # 預設設定值
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -25,6 +44,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "order": "asc",               # 排序方向：asc, desc
     "per_page": 28,               # 每頁顯示漫畫數量
     "last_page": 1,               # 上次瀏覽的頁碼
+    "lang": _detected_lang,      # 語言：zh-TW / zh-CN / en（啟動時自動偵測 OS locale）
 }
 
 
@@ -39,7 +59,8 @@ class SettingsManager:
     # 讀取設定檔
     # ------------------------------------------------------------------
     def load(self) -> dict[str, Any]:
-        """從 settings.json 載入設定，若檔案不存在則使用預設值"""
+        """從 user_config/settings.json 載入設定，若檔案不存在則使用預設值"""
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         if SETTINGS_FILE.exists():
             try:
                 with open(SETTINGS_FILE, "r", encoding="utf-8") as f:

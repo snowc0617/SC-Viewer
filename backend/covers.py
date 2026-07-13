@@ -19,7 +19,8 @@ from typing import Optional
 from .utils import safe_print as _safe_print
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-COVERS_FILE = PROJECT_ROOT / "custom_covers.json"
+USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+COVERS_FILE = USER_CONFIG_DIR / "custom_covers.json"
 CUSTOM_COVERS_DIR = PROJECT_ROOT / ".thumb_cache" / "custom_covers"
 
 
@@ -28,6 +29,7 @@ class CoverManager:
 
     def __init__(self) -> None:
         self._covers: dict[str, str] = {}  # manga_id → 自訂封面圖片路徑
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         CUSTOM_COVERS_DIR.mkdir(parents=True, exist_ok=True)
         self.load()
 

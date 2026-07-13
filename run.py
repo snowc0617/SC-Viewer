@@ -74,11 +74,12 @@ def setup_static_files():
             media_type="text/html; charset=utf-8",
         )
 
-    # 掛載靜態資源（CSS、JS、Logo）
+    # 掛載靜態資源（CSS、JS、Logo、Icon、Lang）
     app.mount("/css", StaticFiles(directory=frontend_dir / "css"), name="css")
     app.mount("/js", StaticFiles(directory=frontend_dir / "js"), name="js")
     app.mount("/logo", StaticFiles(directory=PROJECT_ROOT / "logo"), name="logo")
     app.mount("/icon", StaticFiles(directory=PROJECT_ROOT / "icon"), name="icon")
+    app.mount("/lang", StaticFiles(directory=frontend_dir / "lang"), name="lang")
 
     print(f"[前端] 靜態檔案目錄：{frontend_dir}")
 
