@@ -49,6 +49,8 @@ const state = {
     order: "asc",
     /** 是否僅顯示書籤 */
     bookmarkFilter: false,
+    /** 目前選定的標籤過濾 ID 陣列（空 = 不啟用） */
+    tagFilter: [],
     /** 當前主題名稱 */
     theme: "dark",
     /** 當前頁面的漫畫資料陣列 */
@@ -64,9 +66,18 @@ const state = {
     /** 封面新增對話框狀態 */
     coverUploadManga: null,   // 目前正在新增封面的漫畫資料
     coverUploadFile: null,    // 使用者選擇的封面檔案
+    renameManga: null,        // 目前正在重新命名的漫畫資料（v1.5.3）
+    deleteManga: null,        // 目前正在刪除的漫畫資料（v1.5.3）
+
+    /** 漫畫預覽頁狀態 */
+    previewManga: null,           // 目前預覽的漫畫資料
+    previewPages: [],             // 所有頁面列表
+    previewThumbPage: 0,         // 縮圖網格當前頁碼（0-based）
+    PREVIEW_THUMBS_PER_PAGE: 21, // 每頁顯示縮圖數
 
     /** 漫畫閱讀器狀態 */
     readerManga: null,        // 目前正在閱讀的漫畫資料
+    readerSourceManga: null,  // 記錄閱讀器從何處開啟（返回預覽頁時使用）
     readerPages: [],          // 頁面列表 [{index, filename, size_bytes}, ...]
     readerPageIndex: 0,       // 目前顯示的頁面索引
     readerMode: "page",       // 閱讀模式："page" = 翻頁式，"scroll" = 長條式
@@ -79,6 +90,10 @@ const state = {
     readerPanStartX: 0,       // 拖曳開始時的平移 X
     readerPanStartY: 0,       // 拖曳開始時的平移 Y
 };
+
+// 背景恢復輪詢計時器（v1.5.4）
+let _restorePollTimer = null;
+const RESTORE_POLL_INTERVAL_MS = 1500;
 
 // ==================================================================
 // DOM 元素參考快取 (DOM References Cache)
@@ -127,6 +142,37 @@ const DOM = {
     lightboxOpenFolder: document.getElementById("lightbox-open-folder"),
     lightboxBookmark: document.getElementById("lightbox-bookmark"),
     lightboxChangeCover: document.getElementById("lightbox-change-cover"),
+    lightboxRename: document.getElementById("lightbox-rename"),
+    lightboxDelete: document.getElementById("lightbox-delete"),
+
+    // 重新命名對話框（v1.5.3）
+    renameModal: document.getElementById("rename-modal"),
+    renameBackdrop: document.getElementById("rename-backdrop"),
+    renameClose: document.getElementById("rename-close"),
+    renameTitle: document.getElementById("rename-title"),
+    renameDesc: document.getElementById("rename-desc"),
+    renameInput: document.getElementById("rename-input"),
+    renameConfirmBtn: document.getElementById("rename-confirm-btn"),
+    renameCancelBtn: document.getElementById("rename-cancel-btn"),
+    renameStatus: document.getElementById("rename-status"),
+
+    // 刪除確認對話框（v1.5.3）
+    deleteModal: document.getElementById("delete-modal"),
+    deleteBackdrop: document.getElementById("delete-backdrop"),
+    deleteClose: document.getElementById("delete-close"),
+    deleteTitle: document.getElementById("delete-title"),
+    deleteDesc: document.getElementById("delete-desc"),
+    deleteConfirmBtn: document.getElementById("delete-confirm-btn"),
+    deleteCancelBtn: document.getElementById("delete-cancel-btn"),
+    deleteStatus: document.getElementById("delete-status"),
+
+    // 清除快取確認對話框
+    cacheClearModal: document.getElementById("cache-clear-modal"),
+    cacheClearBackdrop: document.getElementById("cache-clear-backdrop"),
+    cacheClearClose: document.getElementById("cache-clear-close"),
+    cacheClearConfirmBtn: document.getElementById("cache-clear-confirm-btn"),
+    cacheClearCancelBtn: document.getElementById("cache-clear-cancel-btn"),
+    cacheClearStatus: document.getElementById("cache-clear-status"),
 
     // 漫畫閱讀器
     reader: document.getElementById("reader"),
@@ -149,6 +195,24 @@ const DOM = {
     readerStrip: document.getElementById("reader-strip"),
     readerPageNav: document.getElementById("reader-page-nav"),
     readerScrollIndicator: document.getElementById("reader-scroll-indicator"),
+
+    // 漫畫預覽頁
+    preview: document.getElementById("manga-preview"),
+    previewBackdrop: document.getElementById("preview-backdrop"),
+    previewClose: document.getElementById("preview-close"),
+    previewCover: document.getElementById("preview-cover"),
+    previewTitle: document.getElementById("preview-title"),
+    previewDetails: document.getElementById("preview-details"),
+    previewReadPage: document.getElementById("preview-read-page"),
+    previewReadScroll: document.getElementById("preview-read-scroll"),
+    previewPagesGrid: document.getElementById("preview-pages-grid"),
+    previewPagesPagination: document.getElementById("preview-pages-pagination"),
+    previewThumbFirst: document.getElementById("preview-thumb-first"),
+    previewThumbPrev: document.getElementById("preview-thumb-prev"),
+    previewThumbNext: document.getElementById("preview-thumb-next"),
+    previewThumbLast: document.getElementById("preview-thumb-last"),
+    previewThumbCounter: document.getElementById("preview-thumb-counter"),
+    previewTagsList: document.getElementById("preview-tags-list"),
 
     // 設定對話框
     settingsModal: document.getElementById("settings-modal"),
@@ -236,6 +300,9 @@ async function loadManga(page) {
     if (state.loading) return; // 防止重複請求
     state.loading = true;
 
+    var hadContent = state.mangaItems.length > 0 && DOM.mangaGrid.style.display !== "none";
+    if (hadContent) { Loading.showGrid(); }
+
     const targetPage = page || state.page;
 
     // 建立查詢參數
@@ -248,10 +315,26 @@ async function loadManga(page) {
         bookmarked_only: state.bookmarkFilter,
     });
 
+    // 標籤過濾（v1.5）
+    if (state.tagFilter.length > 0) {
+        params.set("tag_ids", state.tagFilter.join(","));
+    }
+
     try {
         const data = await apiCall(`/manga?${params.toString()}`);
 
         if (!data) return;
+
+        // 背景恢復中 → 顯示提示並啟動輪詢（v1.5.4）
+        if (data.status === "restoring") {
+            Loading.showRestore();
+            DOM.emptyState.style.display = "none";
+            DOM.mangaGrid.style.display = "none";
+            DOM.appFooter.style.display = "none";
+            startRestorePolling();
+            state.loading = false;
+            return;
+        }
 
         // 更新狀態
         state.mangaItems = data.items || [];
@@ -278,10 +361,47 @@ async function loadManga(page) {
             body: JSON.stringify({ last_page: state.page }),
         }).catch(() => {}); // 靜默處理設定儲存失敗
 
+        // 確保 Header 篩選按鈕可見（初次載入時）
+        if (window.Tags) {
+            window.Tags.loadDefinitions().then(function () {
+                if (window.Tags._buildFilterPopup) window.Tags._buildFilterPopup();
+            });
+        }
+
     } catch (error) {
         console.error("[載入] 漫畫清單載入失敗：", error);
     } finally {
         state.loading = false;
+        Loading.hideGrid();
+    }
+}
+
+/**
+ * 啟動背景恢復輪詢：定時檢查伺服器掃描狀態，完成後自動載入漫畫清單（v1.5.4）
+ */
+function startRestorePolling() {
+    stopRestorePolling();
+    _restorePollTimer = setInterval(async () => {
+        try {
+            const status = await apiCall("/status");
+            if (status && status.scan_state === "idle") {
+                stopRestorePolling();
+                Loading.hideRestore();
+                await loadManga(1);
+            }
+        } catch {
+            // 輪詢失敗不中斷，下個間隔重試
+        }
+    }, RESTORE_POLL_INTERVAL_MS);
+}
+
+/**
+ * 釋放背景恢復輪詢計時器（v1.5.4）
+ */
+function stopRestorePolling() {
+    if (_restorePollTimer) {
+        clearInterval(_restorePollTimer);
+        _restorePollTimer = null;
     }
 }
 
@@ -358,7 +478,11 @@ function createMangaCard(manga, index) {
         // --- 有封面：正常顯示圖片與延遲載入 ---
         const placeholder = document.createElement("div");
         placeholder.className = "card-placeholder";
-        placeholder.textContent = "📖";
+        var imgPlaceholder = document.createElement("img");
+        imgPlaceholder.src = "/icon/book-open.svg";
+        imgPlaceholder.className = "icon-hero";
+        imgPlaceholder.alt = "";
+        placeholder.appendChild(imgPlaceholder);
 
         const img = document.createElement("img");
         img.className = "card-cover";
@@ -367,12 +491,15 @@ function createMangaCard(manga, index) {
         img.loading = "lazy";
 
         img.onload = () => { img.classList.add("loaded"); };
-        img.onerror = () => { placeholder.textContent = "❓"; };
+        img.onerror = () => {
+            // 載入失敗時換成問號圖標
+            imgPlaceholder.src = "/icon/circle-question-mark.svg";
+        };
 
         // 書籤指示器
         const bookmarkIndicator = document.createElement("span");
         bookmarkIndicator.className = "card-bookmark-indicator";
-        bookmarkIndicator.textContent = "⭐";
+        bookmarkIndicator.innerHTML = '<img src="/icon/star.svg" class="icon-svg" alt="">';
 
         coverWrapper.appendChild(img);
         coverWrapper.appendChild(placeholder);
@@ -382,7 +509,7 @@ function createMangaCard(manga, index) {
         const noCoverPlaceholder = document.createElement("div");
         noCoverPlaceholder.className = "card-placeholder no-cover-placeholder";
         noCoverPlaceholder.innerHTML = `
-            <span class="no-cover-icon">📷</span>
+            <span class="no-cover-icon"><img src="/icon/file-question-mark.svg" style="width:2.5rem;height:2.5rem;opacity:0.6" alt=""></span>
             <span class="no-cover-text">點擊新增封面</span>
         `;
         // 顯示為可見（不加 hidden 類別）
@@ -391,7 +518,7 @@ function createMangaCard(manga, index) {
         // 書籤指示器（無封面漫畫也可以加書籤）
         const bookmarkIndicator = document.createElement("span");
         bookmarkIndicator.className = "card-bookmark-indicator";
-        bookmarkIndicator.textContent = "⭐";
+        bookmarkIndicator.innerHTML = '<img src="/icon/star.svg" class="icon-svg" alt="">';
 
         // 自訂封面標籤
         const noCoverBadge = document.createElement("span");
@@ -420,7 +547,7 @@ function createMangaCard(manga, index) {
 
     // 壓縮檔顯示 📦 圖示，資料夾顯示 🖼
     if (manga.type === "archive") {
-        fileCount.textContent = `📦 ${manga.file_count || 0}`;
+        fileCount.innerHTML = '<img src="/icon/package.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0);
         // 壓縮檔徽章
         const archiveBadge = document.createElement("span");
         archiveBadge.className = "card-archive-badge";
@@ -429,7 +556,7 @@ function createMangaCard(manga, index) {
             : "ARCHIVE";
         meta.appendChild(archiveBadge);
     } else {
-        fileCount.textContent = `🖼 ${manga.file_count || 0}`;
+        fileCount.innerHTML = '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0);
     }
 
     meta.appendChild(fileCount);
@@ -446,6 +573,13 @@ function createMangaCard(manga, index) {
         } else {
             openCoverUploadModal(manga);
         }
+    });
+
+    // 右鍵選單（v1.5.3）
+    card.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        ContextMenu.show(manga.id, e.clientX, e.clientY);
     });
 
     return card;
@@ -559,7 +693,11 @@ async function updateSort() {
 /** 切換排序方向 */
 async function toggleOrder() {
     state.order = state.order === "asc" ? "desc" : "asc";
-    DOM.orderIcon.textContent = state.order === "asc" ? "⬆️" : "⬇️";
+    if (state.order === "asc") {
+        DOM.orderIcon.classList.add("rotated");
+    } else {
+        DOM.orderIcon.classList.remove("rotated");
+    }
     DOM.orderToggle.title = state.order === "asc" ? "目前：升冪排序" : "目前：降冪排序";
     state.page = 1;
     await loadManga();
@@ -621,10 +759,10 @@ async function toggleBookmarkFilter() {
     // 更新按鈕樣式
     if (state.bookmarkFilter) {
         DOM.btnBookmarkFilter.classList.add("active");
-        DOM.bookmarkFilterIcon.textContent = "⭐";
+        DOM.bookmarkFilterIcon.classList.remove("icon-star-inactive");
     } else {
         DOM.btnBookmarkFilter.classList.remove("active");
-        DOM.bookmarkFilterIcon.textContent = "☆";
+        DOM.bookmarkFilterIcon.classList.add("icon-star-inactive");
     }
 
     await loadManga();
@@ -679,20 +817,28 @@ async function toggleBookmark(mangaId) {
 function openLightbox(manga) {
     state.lightboxManga = manga;
 
-    // 設定圖片（使用原始尺寸縮圖，非快取縮圖的較大版本）
+    // 顯示載入覆蓋層，等待圖片載入
+    Loading.showLightbox();
+
     DOM.lightboxImage.src = `${API_BASE}/thumbnail/${encodeURIComponent(manga.id)}`;
+    DOM.lightboxImage.onload = function () { Loading.hideLightbox(); };
+    DOM.lightboxImage.onerror = function () { Loading.hideLightbox(); };
     DOM.lightboxTitle.textContent = manga.name;
 
     // 根據類型顯示不同圖示與資訊
     const isArchive = manga.type === "archive";
-    const typeIcon = isArchive ? "📦" : "📁";
+    var typeIconHtml = isArchive
+        ? '<img src="/icon/package.svg" class="icon-svg-sm" alt="">'
+        : '<img src="/icon/folder.svg" class="icon-svg-sm" alt="">';
     const typeLabel = isArchive
-        ? `${manga.relative_path || manga.name}（壓縮檔）`
+        ? (manga.relative_path || manga.name) + "（壓縮檔）"
         : (manga.relative_path || manga.name);
-    DOM.lightboxDetails.textContent = `${typeIcon} ${typeLabel} ｜ 🖼 ${manga.file_count || 0} 張圖片`;
+    DOM.lightboxDetails.innerHTML = typeIconHtml + " " + typeLabel + " ｜ " + '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0) + " 張圖片";
 
     // 更新「開啟」按鈕文字
-    DOM.lightboxOpenFolder.textContent = isArchive ? "📦 開啟壓縮檔" : "📂 開啟資料夾";
+    DOM.lightboxOpenFolder.innerHTML = isArchive
+        ? '<img src="/icon/package.svg" class="icon-svg" alt=""> 開啟壓縮檔'
+        : '<img src="/icon/folder.svg" class="icon-svg" alt=""> 開啟資料夾';
 
     updateLightboxBookmarkButton();
 
@@ -704,6 +850,7 @@ function openLightbox(manga) {
 function closeLightbox() {
     DOM.lightbox.style.display = "none";
     DOM.lightboxImage.src = ""; // 釋放圖片資源
+    Loading.hideLightbox();
     state.lightboxManga = null;
     document.body.style.overflow = "";
 }
@@ -712,7 +859,165 @@ function closeLightbox() {
 function updateLightboxBookmarkButton() {
     if (!state.lightboxManga) return;
     const isBookmarked = state.lightboxManga.bookmarked;
-    DOM.lightboxBookmark.textContent = isBookmarked ? "⭐ 取消書籤" : "☆ 加入書籤";
+    DOM.lightboxBookmark.innerHTML = isBookmarked
+        ? '<img src="/icon/star.svg" class="icon-svg" alt=""> 取消書籤'
+        : '<img src="/icon/star.svg" class="icon-svg icon-star-inactive" alt=""> 加入書籤';
+}
+
+// ==================================================================
+// 漫畫預覽頁 (Manga Preview) — 封面、資訊與頁面縮圖總覽
+// ==================================================================
+
+/**
+ * 開啟漫畫預覽頁
+ * 顯示封面、資訊與頁面縮圖網格，供使用者選擇閱讀模式或跳轉指定頁面
+ * @param {object} manga - 漫畫資料
+ */
+async function openMangaPreview(manga) {
+    // 儲存漫畫資料
+    state.previewManga = manga;
+    state.previewThumbPage = 0;
+
+    // 設定封面與資訊
+    DOM.previewCover.src = `${API_BASE}/thumbnail/${encodeURIComponent(manga.id)}`;
+    DOM.previewTitle.textContent = manga.name;
+
+    const isArchive = manga.type === "archive";
+    var typeIconHtml = isArchive
+        ? '<img src="/icon/package.svg" class="icon-svg-sm" alt="">'
+        : '<img src="/icon/folder.svg" class="icon-svg-sm" alt="">';
+    const typeLabel = isArchive
+        ? (manga.relative_path || manga.name) + "（壓縮檔）"
+        : (manga.relative_path || manga.name);
+    DOM.previewDetails.innerHTML = typeIconHtml + " " + typeLabel + " ｜ " + '<img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0) + " 張圖片";
+
+    // 顯示預覽頁（先顯示資訊區，縮圖區顯示 loading）
+    DOM.preview.style.display = "flex";
+    document.body.style.overflow = "hidden";
+    Loading.showPreview();
+
+    // 載入頁面列表
+    try {
+        const pagesData = await apiCall(`/manga/${encodeURIComponent(manga.id)}/pages`);
+        state.previewPages = pagesData ? pagesData.pages : [];
+    } catch {
+        state.previewPages = [];
+    }
+    Loading.hidePreview();
+
+    // 渲染縮圖
+    renderPreviewThumbnails();
+
+    // 渲染標籤（v1.5）
+    window._previewMangaId = manga.id;
+    if (window.Tags) {
+        window.Tags.renderMangaTags(manga.id, DOM.previewTagsList);
+        window.Tags._buildComboBox(manga.id);
+    }
+}
+
+/** 關閉漫畫預覽頁 */
+function closeMangaPreview() {
+    DOM.preview.style.display = "none";
+    DOM.previewCover.src = "";
+    state.previewManga = null;
+    state.previewPages = [];
+    state.previewThumbPage = 0;
+    window._previewMangaId = null;
+    if (DOM.previewTagsList) DOM.previewTagsList.innerHTML = "";
+    document.body.style.overflow = "";
+}
+
+/**
+ * 渲染當前頁的頁面縮圖網格
+ */
+function renderPreviewThumbnails() {
+    const grid = DOM.previewPagesGrid;
+    if (!grid) return;
+
+    const totalPages = state.previewPages.length;
+    const perPage = state.PREVIEW_THUMBS_PER_PAGE;
+    const currentPage = state.previewThumbPage;
+    const totalThumbPages = Math.max(1, Math.ceil(totalPages / perPage));
+
+    // 清空網格
+    grid.innerHTML = "";
+
+    if (totalPages === 0) {
+        grid.innerHTML = '<div class="preview-pages-empty">尚無頁面資訊</div>';
+        DOM.previewPagesPagination.style.display = "none";
+        return;
+    }
+
+    const startIdx = currentPage * perPage;
+    const endIdx = Math.min(startIdx + perPage, totalPages);
+
+    for (let i = startIdx; i < endIdx; i++) {
+        const page = state.previewPages[i];
+        const card = document.createElement("div");
+        card.className = "preview-page-thumb";
+        card.title = `第 ${i + 1} 頁 — ${page.filename}`;
+        card.addEventListener("click", () => {
+            const manga = state.previewManga;
+            closeMangaPreview();
+            setTimeout(() => {
+                openReader(manga, { mode: "page", pageIndex: i });
+            }, 150);
+        });
+
+        const img = document.createElement("img");
+        img.src = `${API_BASE}/manga/${encodeURIComponent(state.previewManga.id)}/page/${i}/thumb`;
+        img.alt = `第 ${i + 1} 頁`;
+        img.loading = "lazy";
+
+        const idxLabel = document.createElement("span");
+        idxLabel.className = "page-thumb-index";
+        idxLabel.textContent = i + 1;
+
+        card.appendChild(img);
+        card.appendChild(idxLabel);
+        grid.appendChild(card);
+    }
+
+    // 更新分頁控制
+    const pagination = DOM.previewPagesPagination;
+    if (totalThumbPages <= 1) {
+        pagination.style.display = "none";
+    } else {
+        pagination.style.display = "flex";
+        DOM.previewThumbCounter.textContent = `${currentPage + 1} / ${totalThumbPages}`;
+        DOM.previewThumbFirst.disabled = currentPage <= 0;
+        DOM.previewThumbPrev.disabled = currentPage <= 0;
+        DOM.previewThumbNext.disabled = currentPage >= totalThumbPages - 1;
+        DOM.previewThumbLast.disabled = currentPage >= totalThumbPages - 1;
+    }
+}
+
+/**
+ * 縮圖網格翻頁
+ * @param {string} direction - "first" | "prev" | "next" | "last"
+ */
+function navigatePreviewThumbs(direction) {
+    const totalPages = state.previewPages.length;
+    const perPage = state.PREVIEW_THUMBS_PER_PAGE;
+    const totalThumbPages = Math.max(1, Math.ceil(totalPages / perPage));
+
+    switch (direction) {
+        case "first":
+            state.previewThumbPage = 0;
+            break;
+        case "prev":
+            state.previewThumbPage = Math.max(0, state.previewThumbPage - 1);
+            break;
+        case "next":
+            state.previewThumbPage = Math.min(totalThumbPages - 1, state.previewThumbPage + 1);
+            break;
+        case "last":
+            state.previewThumbPage = totalThumbPages - 1;
+            break;
+    }
+
+    renderPreviewThumbnails();
 }
 
 // ==================================================================
@@ -721,11 +1026,7 @@ function updateLightboxBookmarkButton() {
 
 /**
  * 開啟設定對話框
- * 提供應用程式設定介面（功能逐步開發中）
- */
-/**
- * 開啟設定對話框
- * 載入快取統計資訊並顯示設定介面
+ * 載入標籤管理面板、快取統計資訊並顯示設定介面
  */
 function openSettingsModal() {
     DOM.settingsModal.style.display = "flex";
@@ -739,6 +1040,11 @@ function openSettingsModal() {
 
     // 載入快取統計
     loadCacheStats();
+
+    // 初始化標籤管理面板（v1.5）
+    if (window.Tags) {
+        window.Tags.initSettingsPanel();
+    }
 }
 
 /** 關閉設定對話框 */
@@ -793,33 +1099,35 @@ async function loadCacheStats() {
  * 清除所有縮圖快取
  * 需要使用者二次確認，清除後顯示結果
  */
-async function clearCache() {
-    const btnEl = document.getElementById("btn-clear-cache");
-    if (!btnEl) return;
+function openCacheClearModal() {
+    DOM.cacheClearStatus.style.display = "none";
+    DOM.cacheClearConfirmBtn.disabled = false;
+    DOM.cacheClearModal.style.display = "flex";
+    document.body.style.overflow = "hidden";
+}
 
-    // 二次確認
-    const confirmed = confirm(
-        "確定要清除所有縮圖快取嗎？\n\n" +
-        "下次瀏覽漫畫時會自動重新生成縮圖，\n" +
-        "但清除後首次載入可能較慢。\n\n" +
-        "此操作不會刪除自訂封面圖片。"
-    );
-    if (!confirmed) return;
+function closeCacheClearModal() {
+    DOM.cacheClearModal.style.display = "none";
+    document.body.style.overflow = "";
+}
+
+async function handleCacheClearConfirm() {
+    DOM.cacheClearConfirmBtn.disabled = true;
+    DOM.cacheClearStatus.style.display = "block";
+    DOM.cacheClearStatus.textContent = "⏳ 正在清除…";
+    DOM.cacheClearStatus.className = "cover-upload-status loading";
 
     try {
-        btnEl.disabled = true;
-        btnEl.textContent = "⏳ 清除中…";
-
         const result = await apiCall("/cache/clear", { method: "POST" });
         if (result && result.success) {
-            showToast(`🗑 ${result.message}`, "success");
+            closeCacheClearModal();
+            showToast("🗑 " + result.message, "success");
             await loadCacheStats();
         }
     } catch {
-        showToast("❌ 清除快取失敗", "error");
-    } finally {
-        btnEl.disabled = false;
-        btnEl.textContent = "🗑 清除快取";
+        DOM.cacheClearStatus.textContent = "❌ 清除快取失敗";
+        DOM.cacheClearStatus.className = "cover-upload-status error";
+        DOM.cacheClearConfirmBtn.disabled = false;
     }
 }
 
@@ -846,7 +1154,9 @@ function openCoverUploadModal(manga) {
     document.querySelector(".modal-description").textContent = isReplace
         ? "選擇一張新圖片來取代目前的封面。"
         : "此漫畫資料夾內尚無封面圖片。請選擇一張圖片作為封面。";
-    document.querySelector(".modal-icon").textContent = isReplace ? "🔄" : "📷";
+    document.querySelector(".modal-icon").innerHTML = isReplace
+        ? '<img src="/icon/refresh-cw.svg" class="icon-hero" alt="">'
+        : '<img src="/icon/image.svg" class="icon-hero" alt="">';
 
     DOM.coverFileInput.value = "";
     DOM.coverPreviewArea.style.display = "none";
@@ -977,6 +1287,123 @@ async function confirmCoverUpload() {
 }
 
 // ==================================================================
+// 操作：重新命名漫畫（v1.5.3）
+// ==================================================================
+
+function findMangaById(mangaId) {
+    var manga = state.mangaItems.find(function (m) { return m.id === mangaId; });
+    if (manga) return manga;
+    if (state.lightboxManga && state.lightboxManga.id === mangaId) return state.lightboxManga;
+    if (state.previewManga && state.previewManga.id === mangaId) return state.previewManga;
+    return null;
+}
+
+function openRenameModal(manga) {
+    state.renameManga = manga;
+    DOM.renameTitle.textContent = "修改標題";
+    DOM.renameDesc.textContent = "當前名稱：" + manga.name;
+    DOM.renameInput.value = manga.name;
+    DOM.renameStatus.style.display = "none";
+    DOM.renameModal.style.display = "flex";
+    document.body.style.overflow = "hidden";
+    DOM.renameInput.focus();
+    DOM.renameInput.select();
+}
+
+function closeRenameModal() {
+    DOM.renameModal.style.display = "none";
+    DOM.renameInput.value = "";
+    state.renameManga = null;
+    document.body.style.overflow = "";
+}
+
+async function handleRenameSubmit() {
+    if (!state.renameManga) return;
+    var newName = DOM.renameInput.value.trim();
+    if (!newName) {
+        showToast("請輸入新名稱", "error");
+        return;
+    }
+    if (newName === state.renameManga.name) {
+        closeRenameModal();
+        return;
+    }
+
+    DOM.renameConfirmBtn.disabled = true;
+    DOM.renameStatus.style.display = "block";
+    DOM.renameStatus.textContent = "⏳ 正在重新命名…";
+    DOM.renameStatus.className = "cover-upload-status loading";
+
+    try {
+        var data = await apiCall("/manga/" + encodeURIComponent(state.renameManga.id) + "/rename", {
+            method: "PUT",
+            body: JSON.stringify({ new_name: newName }),
+        });
+        if (data && data.ok) {
+            closeRenameModal();
+            showToast("✅ 已重新命名為「" + newName + "」", "success");
+            await loadManga(1);
+            if (window.Tags) window.Tags.refreshAfterFolderScan();
+        }
+    } catch (err) {
+        DOM.renameStatus.textContent = "❌ 重新命名失敗：" + (err.message || "未知錯誤");
+        DOM.renameStatus.className = "cover-upload-status error";
+    } finally {
+        DOM.renameConfirmBtn.disabled = false;
+    }
+}
+
+// ==================================================================
+// 操作：刪除漫畫（v1.5.3）
+// ==================================================================
+
+function openDeleteModal(mangaId, mangaName) {
+    state.deleteManga = { id: mangaId, name: mangaName };
+    DOM.deleteDesc.textContent = "確定要刪除「" + mangaName + "」嗎？此操作無法復原，將會永久刪除檔案！";
+    DOM.deleteStatus.style.display = "none";
+    DOM.deleteConfirmBtn.disabled = false;
+    DOM.deleteModal.style.display = "flex";
+    document.body.style.overflow = "hidden";
+}
+
+function closeDeleteModal() {
+    DOM.deleteModal.style.display = "none";
+    state.deleteManga = null;
+    document.body.style.overflow = "";
+}
+
+async function handleDeleteConfirm() {
+    if (!state.deleteManga) return;
+    var id = state.deleteManga.id;
+    var name = state.deleteManga.name;
+
+    DOM.deleteConfirmBtn.disabled = true;
+    DOM.deleteStatus.style.display = "block";
+    DOM.deleteStatus.textContent = "⏳ 正在刪除…";
+    DOM.deleteStatus.className = "cover-upload-status loading";
+
+    try {
+        var data = await apiCall("/manga/" + encodeURIComponent(id), {
+            method: "DELETE",
+        });
+        if (data && data.ok) {
+            closeDeleteModal();
+            showToast("🗑 已刪除「" + name + "」", "success");
+            await loadManga(1);
+            if (window.Tags) window.Tags.refreshAfterFolderScan();
+        }
+    } catch (err) {
+        DOM.deleteStatus.textContent = "❌ 刪除失敗：" + (err.message || "未知錯誤");
+        DOM.deleteStatus.className = "cover-upload-status error";
+        DOM.deleteConfirmBtn.disabled = false;
+    }
+}
+
+function handleDeleteManga(mangaId, mangaName) {
+    openDeleteModal(mangaId, mangaName);
+}
+
+// ==================================================================
 // 操作：開啟資料夾 (Open Folder)
 // ==================================================================
 
@@ -1011,7 +1438,19 @@ async function openMangaFolder(mangaId) {
  * 從後端取得頁面列表後，以全螢幕模式逐頁瀏覽漫畫圖片
  * @param {object} manga - 漫畫中繼資料
  */
-async function openReader(manga) {
+/**
+ * 開啟漫畫閱讀器
+ * @param {object} manga - 漫畫資料
+ * @param {object} [options] - 可選參數
+ * @param {string} [options.mode="page"] - 閱讀模式："page" = 翻頁式，"scroll" = 長條式
+ * @param {number} [options.pageIndex=0] - 起始頁碼索引（0-based）
+ */
+async function openReader(manga, options = {}) {
+    const { mode = "page", pageIndex = 0 } = options;
+
+    // 記錄來源，關閉閱讀器時可返回預覽頁
+    state.readerSourceManga = manga;
+
     try {
         const pagesData = await apiCall(`/manga/${encodeURIComponent(manga.id)}/pages`);
         if (!pagesData || pagesData.total_pages === 0) {
@@ -1022,7 +1461,8 @@ async function openReader(manga) {
         // 儲存閱讀器狀態
         state.readerManga = manga;
         state.readerPages = pagesData.pages;
-        state.readerPageIndex = 0;
+        state.readerMode = mode;
+        state.readerPageIndex = Math.max(0, Math.min(pageIndex, pagesData.total_pages - 1));
 
         // 更新標題
         DOM.readerTitle.textContent = manga.name;
@@ -1043,18 +1483,23 @@ async function openReader(manga) {
  * 關閉漫畫閱讀器
  */
 function closeReader() {
+    const sourceManga = state.readerSourceManga;
+
     DOM.reader.style.display = "none";
     // 長條模式清理
     DOM.readerStrip.innerHTML = "";
     DOM.readerStrip.style.display = "none";
     DOM.readerStrip.style.cursor = "";
     DOM.readerViewport.classList.remove("scroll-mode");
-    // 翻頁模式清理
+    // 翻頁模式清理：先清除 onerror 再設定空 src，避免觸發錯誤提示
+    DOM.readerImage.onerror = null;
     DOM.readerImage.src = "";
+    Loading.hideReader();
     DOM.readerImage.style.display = "";
     DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
     // 狀態重設
     state.readerManga = null;
+    state.readerSourceManga = null;
     state.readerPages = [];
     state.readerPageIndex = 0;
     state.readerZoom = 1.0;
@@ -1063,7 +1508,13 @@ function closeReader() {
     state.readerDragging = false;
     DOM.readerZoomBadge.style.display = "none";
     DOM.readerScrollIndicator.style.display = "none";
-    document.body.style.overflow = "";
+
+    if (sourceManga) {
+        // 從預覽頁進入的閱讀器：返回預覽頁，而非主頁
+        setTimeout(() => openMangaPreview(sourceManga), 50);
+    } else {
+        document.body.style.overflow = "";
+    }
 }
 
 /**
@@ -1074,7 +1525,6 @@ function loadReaderPage(index) {
     if (!state.readerManga || state.readerPages.length === 0) return;
 
     const total = state.readerPages.length;
-    // 邊界檢查
     if (index < 0 || index >= total) return;
 
     state.readerPageIndex = index;
@@ -1088,8 +1538,8 @@ function loadReaderPage(index) {
     DOM.readerZoomBadge.style.display = "none";
     applyReaderTransform();
 
-    // 顯示載入中
-    DOM.readerImage.classList.add("loading");
+    // 顯示載入覆蓋層
+    Loading.showReader();
 
     // 設定圖片來源
     const url = `${API_BASE}/manga/${encodeURIComponent(state.readerManga.id)}/page/${index}`;
@@ -1097,11 +1547,11 @@ function loadReaderPage(index) {
     DOM.readerImage.alt = `第 ${index + 1} 頁 - ${page.filename}`;
 
     // 圖片載入完成後移除載入效果
-    DOM.readerImage.onload = () => {
-        DOM.readerImage.classList.remove("loading");
+    DOM.readerImage.onload = function () {
+        Loading.hideReader();
     };
-    DOM.readerImage.onerror = () => {
-        DOM.readerImage.classList.remove("loading");
+    DOM.readerImage.onerror = function () {
+        Loading.hideReader();
         showToast("❌ 圖片載入失敗", "error");
     };
 
@@ -1178,9 +1628,7 @@ function applyReaderMode() {
         DOM.readerNextBtn.style.display = "none";
         DOM.readerPageNav.style.display = "none";
         DOM.readerScrollIndicator.style.display = "";
-        DOM.readerModeToggle.textContent = "📜 長條";
-        DOM.readerPageInfo.textContent = "";
-
+        DOM.readerModeToggle.innerHTML = '<img src="/icon/scroll-text.svg" class="icon-svg" alt=""> 長條';
         // 重設縮放狀態
         state.readerZoom = 1.0;
         state.readerPanX = 0;
@@ -1202,7 +1650,7 @@ function applyReaderMode() {
         DOM.readerNextBtn.style.display = "";
         DOM.readerPageNav.style.display = "";
         DOM.readerScrollIndicator.style.display = "none";
-        DOM.readerModeToggle.textContent = "📄 翻頁";
+        DOM.readerModeToggle.innerHTML = '<img src="/icon/book-open.svg" class="icon-svg" alt=""> 翻頁';
 
         // 重設縮放狀態
         state.readerZoom = 1.0;
@@ -1254,7 +1702,7 @@ function buildScrollStrip() {
         // 佔位圖示
         const placeholder = document.createElement("div");
         placeholder.className = "reader-strip-placeholder";
-        placeholder.textContent = "📖";
+        placeholder.innerHTML = '<img src="/icon/book-open.svg" class="icon-hero" alt="">';
 
         // 實際圖片元素 — 初始隱藏，載入後才顯示
         const img = document.createElement("img");
@@ -1278,7 +1726,7 @@ function buildScrollStrip() {
             }
         };
         img.onerror = () => {
-            placeholder.textContent = "❌";
+            placeholder.innerHTML = '<img src="/icon/circle-x.svg" class="icon-hero" alt="">';
         };
 
         wrapper.appendChild(placeholder);
@@ -1339,6 +1787,8 @@ function updateScrollIndicator() {
 
     if (scrollHeight <= 0) {
         DOM.readerScrollIndicator.textContent = "1 / 1";
+        const firstPage = state.readerPages[0];
+        if (firstPage) DOM.readerPageInfo.textContent = firstPage.filename;
         return;
     }
 
@@ -1349,6 +1799,12 @@ function updateScrollIndicator() {
     const estimatedPage = Math.max(1, Math.min(total, Math.round(ratio * (total - 1)) + 1));
 
     DOM.readerScrollIndicator.textContent = `${estimatedPage} / ${total} 頁`;
+
+    // 更新右上角檔名顯示
+    const page = state.readerPages[estimatedPage - 1];
+    if (page) {
+        DOM.readerPageInfo.textContent = page.filename;
+    }
 }
 
 /**
@@ -1579,6 +2035,7 @@ function isClickInNavZone(e) {
 
 /** 重新掃描目前漫畫目錄 */
 async function rescanFolder() {
+    stopRestorePolling();
     DOM.loadingIndicator.style.display = "flex";
     DOM.mangaGrid.style.display = "none";
     DOM.emptyState.style.display = "none";
@@ -1593,6 +2050,7 @@ async function rescanFolder() {
             state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
             await loadManga(1);
             showToast(`🔄 掃描完成，共 ${state.total} 部漫畫`, "success");
+            if (window.Tags) window.Tags.refreshAfterFolderScan();
         }
     } catch {
         // apiCall 已顯示錯誤提示
@@ -1607,6 +2065,8 @@ async function rescanFolder() {
 
 /** 開啟資料夾選擇對話框並進行初始掃描 */
 async function selectAndScanFolder() {
+    stopRestorePolling();
+    Loading.hideRestore();
     DOM.loadingIndicator.style.display = "flex";
     DOM.mangaGrid.style.display = "none";
     DOM.emptyState.style.display = "none";
@@ -1623,6 +2083,7 @@ async function selectAndScanFolder() {
             await loadSettings();
             await loadManga(1);
             showToast(`✅ 掃描完成，共 ${state.total} 部漫畫`, "success");
+            if (window.Tags) window.Tags.refreshAfterFolderScan();
         } else {
             // 使用者取消選擇或 data 為 null，恢復先前狀態
             if (state.total > 0) {
@@ -1663,12 +2124,12 @@ async function showRandomManga() {
 
 /**
  * 切換應用的色彩主題
- * @param {string} themeName - 主題名稱：dark, light, sepia, midnight, forest
+ * @param {string} themeName - 主題名稱：dark, light, sepia, midnight, forest, mono
  */
 function applyTheme(themeName) {
     // 移除所有主題類別
     document.body.classList.remove(
-        "theme-dark", "theme-light", "theme-sepia", "theme-midnight", "theme-forest"
+        "theme-dark", "theme-light", "theme-sepia", "theme-midnight", "theme-forest", "theme-mono"
     );
     // 套用新主題
     document.body.classList.add(`theme-${themeName}`);
@@ -1713,7 +2174,11 @@ async function loadSettings() {
         }
         if (settings.order) {
             state.order = settings.order;
-            DOM.orderIcon.textContent = settings.order === "asc" ? "⬆️" : "⬇️";
+            if (state.order === "asc") {
+                DOM.orderIcon.classList.add("rotated");
+            } else {
+                DOM.orderIcon.classList.remove("rotated");
+            }
         }
 
         // 套用上次頁碼
@@ -1734,11 +2199,11 @@ async function loadSettings() {
  * 檢查後端是否已有掃描結果（應用重啟時）
  * 若有則直接載入漫畫清單，無需重新掃描
  */
-async function checkExistingScan(maxRetries = 5) {
+async function checkExistingScan(maxRetries = 30) {
     /**
      * 檢查後端是否已有掃描結果（應用重啟時）。
-     * 後端啟動時會自動從設定中恢復掃描，
-     * 但可能需要一些時間，因此加入重試機制。
+     * 後端啟動時會在背景非同步恢復掃描（v1.5.4），
+     * 前端輪詢直到掃描完成或逾時。
      */
     let lastError = null;
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -1746,14 +2211,25 @@ async function checkExistingScan(maxRetries = 5) {
             const status = await apiCall("/status");
             if (status && status.ready && status.manga_count > 0) {
                 // 後端已有資料，直接載入
+                Loading.hideRestore();
                 state.total = status.manga_count;
                 state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
                 await loadManga(state.page);
                 updateHeaderCount();
-                return; // 成功，結束函式
-            } else if (status && !status.ready) {
-                // 後端尚未準備好 — 檢查設定中是否有 saved root_folder，
-                // 若有則嘗試觸發重新掃描（後端啟動事件可能未正常執行）
+                return;
+            }
+
+            // 背景恢復中（v1.5.4）
+            if (status && status.scan_state === "restoring") {
+                Loading.showRestore();
+                DOM.emptyState.style.display = "none";
+                DOM.mangaGrid.style.display = "none";
+                DOM.appFooter.style.display = "none";
+                startRestorePolling();
+                return;
+            }
+
+            if (status && !status.ready) {
                 if (status.root_folder) {
                     console.log("[啟動] 後端未就緒，嘗試觸發重新掃描...");
                     try {
@@ -1770,7 +2246,6 @@ async function checkExistingScan(maxRetries = 5) {
                         console.warn("[啟動] 自動重新掃描失敗：", rescanErr);
                     }
                 }
-                // 重試或自動掃描都失敗
                 if (attempt < maxRetries) {
                     await new Promise((r) => setTimeout(r, 800));
                     continue;
@@ -1783,12 +2258,10 @@ async function checkExistingScan(maxRetries = 5) {
         } catch (err) {
             lastError = err;
             if (attempt < maxRetries) {
-                // 後端可能尚未啟動完成，等待後重試
                 await new Promise((r) => setTimeout(r, 1000));
             }
         }
     }
-    // 所有重試均失敗，顯示空狀態
     console.warn("[啟動] 無法連線到後端：", lastError);
     DOM.emptyState.style.display = "flex";
 }
@@ -1859,6 +2332,25 @@ function bindEvents() {
     DOM.btnChangeFolder.addEventListener("click", selectAndScanFolder);
     DOM.btnSettings.addEventListener("click", openSettingsModal);
 
+    // --- 標籤過濾（v1.5）— popup 多選機制，由 tags.js 管理 ---
+    window._onTagFilterChanged = async () => {
+        state.tagFilter = window.Tags ? window.Tags.getSelectedTagIds() : [];
+        state.page = 1;
+        await loadManga();
+    };
+
+    // 預覽頁點擊標籤 → 關閉預覽，導回首頁過濾
+    window._onTagNavigateToFilter = () => {
+        if (DOM.preview && DOM.preview.style.display !== "none") {
+            closeMangaPreview();
+        }
+        if (DOM.lightbox && DOM.lightbox.style.display !== "none") {
+            closeLightbox();
+        }
+    };
+
+    // --- 預覽頁標籤 combobox（v1.5）— 由 tags.js 透過 focus/input 事件管理 ---
+
     // --- 主題切換 ---
     DOM.themeSelect.addEventListener("change", (e) => {
         applyTheme(e.target.value);
@@ -1881,7 +2373,7 @@ function bindEvents() {
             const manga = state.lightboxManga;
             closeLightbox();
             setTimeout(() => {
-                openReader(manga);
+                openMangaPreview(manga);
             }, 150);
         }
     });
@@ -1904,7 +2396,6 @@ function bindEvents() {
     });
     DOM.lightboxChangeCover.addEventListener("click", () => {
         if (state.lightboxManga) {
-            // ⚠️ 必須先儲存漫畫參考，因為 closeLightbox() 會將其設為 null
             const manga = state.lightboxManga;
             closeLightbox();
             setTimeout(() => {
@@ -1912,6 +2403,42 @@ function bindEvents() {
             }, 150);
         }
     });
+
+    // 燈箱：修改標題（v1.5.3）
+    DOM.lightboxRename.addEventListener("click", () => {
+        if (state.lightboxManga) {
+            const manga = state.lightboxManga;
+            closeLightbox();
+            setTimeout(() => {
+                openRenameModal(manga);
+            }, 150);
+        }
+    });
+
+    // 燈箱：刪除漫畫（v1.5.3）
+    DOM.lightboxDelete.addEventListener("click", () => {
+        if (state.lightboxManga) {
+            const manga = state.lightboxManga;
+            closeLightbox();
+            handleDeleteManga(manga.id, manga.name);
+        }
+    });
+
+    // 重新命名對話框（v1.5.3）
+    DOM.renameClose.addEventListener("click", closeRenameModal);
+    DOM.renameBackdrop.addEventListener("click", closeRenameModal);
+    DOM.renameCancelBtn.addEventListener("click", closeRenameModal);
+    DOM.renameConfirmBtn.addEventListener("click", handleRenameSubmit);
+    DOM.renameInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") handleRenameSubmit();
+        if (e.key === "Escape") closeRenameModal();
+    });
+
+    // 刪除確認對話框（v1.5.3）
+    DOM.deleteClose.addEventListener("click", closeDeleteModal);
+    DOM.deleteBackdrop.addEventListener("click", closeDeleteModal);
+    DOM.deleteCancelBtn.addEventListener("click", closeDeleteModal);
+    DOM.deleteConfirmBtn.addEventListener("click", handleDeleteConfirm);
 
     // --- 漫畫閱讀器 ---
     DOM.readerClose.addEventListener("click", closeReader);
@@ -1969,6 +2496,30 @@ function bindEvents() {
         }
     });
 
+    // --- 漫畫預覽頁 ---
+    DOM.previewClose.addEventListener("click", closeMangaPreview);
+    DOM.previewBackdrop.addEventListener("click", closeMangaPreview);
+
+    // 閱讀模式按鈕
+    DOM.previewReadPage.addEventListener("click", () => {
+        if (!state.previewManga) return;
+        const manga = state.previewManga;
+        closeMangaPreview();
+        setTimeout(() => openReader(manga, { mode: "page", pageIndex: 0 }), 150);
+    });
+    DOM.previewReadScroll.addEventListener("click", () => {
+        if (!state.previewManga) return;
+        const manga = state.previewManga;
+        closeMangaPreview();
+        setTimeout(() => openReader(manga, { mode: "scroll", pageIndex: 0 }), 150);
+    });
+
+    // 縮圖分頁按鈕
+    DOM.previewThumbFirst.addEventListener("click", () => navigatePreviewThumbs("first"));
+    DOM.previewThumbPrev.addEventListener("click", () => navigatePreviewThumbs("prev"));
+    DOM.previewThumbNext.addEventListener("click", () => navigatePreviewThumbs("next"));
+    DOM.previewThumbLast.addEventListener("click", () => navigatePreviewThumbs("last"));
+
     // --- 封面新增對話框 ---
     DOM.coverUploadClose.addEventListener("click", closeCoverUploadModal);
     DOM.coverUploadBackdrop.addEventListener("click", closeCoverUploadModal);
@@ -1988,14 +2539,59 @@ function bindEvents() {
         perPageEl.addEventListener("change", updatePerPage);
     }
 
-    // 清除快取按鈕
+    // 清除快取按鈕 → 開啟確認對話框
     const clearCacheEl = document.getElementById("btn-clear-cache");
     if (clearCacheEl) {
-        clearCacheEl.addEventListener("click", clearCache);
+        clearCacheEl.addEventListener("click", openCacheClearModal);
     }
+
+    // 清除快取確認對話框事件
+    DOM.cacheClearClose.addEventListener("click", closeCacheClearModal);
+    DOM.cacheClearBackdrop.addEventListener("click", closeCacheClearModal);
+    DOM.cacheClearCancelBtn.addEventListener("click", closeCacheClearModal);
+    DOM.cacheClearConfirmBtn.addEventListener("click", handleCacheClearConfirm);
 
     // --- 鍵盤快捷鍵 ---
     document.addEventListener("keydown", handleKeyboardShortcuts);
+
+    // 右鍵動作視為 ESC 鍵：依優先順序關閉閱讀器 → 預覽頁 → 燈箱 → 封面模態框 → 重新命名 → 刪除確認 → 設定 → 右鍵選單
+    document.addEventListener("contextmenu", (e) => {
+        if (DOM.reader.style.display !== "none") {
+            e.preventDefault();
+            closeReader();
+            return;
+        }
+        if (DOM.preview.style.display !== "none") {
+            e.preventDefault();
+            closeMangaPreview();
+            return;
+        }
+        if (DOM.lightbox.style.display !== "none") {
+            e.preventDefault();
+            closeLightbox();
+        }
+        if (DOM.coverUploadModal.style.display !== "none") {
+            e.preventDefault();
+            closeCoverUploadModal();
+        }
+        if (DOM.renameModal.style.display !== "none") {
+            e.preventDefault();
+            closeRenameModal();
+        }
+        if (DOM.deleteModal.style.display !== "none") {
+            e.preventDefault();
+            closeDeleteModal();
+        }
+        if (DOM.cacheClearModal.style.display !== "none") {
+            e.preventDefault();
+            closeCacheClearModal();
+        }
+        if (DOM.settingsModal.style.display !== "none") {
+            e.preventDefault();
+            closeSettingsModal();
+        }
+        // 右鍵選單由 context-menu.js 自行管理關閉
+    });
 
     // Alt 鍵釋放時恢復閱讀器焦點，防止 Windows 選單列搶走焦點導致滾輪失效
     document.addEventListener("keyup", (e) => {
@@ -2006,6 +2602,7 @@ function bindEvents() {
 
     // --- 視窗關閉前儲存設定 ---
     window.addEventListener("beforeunload", () => {
+        stopRestorePolling();
         apiCall("/settings", {
             method: "PUT",
             body: JSON.stringify({
@@ -2030,10 +2627,15 @@ function handleKeyboardShortcuts(e) {
 
     switch (e.key) {
         case "Escape":
-            // ESC：依優先順序關閉閱讀器、燈箱、封面新增對話框、設定對話框
+            // ESC：依優先順序關閉閱讀器、預覽頁、燈箱、封面新增對話框、設定對話框
             if (DOM.reader.style.display !== "none") {
                 e.preventDefault();
                 closeReader();
+                break;
+            }
+            if (DOM.preview.style.display !== "none") {
+                e.preventDefault();
+                closeMangaPreview();
                 break;
             }
             if (DOM.lightbox.style.display !== "none") {
@@ -2041,6 +2643,15 @@ function handleKeyboardShortcuts(e) {
             }
             if (DOM.coverUploadModal.style.display !== "none") {
                 closeCoverUploadModal();
+            }
+            if (DOM.renameModal.style.display !== "none") {
+                closeRenameModal();
+            }
+            if (DOM.deleteModal.style.display !== "none") {
+                closeDeleteModal();
+            }
+            if (DOM.cacheClearModal.style.display !== "none") {
+                closeCacheClearModal();
             }
             if (DOM.settingsModal.style.display !== "none") {
                 closeSettingsModal();
@@ -2163,11 +2774,27 @@ async function initApp() {
     // 綁定所有事件監聽器
     bindEvents();
 
+    // 初始化右鍵選單（v1.5.3）
+    ContextMenu.init({
+        onRename: function (mangaId) {
+            var manga = findMangaById(mangaId);
+            if (manga) openRenameModal(manga);
+        },
+        onDelete: function (mangaId) {
+            var manga = findMangaById(mangaId);
+            if (manga) handleDeleteManga(mangaId, manga.name);
+        },
+    });
+
     // 載入設定（含主題、排序偏好）
     await loadSettings();
 
     // 更新排序圖示
-    DOM.orderIcon.textContent = state.order === "asc" ? "⬆️" : "⬇️";
+    if (state.order === "asc") {
+        DOM.orderIcon.classList.add("rotated");
+    } else {
+        DOM.orderIcon.classList.remove("rotated");
+    }
 
     console.log("✅ SC-Viewer 初始化完成");
 }

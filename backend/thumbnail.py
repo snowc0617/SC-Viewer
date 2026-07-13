@@ -32,6 +32,10 @@ ALLOWED_EXTENSIONS = {   # 允許的圖片副檔名
     ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tiff", ".tif"
 }
 
+# 頁面預覽縮圖參數
+PAGE_THUMB_WIDTH = 200   # 頁面縮圖最大寬度（px）
+PAGE_THUMB_QUALITY = 60  # 頁面縮圖 JPEG 品質（1-100）
+
 
 class ThumbnailManager:
     """縮圖管理器：生成、快取、提供壓縮後的封面縮圖"""
@@ -157,6 +161,92 @@ class ThumbnailManager:
             return None
 
     # ------------------------------------------------------------------
+    # 頁面預覽縮圖
+    # ------------------------------------------------------------------
+    @property
+    def page_thumb_dir(self) -> Path:
+        """頁面縮圖快取目錄"""
+        p = self.cache_dir / "page_thumbs"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def get_page_thumb_cache_path(self, manga_id: str, page_index: int) -> Path:
+        """根據漫畫 ID 與頁碼計算頁面縮圖的快取檔案路徑"""
+        return self.page_thumb_dir / f"{manga_id}_{page_index}.jpg"
+
+    def generate_page_thumb(
+        self, source_path: Path, manga_id: str, page_index: int
+    ) -> Optional[Path]:
+        """
+        從原始頁面圖片生成小型預覽縮圖並存入快取。
+        :param source_path: 原始圖片完整路徑
+        :param manga_id: 漫畫 ID
+        :param page_index: 頁碼索引
+        :return: 快取縮圖的路徑，失敗時回傳 None
+        """
+        if source_path.suffix.lower() not in ALLOWED_EXTENSIONS:
+            return None
+
+        cache_path = self.get_page_thumb_cache_path(manga_id, page_index)
+
+        try:
+            with Image.open(source_path) as img:
+                if img.mode in ("RGBA", "P", "LA"):
+                    img = img.convert("RGB")
+                elif img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+
+                orig_width, orig_height = img.size
+                if orig_width > PAGE_THUMB_WIDTH:
+                    ratio = PAGE_THUMB_WIDTH / orig_width
+                    new_height = int(orig_height * ratio)
+                    img = img.resize((PAGE_THUMB_WIDTH, new_height), Image.LANCZOS)
+
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                img.save(cache_path, "JPEG", quality=PAGE_THUMB_QUALITY, optimize=True)
+
+                return cache_path
+
+        except (UnidentifiedImageError, OSError) as e:
+            _safe_print(f"[thumb] page thumb failed {source_path}: {e}")
+            return None
+
+    def generate_page_thumb_from_bytes(
+        self, data: bytes, manga_id: str, page_index: int
+    ) -> Optional[Path]:
+        """
+        從記憶體中的圖片位元組生成頁面預覽縮圖並存入快取。
+        專為壓縮檔設計：不將圖片解壓到硬碟。
+        :param data: 圖片的原始位元組
+        :param manga_id: 漫畫 ID
+        :param page_index: 頁碼索引
+        :return: 快取縮圖的路徑，失敗時回傳 None
+        """
+        cache_path = self.get_page_thumb_cache_path(manga_id, page_index)
+
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                if img.mode in ("RGBA", "P", "LA"):
+                    img = img.convert("RGB")
+                elif img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+
+                orig_width, orig_height = img.size
+                if orig_width > PAGE_THUMB_WIDTH:
+                    ratio = PAGE_THUMB_WIDTH / orig_width
+                    new_height = int(orig_height * ratio)
+                    img = img.resize((PAGE_THUMB_WIDTH, new_height), Image.LANCZOS)
+
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                img.save(cache_path, "JPEG", quality=PAGE_THUMB_QUALITY, optimize=True)
+
+                return cache_path
+
+        except (UnidentifiedImageError, OSError) as e:
+            _safe_print(f"[thumb] page thumb from bytes failed: {e}")
+            return None
+
+    # ------------------------------------------------------------------
     # 清理無效快取（對應的原始漫畫已不存在）
     # ------------------------------------------------------------------
     def clean_orphans(self, valid_ids: set[str]) -> int:
@@ -175,4 +265,20 @@ class ThumbnailManager:
                     _safe_print(f"[thumb] cleaned orphan: {cache_file.name}")
                 except OSError:
                     pass
+
+        # 一併清理頁面縮圖
+        page_thumb_dir = self.cache_dir / "page_thumbs"
+        if page_thumb_dir.is_dir():
+            for cache_file in page_thumb_dir.glob("*.jpg"):
+                # 檔名格式：{manga_id}_{page_index}.jpg
+                parts = cache_file.stem.rsplit("_", 1)
+                manga_id = parts[0] if len(parts) == 2 else cache_file.stem
+                if manga_id not in valid_ids:
+                    try:
+                        cache_file.unlink()
+                        removed += 1
+                        _safe_print(f"[thumb] cleaned orphan page thumb: {cache_file.name}")
+                    except OSError:
+                        pass
+
         return removed

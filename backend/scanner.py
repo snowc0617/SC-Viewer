@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from .covers import CoverManager
+from .tags import TagManager
 from .thumbnail import ThumbnailManager, ALLOWED_EXTENSIONS
 from .utils import safe_print as _safe_print
 
@@ -69,6 +70,46 @@ _RAR_EXTENSIONS = {".rar", ".cbr"}
 
 # 圖片副檔名（用於過濾壓縮檔內的圖片檔案）
 _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+
+
+# ------------------------------------------------------------------
+# 自動標籤提取 — 從漫畫（檔案/資料夾）名稱中的 [xxx] 解析標籤
+# ------------------------------------------------------------------
+_AUTO_TAG_RE = re.compile(r"\[([^\]]+)\]")
+_AUTO_TAG_BLACKLIST = {
+    # 不具語義的雜訊標籤（數字編號、日期、尺寸等）
+    "DL版", "DLsite",
+    # 單字元無意義標籤
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+}
+
+
+def _parse_auto_tags(name: str) -> list[str]:
+    """
+    從漫畫名稱中提取所有以 [...] 包裹的文字作為「預設標籤」。
+    例如 [黒本君] JCわからせ性教育 [無修正] [DL版]
+    → ["黒本君", "無修正", "DL版"]
+
+    只回傳使用者在掃描時一眼就能看到的推測標籤，
+    不進行任何外部查詢或 AI 推斷。
+    """
+    raw_matches = _AUTO_TAG_RE.findall(name)
+    seen: set[str] = set()
+    tags: list[str] = []
+    for raw in raw_matches:
+        tag = raw.strip()
+        if not tag:
+            continue
+        if len(tag) > 80:
+            continue
+        if tag.lower() in (t.lower() for t in _AUTO_TAG_BLACKLIST):
+            continue
+        if tag.lower() not in (t.lower() for t in seen):
+            tags.append(tag)
+            seen.add(tag)
+    return tags
 
 
 # ------------------------------------------------------------------
@@ -123,16 +164,19 @@ class MangaScanner:
         root_folder: str,
         thumbnail_manager: ThumbnailManager,
         cover_manager: Optional[CoverManager] = None,
+        tag_manager: Optional[TagManager] = None,
     ) -> None:
         """
         初始化掃描器
         :param root_folder: 漫畫總資料夾的絕對路徑
         :param thumbnail_manager: ThumbnailManager 實例，用於生成縮圖
         :param cover_manager: CoverManager 實例，用於查詢自訂封面
+        :param tag_manager: TagManager 實例，用於自動標籤建立
         """
         self.root = Path(root_folder).resolve()
         self.thumbnail_mgr = thumbnail_manager
         self.cover_mgr = cover_manager or CoverManager()
+        self.tag_mgr = tag_manager or TagManager()
         self._manga_list: list[dict] = []
 
     # ------------------------------------------------------------------
@@ -157,44 +201,89 @@ class MangaScanner:
         return manga_id
 
     # ------------------------------------------------------------------
-    # 在資料夾中尋找封面圖片
+    # 在資料夾中尋找封面圖片（fast path，使用 scandir + early exit）
     # ------------------------------------------------------------------
+    # 快速掃描上限，減少 SMB/NAS 網路往返延遲
+    _COVER_SCAN_MAX_ENTRIES = 60
+    _COVER_SCAN_MAX_IMAGES = 15
+
     def _find_cover(self, folder: Path) -> Optional[Path]:
         """
-        依照優先順序尋找資料夾中的封面圖片。
-        使用通用 get_cover_filename() 做兩段式偵測。
+        使用 os.scandir() 單次遍歷搭配 early exit 尋找封面圖片。
+        收集到足夠圖片後即停止遍歷，避免在大型目錄或 SMB/NAS 上
+        產生大量不必要的網路往返延遲（RTT）。
 
         :param folder: 漫畫資料夾路徑
         :return: 封面圖片路徑，找不到則回傳 None
         """
-        # 收集該資料夾中所有圖片檔
-        images: list[Path] = []
-        for ext in ALLOWED_EXTENSIONS:
-            for f in folder.glob(f"*{ext}"):
-                images.append(f)
-            # 也搜尋大寫副檔名
-            for f in folder.glob(f"*{ext.upper()}"):
-                if f not in images:
-                    images.append(f)
+        image_entries: list[os.DirEntry] = []
 
-        if not images:
+        try:
+            with os.scandir(folder) as entries:
+                for i, entry in enumerate(entries):
+                    if i >= self._COVER_SCAN_MAX_ENTRIES:
+                        break
+                    if not entry.is_file():
+                        continue
+                    ext = os.path.splitext(entry.name)[1].lower()
+                    if ext not in _IMG_EXTS:
+                        continue
+                    image_entries.append(entry)
+                    if len(image_entries) >= self._COVER_SCAN_MAX_IMAGES:
+                        break
+        except OSError as e:
+            _safe_print(f"[scan] scandir error {folder}: {e}")
             return None
 
+        if not image_entries:
+            return None
+
+        # 使用自然排序確保圖片順序一致性
+        if _NATSORT_AVAILABLE and natsort is not None:
+            image_entries = natsort.natsorted(image_entries, key=lambda e: e.name)
+        else:
+            image_entries.sort(key=lambda e: e.name.lower())
+
         # 使用通用兩段式封面偵測
-        file_names = [img.name for img in images]
+        file_names = [e.name for e in image_entries]
         best_name = get_cover_filename(file_names)
 
         if best_name:
-            # 找出對應的 Path 物件
-            for img in images:
-                if img.name == best_name:
-                    return img
+            for entry in image_entries:
+                if entry.name == best_name:
+                    return Path(entry.path)
 
-        # fallback：回傳第一個圖片檔
-        return images[0] if images else None
+        # 最終 fallback：取排序後第一張圖片
+        return Path(image_entries[0].path)
 
     # ------------------------------------------------------------------
-    # 計算資料夾中的圖片數量
+    # 自動標籤處理 — 解析並建立標籤定義 + 對應
+    # ------------------------------------------------------------------
+    def _apply_auto_tags(self, manga_id: str, name: str) -> list[str]:
+        """
+        從漫畫名稱解析自動標籤，建立標籤定義（若不存在），
+        並在 manga_tags.json 中建立對應。
+        :return: 自動標籤文字清單
+        """
+        tags = _parse_auto_tags(name)
+        if not tags:
+            return []
+        tag_ids = []
+        for tag_name in tags:
+            tid = self.tag_mgr.ensure_auto_definition(tag_name)
+            if tid and tid not in tag_ids:
+                tag_ids.append(tid)
+        # 合併現有標記（保留使用者手動設定的標籤）
+        existing = self.tag_mgr.get_manga_tags(manga_id)
+        existing_user = [tid for tid in existing
+                         if not any(t.get("id") == tid and t.get("is_auto")
+                                    for t in self.tag_mgr._definitions)]
+        merged = list(dict.fromkeys(tag_ids + existing_user))
+        self.tag_mgr.set_manga_tags(manga_id, merged)
+        return tags
+
+    # ------------------------------------------------------------------
+    # 計算資料夾中的圖片數量（原方法）
     # ------------------------------------------------------------------
     @staticmethod
     def _count_images(folder: Path) -> int:
@@ -267,6 +356,7 @@ class MangaScanner:
                 folder.stat().st_mtime, tz=timezone.utc
             ).isoformat(),
             "type": "folder",
+            "auto_tags": self._apply_auto_tags(manga_id, folder.name),
         }
         self._manga_list.append(manga_info)
 
@@ -369,6 +459,7 @@ class MangaScanner:
                 archive_path.stat().st_mtime, tz=timezone.utc
             ).isoformat(),
             "type": "archive",
+            "auto_tags": self._apply_auto_tags(manga_id, archive_path.stem),
         }
         self._manga_list.append(manga_info)
 

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SC-Viewer - 本地漫畫管理工具</title>
     <link rel="icon" type="image/png" href="/logo/sclogo.png">
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=1.6">
 </head>
 <body>
 
@@ -19,13 +19,13 @@
                 SC-Viewer
             </h1>
             <span class="manga-count" id="header-count">尚未選擇目錄</span>
-            <button id="btn-change-folder" class="header-change-folder-btn" title="更換漫畫目錄 (Ctrl+Shift+O)">📂</button>
+            <button id="btn-change-folder" class="header-change-folder-btn" title="更換漫畫目錄 (Ctrl+Shift+O)"><img src="/icon/folder.svg" class="icon-svg" alt=""></button>
         </div>
 
         <div class="header-center">
             <!-- 搜尋框 -->
             <div class="search-box">
-                <span class="search-icon">🔍</span>
+                <span class="search-icon"><img src="/icon/search.svg" class="icon-svg-sm" alt=""></span>
                 <input
                     type="text"
                     id="search-input"
@@ -34,6 +34,16 @@
                     autocomplete="off"
                 >
                 <button id="search-clear" class="search-clear" title="清除搜尋">✕</button>
+            </div>
+            <!-- 標籤過濾（v1.5）— 搜尋欄旁的漏斗按鈕 -->
+            <div class="tag-filter-wrapper" id="tag-filter-wrapper" style="display: none;">
+                <button id="btn-tag-filter" class="icon-btn" title="依標籤過濾漫畫" style="position:relative;">
+                    <img src="/icon/funnel.svg" class="icon-svg icon-star-inactive" alt="">
+                    <span class="tag-filter-count" id="tag-filter-count">0</span>
+                </button>
+                <div class="tag-filter-popup" id="tag-filter-popup">
+                    <input type="text" class="tag-filter-popup-search" id="tag-filter-popup-search" placeholder="搜尋標籤…" autocomplete="off">
+                </div>
             </div>
         </div>
 
@@ -47,18 +57,18 @@
                     <option value="file_count">依檔案數量</option>
                 </select>
                 <button id="order-toggle" class="icon-btn" title="切換升冪/降冪排序">
-                    <span id="order-icon">⬆️</span>
+                    <img id="order-icon" src="/icon/arrow-down.svg" class="icon-svg" alt="">
                 </button>
             </div>
 
             <!-- 工具列按鈕 -->
             <div class="toolbar-group">
-                <button id="btn-random" class="icon-btn" title="隨機選擇一部漫畫">🎲</button>
+                <button id="btn-random" class="icon-btn" title="隨機選擇一部漫畫"><img src="/icon/random.svg" class="icon-svg" alt=""></button>
                 <button id="btn-bookmark-filter" class="icon-btn" title="僅顯示已加入書籤的漫畫">
-                    <span id="bookmark-filter-icon">⭐</span>
+                    <img id="bookmark-filter-icon" src="/icon/star.svg" class="icon-svg icon-star-inactive" alt="">
                 </button>
-                <button id="btn-rescan" class="icon-btn" title="重新掃描漫畫目錄">🔄</button>
-                <button id="btn-settings" class="icon-btn" title="應用程式設定">⚙️</button>
+                <button id="btn-rescan" class="icon-btn" title="重新掃描漫畫目錄"><img src="/icon/refresh-cw.svg" class="icon-svg" alt=""></button>
+                <button id="btn-settings" class="icon-btn" title="應用程式設定"><img src="/icon/settings.svg" class="icon-svg" alt=""></button>
             </div>
 
                     </div>
@@ -70,17 +80,23 @@
     <main id="app-main">
         <!-- 空狀態提示（尚未選擇目錄或無漫畫時顯示） -->
         <div id="empty-state" class="empty-state">
-            <div class="empty-icon">📁</div>
+            <div class="empty-icon"><img src="/icon/folder.svg" class="icon-hero" alt=""></div>
             <h2>尚未選擇漫畫目錄</h2>
             <p>點擊下方按鈕，選擇存放漫畫的總資料夾</p>
             <button id="btn-select-folder-empty" class="btn-primary btn-large">
-                📂 選擇漫畫資料夾
+                <img src="/icon/folder.svg" class="icon-svg" alt=""> 選擇漫畫資料夾
             </button>
         </div>
 
         <!-- 漫畫封面網格容器 -->
         <div id="manga-grid" class="manga-grid" style="display: none;">
-            <!-- 漫畫卡片由 JavaScript 動態生成 -->
+            <div id="grid-loading-overlay" class="grid-loading-overlay"><div class="spinner"></div><span>載入中…</span></div>
+        </div>
+
+        <!-- 啟動恢復中提示（背景非同步掃描） -->
+        <div id="restore-indicator" class="loading-indicator" style="display: none;">
+            <div class="spinner"></div>
+            <p>正在從 NAS 載入漫畫庫，請稍候...</p>
         </div>
 
         <!-- 載入中提示 -->
@@ -117,15 +133,68 @@
         <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
         <div class="lightbox-content">
             <button id="lightbox-close" class="lightbox-close" title="關閉">✕</button>
-            <img id="lightbox-image" src="" alt="漫畫封面預覽">
+            <div class="lightbox-image-wrapper" style="position:relative;">
+                <img id="lightbox-image" src="" alt="漫畫封面預覽">
+                <div id="lightbox-loading-overlay" class="lightbox-loading-overlay"><div class="spinner"></div></div>
+            </div>
             <div class="lightbox-info">
                 <h3 id="lightbox-title"></h3>
                 <p id="lightbox-details"></p>
                 <div class="lightbox-actions">
-                    <button id="lightbox-read" class="btn-primary">📖 閱讀</button>
-                    <button id="lightbox-open-folder" class="btn-secondary">📂 開啟資料夾</button>
-                    <button id="lightbox-bookmark" class="btn-secondary">⭐ 加入書籤</button>
-                    <button id="lightbox-change-cover" class="btn-secondary">🖼 更換封面</button>
+                    <button id="lightbox-read" class="btn-primary"><img src="/icon/book-open.svg" class="icon-svg" alt=""> 閱讀</button>
+                    <button id="lightbox-open-folder" class="btn-secondary"><img src="/icon/folder.svg" class="icon-svg" alt=""> 開啟資料夾</button>
+                    <button id="lightbox-bookmark" class="btn-secondary"><img src="/icon/star.svg" class="icon-svg" alt=""> 加入書籤</button>
+                </div>
+                <div class="lightbox-actions lightbox-actions-secondary">
+                    <button id="lightbox-change-cover" class="btn-secondary"><img src="/icon/square-plus.svg" class="icon-svg" alt=""> 更換封面</button>
+                    <button id="lightbox-rename" class="btn-secondary"><img src="/icon/square-pen.svg" class="icon-svg" alt=""> 修改標題</button>
+                    <button id="lightbox-delete" class="btn-secondary btn-danger"><img src="/icon/trash.svg" class="icon-svg" alt=""> 刪除漫畫</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    漫畫預覽頁 (Manga Preview) - 封面、資訊與頁面縮圖總覽
+    ============================================================ -->
+    <div id="manga-preview" class="manga-preview" style="display: none;">
+        <div class="manga-preview-backdrop" id="preview-backdrop"></div>
+        <div class="manga-preview-content">
+            <button id="preview-close" class="manga-preview-close" title="關閉 (ESC)">✕</button>
+
+            <!-- 上半部：封面 + 資訊 + 操作按鈕 -->
+            <div class="preview-header">
+                <img id="preview-cover" class="preview-cover" src="" alt="漫畫封面">
+                <div class="preview-info">
+                    <h2 id="preview-title"></h2>
+                    <p id="preview-details"></p>
+                    <div class="preview-tags-area" id="preview-tags-area">
+                        <div class="preview-tags-list" id="preview-tags-list"></div>
+                        <div class="preview-tags-add-row" id="preview-tags-add-row">
+                            <input type="text" id="preview-tags-combo" class="preview-tags-combo" placeholder="+ 新增標籤…" autocomplete="off">
+                            <div class="preview-tags-dropdown" id="preview-tags-dropdown"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 閱讀模式按鈕 -->
+            <div class="preview-mode-actions">
+                <button id="preview-read-page" class="btn-primary"><img src="/icon/book-open-text.svg" class="icon-svg" alt=""> 翻頁式閱讀</button>
+                <button id="preview-read-scroll" class="btn-secondary"><img src="/icon/scroll-text.svg" class="icon-svg" alt=""> 長條式閱讀</button>
+            </div>
+
+            <!-- 下半部：頁面縮圖網格 -->
+            <div class="preview-pages-section">
+                <h3 class="preview-pages-heading"><img src="/icon/book-open.svg" class="icon-svg" alt="">  頁面預覽</h3>
+                <div id="preview-pages-grid" class="preview-pages-grid"></div>
+                <div id="preview-pages-loading" class="preview-pages-loading"><div class="spinner"></div><span>載入頁面縮圖…</span></div>
+                <div id="preview-pages-pagination" class="preview-pages-pagination" style="display: none;">
+                    <button id="preview-thumb-first" class="reader-ctrl-btn" title="第一頁">⏮</button>
+                    <button id="preview-thumb-prev" class="reader-ctrl-btn" title="上一頁">◀</button>
+                    <span id="preview-thumb-counter" class="reader-page-counter">1 / 1</span>
+                    <button id="preview-thumb-next" class="reader-ctrl-btn" title="下一頁">▶</button>
+                    <button id="preview-thumb-last" class="reader-ctrl-btn" title="最後一頁">⏭</button>
                 </div>
             </div>
         </div>
@@ -139,7 +208,7 @@
         <div id="reader-topbar" class="reader-topbar">
             <button id="reader-close" class="reader-close-btn" title="關閉閱讀器 (ESC)">✕</button>
             <span id="reader-title" class="reader-manga-title"></span>
-            <button id="reader-mode-toggle" class="reader-mode-btn" title="切換閱讀模式">📄 翻頁</button>
+            <button id="reader-mode-toggle" class="reader-mode-btn" title="切換閱讀模式"><img src="/icon/book-open.svg" class="icon-svg" alt=""> 翻頁</button>
             <span id="reader-page-info" class="reader-page-info"></span>
             <span id="reader-zoom-badge" class="reader-zoom-badge" style="display: none;"></span>
             <span class="reader-spacer"></span>
@@ -147,6 +216,7 @@
 
         <!-- 圖片顯示區域 -->
         <div id="reader-viewport" class="reader-viewport" tabindex="-1">
+            <div id="reader-loading-overlay" class="reader-loading-overlay"><div class="spinner"></div><span>載入圖片…</span></div>
             <img id="reader-image" class="reader-image" src="" alt="漫畫頁面">
 
             <!-- 長條模式容器 -->
@@ -181,7 +251,7 @@
         <div class="modal-backdrop" id="cover-upload-backdrop"></div>
         <div class="modal-content">
             <button id="cover-upload-close" class="modal-close" title="關閉">✕</button>
-            <div class="modal-icon">📷</div>
+            <div class="modal-icon"><img src="/icon/image.svg" class="icon-hero" alt=""></div>
             <h2 id="cover-upload-title">新增漫畫封面</h2>
             <p class="modal-description">
                 此漫畫資料夾內尚無封面圖片。<br>
@@ -201,10 +271,10 @@
             </div>
             <div class="modal-actions">
                 <button id="cover-upload-select-btn" class="btn-primary">
-                    🖼 選擇封面圖片
+                    選擇封面圖片
                 </button>
                 <button id="cover-upload-confirm-btn" class="btn-primary" style="display: none;">
-                    ✅ 確認設定
+                    <img src="/icon/check.svg" class="icon-svg" alt=""> 確認設定
                 </button>
                 <button id="cover-upload-cancel-btn" class="btn-secondary">
                     取消
@@ -221,29 +291,30 @@
         <div class="modal-backdrop" id="settings-backdrop"></div>
         <div class="modal-content settings-content">
             <button id="settings-close" class="modal-close" title="關閉">✕</button>
-            <div class="modal-icon">⚙️</div>
+            <div class="modal-icon"><img src="/icon/settings.svg" class="icon-hero" alt=""></div>
             <h2>應用程式設定</h2>
             <p class="modal-description">
-                設定功能開發中，敬請期待。
+                自訂主題、排列方式、標籤管理與快取維護。
             </p>
 
             <!-- 設定項目區域 -->
             <div class="settings-sections">
                 <!-- 主題設定 -->
                 <div class="settings-item">
-                    <label class="settings-item-label" for="theme-select">🎨 主題色彩</label>
+                    <label class="settings-item-label" for="theme-select"><img src="/icon/palette.svg" class="icon-svg" alt=""> 主題色彩</label>
                     <select id="theme-select" class="settings-select">
-                        <option value="dark">🌙 深色</option>
-                        <option value="light">☀️ 淺色</option>
-                        <option value="sepia">📜 復古</option>
-                        <option value="midnight">🌃 午夜藍</option>
-                        <option value="forest">🌿 森林</option>
+                        <option value="dark">深色</option>
+                        <option value="light">淺色</option>
+                        <option value="sepia">復古</option>
+                        <option value="midnight">午夜藍</option>
+                        <option value="forest">森林</option>
+                        <option value="mono">黑白漫畫</option>
                     </select>
                 </div>
 
                 <!-- 每頁顯示數量 -->
                 <div class="settings-item">
-                    <label class="settings-item-label" for="per-page-select">📋 每頁顯示數量</label>
+                    <label class="settings-item-label" for="per-page-select"><img src="/icon/list.svg" class="icon-svg" alt=""> 每頁顯示數量</label>
                     <select id="per-page-select" class="settings-select">
                         <option value="12">12 部</option>
                         <option value="20">20 部</option>
@@ -254,17 +325,36 @@
                     </select>
                 </div>
 
+                <!-- 標籤管理 -->
+                <div class="settings-section-divider">
+                    <span class="settings-divider-label"><img src="/icon/funnel.svg" class="icon-svg-sm" alt=""> 標籤管理</span>
+                </div>
+                <div class="settings-item settings-item-vertical" id="tags-manage-section">
+                    <div class="tags-manage-list" id="tags-manage-list">
+                        <span class="tags-manage-empty">尚無自訂標籤</span>
+                    </div>
+                    <div class="tags-manage-add-row">
+                        <input type="text" id="tag-new-name" class="tag-new-input" placeholder="新標籤名稱…" maxlength="30">
+                        <button id="btn-tag-add" class="btn-settings-action">＋ 新增</button>
+                    </div>
+                    <div class="tags-manage-actions">
+                    <button id="btn-tags-export" class="btn-settings-action"><img src="/icon/download.svg" class="icon-svg-sm" alt=""> 匯出標籤</button>
+                    <button id="btn-tags-import" class="btn-settings-action"><img src="/icon/upload.svg" class="icon-svg-sm" alt=""> 匯入標籤</button>
+                        <input type="file" id="tags-import-input" accept=".json" style="display: none;">
+                    </div>
+                </div>
+
                 <!-- 資源管理 -->
                 <div class="settings-section-divider">
-                    <span class="settings-divider-label">🗂 資源管理</span>
+                    <span class="settings-divider-label"><img src="/icon/cache.svg" class="icon-svg-sm" alt=""> 資源管理</span>
                 </div>
                 <div class="settings-item">
                     <div class="settings-item-info">
-                        <span class="settings-item-label">🖼 縮圖快取</span>
+                        <span class="settings-item-label"><img src="/icon/cache1.svg" class="icon-svg" alt=""> 縮圖快取</span>
                         <span class="settings-item-desc" id="cache-stats-text">計算中…</span>
                     </div>
                     <button id="btn-clear-cache" class="btn-settings-action">
-                        🗑 清除快取
+                        <img src="/icon/trash.svg" class="icon-svg" alt=""> 清除快取
                     </button>
                 </div>
 
@@ -273,9 +363,74 @@
 
             <div class="modal-actions">
                 <button id="settings-done-btn" class="btn-primary">
-                    ✅ 完成
+                    <img src="/icon/check.svg" class="icon-svg" alt=""> 完成
                 </button>
             </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    右鍵選單（v1.5.3）
+    ============================================================ -->
+    <div id="context-menu" class="context-menu" style="display: none;">
+        <button id="ctx-rename" class="context-menu-item">
+            <img src="/icon/square-pen.svg" class="icon-svg" alt=""> 修改標題
+        </button>
+        <button id="ctx-delete" class="context-menu-item context-menu-danger">
+            <img src="/icon/trash.svg" class="icon-svg" alt=""> 刪除漫畫
+        </button>
+    </div>
+
+    <!-- ============================================================
+    重新命名對話框（v1.5.3）
+    ============================================================ -->
+    <div id="rename-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="rename-backdrop"></div>
+        <div class="modal-content">
+            <button id="rename-close" class="modal-close" title="關閉">✕</button>
+            <div class="modal-icon"><img src="/icon/square-pen.svg" class="icon-svg" alt=""></div>
+            <h2 id="rename-title">修改標題</h2>
+            <p class="modal-description" id="rename-desc">請輸入新的漫畫名稱</p>
+            <input type="text" id="rename-input" class="rename-input" placeholder="輸入新名稱…" autocomplete="off">
+            <div class="modal-actions">
+                <button id="rename-confirm-btn" class="btn-primary"><img src="/icon/check.svg" class="icon-svg" alt=""> 確認修改</button>
+                <button id="rename-cancel-btn" class="btn-secondary">取消</button>
+            </div>
+            <div id="rename-status" class="cover-upload-status" style="display: none;"></div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    刪除確認對話框（v1.5.3）
+    ============================================================ -->
+    <div id="delete-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="delete-backdrop"></div>
+        <div class="modal-content">
+            <button id="delete-close" class="modal-close" title="關閉">✕</button>
+            <div class="modal-icon"><img src="/icon/triangle-alert.svg" class="icon-svg" alt=""></div>
+            <h2 id="delete-title">確認刪除</h2>
+            <p class="modal-description" id="delete-desc">確定要刪除此漫畫嗎？此操作無法復原，將會永久刪除檔案！</p>
+            <div class="modal-actions">
+                <button id="delete-confirm-btn" class="btn-primary btn-danger"><img src="/icon/trash.svg" class="icon-svg" alt=""> 確認刪除</button>
+                <button id="delete-cancel-btn" class="btn-secondary">取消</button>
+            </div>
+            <div id="delete-status" class="cover-upload-status" style="display: none;"></div>
+        </div>
+    </div>
+
+    <!-- 清除快取確認對話框 -->
+    <div id="cache-clear-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="cache-clear-backdrop"></div>
+        <div class="modal-content">
+            <button id="cache-clear-close" class="modal-close" title="關閉">✕</button>
+            <div class="modal-icon"><img src="/icon/triangle-alert.svg" class="icon-svg" alt=""></div>
+            <h2>確認清除快取</h2>
+            <p class="modal-description">確定要清除所有縮圖快取嗎？<br>下次瀏覽漫畫時會自動重新生成縮圖，但清除後首次載入可能較慢。<br>此操作不會刪除自訂封面圖片。</p>
+            <div class="modal-actions">
+                <button id="cache-clear-confirm-btn" class="btn-primary btn-danger"><img src="/icon/trash.svg" class="icon-svg" alt=""> 確認清除</button>
+                <button id="cache-clear-cancel-btn" class="btn-secondary">取消</button>
+            </div>
+            <div id="cache-clear-status" class="cover-upload-status" style="display: none;"></div>
         </div>
     </div>
 
@@ -285,6 +440,9 @@
     <div id="toast-container" class="toast-container"></div>
 
     <!-- JavaScript 主程式 -->
-    <script src="js/app.js"></script>
+    <script src="js/tags.js?v=1.0"></script>
+    <script src="js/loading.js?v=1.0"></script>
+    <script src="js/context-menu.js?v=1.0"></script>
+    <script src="js/app.js?v=1.8"></script>
 </body>
 </html>

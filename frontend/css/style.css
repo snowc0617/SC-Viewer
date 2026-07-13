@@ -17,6 +17,56 @@
     padding: 0;
 }
 
+/* ============================================================
+ * SVG 圖標通用樣式
+ * ============================================================ */
+.icon-svg {
+    width: 1.15em;
+    height: 1.15em;
+    vertical-align: -0.2em;
+    flex-shrink: 0;
+    pointer-events: none;
+    color: var(--icon-color);
+}
+
+.icon-svg-sm {
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.18em;
+    flex-shrink: 0;
+    pointer-events: none;
+    color: var(--icon-color);
+}
+
+/* 排序方向箭頭：asc（向上）旋轉 180° */
+.icon-svg.rotated {
+    transform: rotate(180deg);
+}
+
+/* 書籤未啟用狀態（半透明） */
+.icon-star-inactive {
+    opacity: 0.35;
+}
+
+/* 深色模式（深色 / 午夜藍 / 黑白）：強制 SVG 圖標以白色渲染，確保清晰可見 */
+body.theme-dark .icon-svg,
+body.theme-dark .icon-svg-sm,
+body.theme-dark .icon-hero,
+body.theme-midnight .icon-svg,
+body.theme-midnight .icon-svg-sm,
+body.theme-midnight .icon-hero {
+    filter: brightness(0) invert(1);
+}
+
+/* 空狀態 / 模態框大圖標 */
+.icon-hero {
+    width: 4rem;
+    height: 4rem;
+    opacity: 0.55;
+    flex-shrink: 0;
+    color: var(--icon-color);
+}
+
 html {
     font-size: 16px;
     -webkit-font-smoothing: antialiased;
@@ -61,6 +111,7 @@ body {
     --overlay: rgba(0, 0, 0, 0.8);
     --toast-bg: #1f2b47;
     --toast-border: #e94560;
+    --icon-color: #b0b8c8;
 }
 
 /* ============================================================
@@ -87,6 +138,7 @@ body.theme-light {
     --overlay: rgba(0, 0, 0, 0.5);
     --toast-bg: #ffffff;
     --toast-border: #2563eb;
+    --icon-color: #4a4a5a;
 }
 
 /* ============================================================
@@ -113,6 +165,7 @@ body.theme-sepia {
     --overlay: rgba(62, 47, 28, 0.7);
     --toast-bg: #faf3e6;
     --toast-border: #8b4513;
+    --icon-color: #6b5d4a;
 }
 
 /* ============================================================
@@ -139,6 +192,7 @@ body.theme-midnight {
     --overlay: rgba(10, 14, 26, 0.9);
     --toast-bg: #141b33;
     --toast-border: #6366f1;
+    --icon-color: #7d8ca8;
 }
 
 /* ============================================================
@@ -165,6 +219,228 @@ body.theme-forest {
     --overlay: rgba(26, 36, 22, 0.9);
     --toast-bg: #26361f;
     --toast-border: #4ade80;
+    --icon-color: #9ab886;
+}
+
+/* ============================================================
+ * 主題 6：黑白漫畫風格 (Monochrome)
+ * ============================================================ */
+body.theme-mono {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f5f5f5;
+    --bg-card: #ffffff;
+    --bg-card-hover: #eeeeee;
+    --bg-header: rgba(255, 255, 255, 0.98);
+    --bg-footer: rgba(255, 255, 255, 0.98);
+    --bg-input: #f0f0f0;
+    --bg-select: #ffffff;
+    --text-primary: #000000;
+    --text-secondary: #4a4a4a;
+    --text-muted: #8a8a8a;
+    --accent: #000000;
+    --accent-hover: #333333;
+    --accent-secondary: #e8e8e8;
+    --border-color: #000000;
+    --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.15);
+    --shadow-card-hover: 0 4px 16px rgba(0, 0, 0, 0.25);
+    --overlay: rgba(0, 0, 0, 0.85);
+    --toast-bg: #ffffff;
+    --toast-border: #000000;
+    --icon-color: #000000;
+}
+
+/* 黑白主題：SVG 圖標強制黑色，不使用 invert 濾鏡 */
+body.theme-mono .icon-svg,
+body.theme-mono .icon-svg-sm,
+body.theme-mono .icon-hero {
+    filter: none;
+    color: #000000;
+}
+
+/* 黑白主題：按鈕邊框使用實線黑色，強化漫畫邊框感 */
+body.theme-mono .icon-btn,
+body.theme-mono .page-btn,
+body.theme-mono .btn-secondary,
+body.theme-mono .modal-close,
+body.theme-mono .reader-ctrl-btn,
+body.theme-mono .reader-mode-btn {
+    border-width: 2px;
+}
+
+/* 黑白主題：卡片使用實線黑色邊框 */
+body.theme-mono .manga-card {
+    border-width: 2px;
+    border-style: solid;
+    border-color: var(--border-color);
+    box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.1);
+}
+
+body.theme-mono .manga-card:hover {
+    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.2);
+    transform: translate(-2px, -2px);
+}
+
+/* 黑白主題：無封面卡片虛線邊框 */
+body.theme-mono .manga-card.no-cover {
+    border-style: dashed;
+}
+
+/* 黑白主題：搜尋框與輸入框 */
+body.theme-mono .search-input,
+body.theme-mono .rename-input,
+body.theme-mono .tag-new-input,
+body.theme-mono .preview-tags-combo,
+body.theme-mono .tag-filter-popup-search {
+    border-width: 2px;
+}
+
+/* 黑白主題：標籤徽章 */
+body.theme-mono .tag-badge {
+    background: #000000;
+    color: #ffffff;
+    border: 1px solid #000000;
+}
+
+body.theme-mono .tag-badge.auto-tag {
+    border: 2px dashed #8a8a8a;
+    background: transparent;
+    color: #4a4a4a;
+}
+
+/* 黑白主題：分頁按鈕 */
+body.theme-mono .page-info {
+    border: 2px solid #000000;
+    padding: 4px 12px;
+    border-radius: 4px;
+}
+
+/* 黑白主題：Toast 通知 */
+body.theme-mono .toast {
+    border-left-width: 4px;
+    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.15);
+}
+
+/* 黑白主題：載入指示器 */
+body.theme-mono .spinner {
+    border-width: 4px;
+    border-color: #e0e0e0;
+    border-top-color: #000000;
+}
+
+/* 黑白主題：模態框 */
+body.theme-mono .modal-content,
+body.theme-mono .settings-content,
+body.theme-mono .lightbox-content,
+body.theme-mono .manga-preview-content {
+    border: 3px solid #000000;
+    box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.2);
+}
+
+/* 黑白主題：關閉按鈕 */
+body.theme-mono .modal-close,
+body.theme-mono .lightbox-close,
+body.theme-mono .manga-preview-close {
+    border: 2px solid #000000;
+    background: #ffffff;
+    color: #000000;
+}
+
+body.theme-mono .modal-close:hover,
+body.theme-mono .lightbox-close:hover,
+body.theme-mono .manga-preview-close:hover {
+    background: #000000;
+    color: #ffffff;
+}
+
+/* 黑白主題：右鍵選單 */
+body.theme-mono .context-menu {
+    border: 2px solid #000000;
+    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.2);
+}
+
+body.theme-mono .context-menu-item:hover {
+    background: #000000;
+    color: #ffffff;
+}
+
+/* 黑白主題：下拉選單 */
+body.theme-mono .toolbar-select,
+body.theme-mono .settings-select {
+    border-width: 2px;
+}
+
+/* 黑白主題：預覽頁封面 */
+body.theme-mono .preview-cover {
+    border: 2px solid #000000;
+    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.2);
+}
+
+/* 黑白主題：閱讀器 */
+body.theme-mono .reader-viewport {
+    background: #ffffff;
+}
+
+body.theme-mono .reader-strip-wrapper {
+    background: #f5f5f5;
+    border: 1px solid #e0e0e0;
+}
+
+/* ============================================================
+ * 黑白主題：按鈕背景為黑色時，SVG 圖標強制反白
+ * ============================================================ */
+
+/* .btn-primary：背景永遠是 --accent（黑色），圖標需反白 */
+body.theme-mono .btn-primary .icon-svg,
+body.theme-mono .btn-primary .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .btn-primary:hover：背景變為 --accent-hover（#333），圖標仍需反白 */
+body.theme-mono .btn-primary:hover .icon-svg,
+body.theme-mono .btn-primary:hover .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .btn-settings-action:hover 與 .btn-settings-action.danger:hover：hover 時背景變黑色 */
+body.theme-mono .btn-settings-action:hover .icon-svg,
+body.theme-mono .btn-settings-action:hover .icon-svg-sm,
+body.theme-mono .btn-settings-action.danger:hover .icon-svg,
+body.theme-mono .btn-settings-action.danger:hover .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .modal-close:hover / .lightbox-close:hover / .manga-preview-close:hover：hover 時背景變黑色 */
+body.theme-mono .modal-close:hover .icon-svg,
+body.theme-mono .modal-close:hover .icon-svg-sm,
+body.theme-mono .lightbox-close:hover .icon-svg,
+body.theme-mono .lightbox-close:hover .icon-svg-sm,
+body.theme-mono .manga-preview-close:hover .icon-svg,
+body.theme-mono .manga-preview-close:hover .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .reader-close-btn:hover：hover 時背景變黑色 */
+body.theme-mono .reader-close-btn:hover .icon-svg,
+body.theme-mono .reader-close-btn:hover .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .reader-mode-btn：預設半透明黑底 + 白色文字，圖標需反白 */
+body.theme-mono .reader-mode-btn .icon-svg,
+body.theme-mono .reader-mode-btn .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .reader-ctrl-btn：閱讀器底部控制按鈕（半透明黑底 + 白色文字），圖標需反白 */
+body.theme-mono .reader-ctrl-btn .icon-svg,
+body.theme-mono .reader-ctrl-btn .icon-svg-sm {
+    filter: brightness(0) invert(1);
+}
+
+/* .context-menu-item:hover：hover 時背景變黑色 */
+body.theme-mono .context-menu-item:hover .icon-svg,
+body.theme-mono .context-menu-item:hover .icon-svg-sm {
+    filter: brightness(0) invert(1);
 }
 
 /* ============================================================
@@ -265,7 +541,10 @@ body {
 .header-center {
     flex: 1;
     min-width: 200px;
-    max-width: 400px;
+    max-width: 520px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .search-box {
@@ -388,6 +667,11 @@ body {
     color: var(--accent);
 }
 
+/* 書籤按鈕啟動時 star 圖標恢復完全可見 */
+.icon-btn.active .icon-star-inactive {
+    opacity: 1;
+}
+
 /* ============================================================
  * Main 主要內容區域
  * ============================================================ */
@@ -466,10 +750,25 @@ body {
     border-color: var(--accent);
 }
 
+/* 刪除按鈕（v1.5.3）— 不跟隨主題，永遠是紅色 */
+.btn-danger {
+    background: #ef4444 !important;
+    color: #ffffff !important;
+    border-color: #ef4444 !important;
+}
+.btn-danger:hover {
+    background: #dc2626 !important;
+    border-color: #dc2626 !important;
+}
+.btn-danger img.icon-svg {
+    filter: brightness(0) invert(1);
+}
+
 /* ============================================================
  * 漫畫封面網格 (CSS Grid)
  * ============================================================ */
 .manga-grid {
+    position: relative;  /* 讓 grid-loading-overlay 的 absolute 定位相對於此 */
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 20px;
@@ -817,11 +1116,17 @@ body {
     /* 繼承 .modal-content 的基本樣式，此處僅覆蓋差異 */
     max-width: 480px;
     min-height: 280px;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
 }
 
 .settings-sections {
-    margin: 20px 0;
+    flex: 1;
+    overflow-y: auto;
+    padding-right: 4px;
     padding: 4px;
+    margin: 20px 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -924,6 +1229,365 @@ body {
 }
 
 /* ============================================================
+ * 標籤系統 (Tag System) — v1.5
+ * ============================================================ */
+
+/* Tag 徽章（預覽頁 & 設定中顯示） */
+.tag-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 0.78rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: #ffffff;
+    background-color: var(--accent);
+    cursor: default;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.tag-badge.removable {
+    cursor: pointer;
+}
+
+.tag-badge.removable:hover {
+    opacity: 0.8;
+}
+
+.tag-badge .tag-remove-x {
+    font-size: 0.7rem;
+    font-weight: 700;
+    margin-left: 2px;
+    opacity: 0.7;
+}
+
+.tag-badge.removable:hover .tag-remove-x {
+    opacity: 1;
+}
+
+.tag-badge.auto-tag {
+    border: 1px dashed var(--text-muted);
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+/* 預覽頁標籤區域 */
+.preview-tags-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 28px;
+    align-items: center;
+}
+
+.preview-tags-add-row {
+    margin-top: 6px;
+    position: relative;
+    max-width: 200px;
+}
+
+.preview-tags-combo {
+    width: 100%;
+    padding: 4px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    outline: none;
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+.preview-tags-combo:focus {
+    border-color: var(--accent);
+}
+
+.preview-tags-combo::placeholder {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.preview-tags-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin-top: 3px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: var(--shadow-card);
+    z-index: 1600;
+    max-height: 180px;
+    overflow-y: auto;
+    display: none;
+    flex-direction: column;
+}
+
+.preview-tags-dropdown.show {
+    display: flex;
+}
+
+.preview-tags-dropdown-item {
+    padding: 6px 10px;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 0.1s;
+    user-select: none;
+}
+
+.preview-tags-dropdown-item:hover {
+    background: var(--bg-card-hover);
+}
+
+.preview-tags-dropdown-empty {
+    padding: 8px 10px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-style: italic;
+    text-align: center;
+}
+
+/* Header 標籤過濾 — 漏斗按鈕 + 下拉 popup */
+.tag-filter-wrapper {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.tag-filter-popup {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    margin-top: 4px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: var(--shadow-card);
+    padding: 6px;
+    z-index: 300;
+    min-width: 160px;
+    max-height: 220px;
+    overflow-y: auto;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.tag-filter-popup.show {
+    display: flex;
+}
+
+.tag-filter-popup-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    transition: background 0.12s;
+    user-select: none;
+}
+
+.tag-filter-popup-item:hover {
+    background: var(--bg-card-hover);
+}
+
+.tag-filter-popup-item.selected {
+    background: var(--accent-secondary);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.tag-filter-popup-check {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 2px solid var(--border-color);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.6rem;
+}
+
+.tag-filter-popup-item.selected .tag-filter-popup-check {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.tag-filter-popup-clear {
+    padding: 5px 8px;
+    border-top: 1px solid var(--border-color);
+    margin-top: 4px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    text-align: center;
+}
+
+.tag-filter-popup-clear:hover {
+    color: var(--accent);
+}
+
+.tag-filter-popup-search {
+    margin: 2px 4px 4px;
+    padding: 5px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    outline: none;
+}
+
+.tag-filter-popup-search:focus {
+    border-color: var(--accent);
+}
+
+.tag-filter-count {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.6rem;
+    font-weight: 700;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.tag-filter-count.show {
+    display: flex;
+}
+
+.icon-btn.active-tag {
+    background: var(--accent-secondary);
+    border-color: var(--accent);
+}
+
+.icon-btn.active-tag .icon-svg {
+    opacity: 1;
+}
+
+.icon-btn.active-tag .icon-star-inactive {
+    opacity: 1;
+}
+
+/* 設定 — 標籤管理垂直區塊 */
+.settings-item-vertical {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+}
+
+.tags-manage-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 28px;
+    max-height: 148px;
+    overflow-y: auto;
+    align-items: flex-start;
+    align-content: flex-start;
+    padding-right: 4px;
+}
+
+.tags-manage-empty {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.tags-manage-add-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.tag-new-input {
+    flex: 1;
+    min-width: 120px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 0.82rem;
+    outline: none;
+}
+
+.tag-new-input:focus {
+    border-color: var(--accent);
+}
+
+.tag-new-color-input {
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 2px;
+    cursor: pointer;
+    background: var(--bg-input);
+}
+
+.tags-manage-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+/* Tag 項目行（設定中，編輯/刪除用） */
+.tag-manage-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tag-manage-edit-input {
+    width: 100px;
+    padding: 3px 6px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    outline: none;
+}
+
+.tag-manage-btn {
+    background: none;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 2px 5px;
+    font-size: 0.72rem;
+    cursor: pointer;
+    color: var(--text-muted);
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+    line-height: 1.2;
+}
+
+.tag-manage-btn:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+/* ============================================================
  * 載入中指示器
  * ============================================================ */
 .loading-indicator {
@@ -948,6 +1612,52 @@ body {
 
 @keyframes spin {
     to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+ * Loading Overlay 區域性載入覆蓋層（v1.5.2）
+ * 用於個別區域（網格、閱讀器、燈箱、預覽頁）的轉圈提示
+ * ============================================================ */
+.grid-loading-overlay,
+.reader-loading-overlay,
+.lightbox-loading-overlay,
+.preview-pages-loading {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+}
+
+.grid-loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: var(--bg-primary);
+    z-index: 10;
+    border-radius: var(--radius-lg);
+}
+
+.reader-loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.88);
+    z-index: 20;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.lightbox-loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: var(--bg-input);
+    border-radius: 8px;
+    z-index: 5;
+}
+
+.preview-pages-loading {
+    min-height: 200px;
+    padding: 40px 20px;
 }
 
 /* ============================================================
@@ -1038,7 +1748,12 @@ body {
     animation: scaleIn 0.25s ease;
 }
 
-.lightbox-content img {
+.lightbox-image-wrapper {
+    position: relative;
+    display: inline-block;
+}
+
+.lightbox-image-wrapper img {
     max-width: 70vw;
     max-height: 60vh;
     object-fit: contain;
@@ -1093,6 +1808,10 @@ body {
     justify-content: center;
 }
 
+.lightbox-actions-secondary {
+    margin-top: 8px;
+}
+
 @keyframes fadeIn {
     from { opacity: 0; }
     to { opacity: 1; }
@@ -1138,6 +1857,228 @@ body {
 @keyframes fadeOut {
     from { opacity: 1; }
     to { opacity: 0; }
+}
+
+/* ============================================================
+ * 漫畫預覽頁 (Manga Preview) — 封面資訊 + 頁面縮圖總覽
+ * ============================================================ */
+.manga-preview {
+    position: fixed;
+    inset: 0;
+    z-index: 1500;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: fadeIn 0.2s ease;
+}
+
+.manga-preview-backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--overlay);
+}
+
+.manga-preview-content {
+    position: relative;
+    max-width: 1100px;
+    width: 96vw;
+    max-height: 92vh;
+    background: var(--bg-card);
+    border-radius: 16px;
+    padding: 28px 24px 20px;
+    overflow-y: auto;
+    z-index: 1;
+    animation: scaleIn 0.25s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.manga-preview-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 2px solid var(--text-primary);
+    background: var(--overlay);
+    color: var(--text-primary);
+    font-size: 1.1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s, transform 0.15s;
+    z-index: 2;
+}
+
+.manga-preview-close:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+    transform: scale(1.1);
+}
+
+/* --- 上半部：封面 + 資訊 --- */
+.preview-header {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+}
+
+.preview-cover {
+    width: 240px;
+    max-height: 340px;
+    object-fit: contain;
+    border-radius: 10px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+    flex-shrink: 0;
+    background: rgba(0, 0, 0, 0.2);
+}
+
+.preview-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.preview-info h2 {
+    font-size: 1.3rem;
+    color: var(--text-primary);
+    margin: 0;
+    word-break: break-word;
+}
+
+.preview-info p {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin: 0;
+}
+
+/* 標籤預留區 */
+.preview-tags-area {
+    margin-top: 8px;
+    padding: 12px 14px;
+    border: 1px dashed var(--border-color);
+    border-radius: 8px;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+}
+
+.preview-tags-hint {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    opacity: 0.7;
+    font-style: italic;
+}
+
+/* --- 閱讀模式按鈕 --- */
+.preview-mode-actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+}
+
+.preview-mode-actions .btn-primary,
+.preview-mode-actions .btn-secondary {
+    padding: 10px 24px;
+    font-size: 0.95rem;
+}
+
+/* --- 下半部：頁面縮圖 --- */
+.preview-pages-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.preview-pages-heading {
+    font-size: 1rem;
+    color: var(--text-primary);
+    margin: 0;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.preview-pages-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 10px;
+    min-height: 80px;
+}
+
+/* 單一頁面縮圖卡片 */
+.preview-page-thumb {
+    aspect-ratio: 3 / 4;
+    border-radius: 6px;
+    overflow: hidden;
+    cursor: pointer;
+    background: rgba(0, 0, 0, 0.2);
+    border: 2px solid transparent;
+    transition: border-color 0.2s, transform 0.15s;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.preview-page-thumb:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+}
+
+.preview-page-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.preview-page-thumb .page-thumb-index {
+    position: absolute;
+    bottom: 4px;
+    right: 4px;
+    background: rgba(0, 0, 0, 0.7);
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 0.7rem;
+    padding: 1px 6px;
+    border-radius: 3px;
+    pointer-events: none;
+}
+
+/* 縮圖分頁控制 */
+.preview-pages-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding-top: 4px;
+}
+
+.preview-pages-pagination .reader-ctrl-btn {
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    border-color: var(--border-color);
+}
+
+.preview-pages-pagination .reader-ctrl-btn:hover:not(:disabled) {
+    background: var(--bg-input);
+    border-color: var(--accent);
+}
+
+.preview-pages-pagination .reader-page-counter {
+    color: var(--text-primary);
+}
+
+/* 無頁面時的預留狀態 */
+.preview-pages-empty {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 24px;
+    font-size: 0.9rem;
 }
 
 /* ============================================================
@@ -1209,6 +2150,7 @@ body {
 
 /* 圖片顯示區域 */
 .reader-viewport {
+    position: relative;  /* 讓 loading-overlay 的 absolute 定位相對於此 */
     flex: 1;
     display: flex;
     align-items: center;
@@ -1482,3 +2424,75 @@ body {
         display: none; /* 隱藏文字標籤，節省空間 */
     }
 }
+
+/* ============================================================
+ * 右鍵選單（v1.5.3）
+ * ============================================================ */
+.context-menu {
+    position: fixed;
+    z-index: 2500;
+    min-width: 170px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: var(--shadow-card-hover);
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.context-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    cursor: pointer;
+    border-radius: 6px;
+    text-align: left;
+    width: 100%;
+    transition: background 0.15s;
+}
+
+.context-menu-item:hover {
+    background: var(--bg-card-hover);
+}
+
+.context-menu-danger {
+    color: #ef4444 !important;
+}
+
+.context-menu-danger:hover {
+    background: rgba(239, 68, 68, 0.12) !important;
+}
+
+.context-menu-danger img.icon-svg {
+    filter: brightness(0) saturate(100%) invert(33%) sepia(98%) saturate(2143%) hue-rotate(341deg) brightness(97%) contrast(90%);
+}
+
+/* ============================================================
+ * 重新命名對話框（v1.5.3）
+ * ============================================================ */
+.rename-input {
+    width: 100%;
+    padding: 10px 14px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-size: 0.95rem;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.2s;
+    box-sizing: border-box;
+    margin-bottom: 16px;
+}
+
+.rename-input:focus {
+    border-color: var(--accent);
+}
+

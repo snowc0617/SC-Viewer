@@ -1,0 +1,506 @@
+﻿# 後端 API 伺服器
+
+> FastAPI 應用程式 (`backend/main.py`)，提供漫畫掃描、縮圖提供、書籤管理、設定同步等 REST API。
+> 所有 API 均以 `/api/` 為前綴，僅供本機前端網頁調用。
+
+## 全域管理器實例
+
+```python
+settings_mgr = SettingsManager()
+bookmark_mgr = BookmarkManager()
+cover_mgr = CoverManager()
+tag_mgr = TagManager()
+thumbnail_mgr = ThumbnailManager()
+
+_manga_list: list[dict] = []      # 當前掃描結果
+_current_root: Optional[str] = None  # 當前根目錄
+```
+
+## 應用生命週期
+
+```python
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    asyncio.create_task(_background_startup_scan())  # v1.5.4：背景非同步恢復
+    yield
+```
+
+**v1.5.4 變更**：啟動掃描改為背景非同步執行（`asyncio.create_task()` + `run_in_executor()`），
+不再阻塞伺服器啟動。掃描狀態透過 `_ScanState` 類別封裝（IDLE / RESTORING / SCANNING）。
+
+### 掃描狀態標記（v1.5.4）
+
+| 狀態 | 說明 |
+|------|------|
+| `idle` | 無掃描進行中 |
+| `restoring` | 背景啟動恢復掃描進行中 |
+| `scanning` | 使用者觸發的掃描進行中（select-folder / rescan） |
+
+### CORS 設定
+```python
+app.add_middleware(CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+```
+
+---
+
+## API 端點完整列表
+
+| 方法 | 端點 | 說明 |
+|------|------|------|
+| GET | /api/status | 回傳伺服器狀態 |
+| POST | /api/select-folder | 選取漫畫根目錄 |
+| POST | /api/rescan | 重新掃描漫畫目錄 |
+| GET | /api/manga | 取得漫畫清單（支援分頁、搜尋、排序、書籤過濾、標籤過濾 tag_id） |
+| GET | /api/thumbnail/{manga_id} | 取得漫畫封面縮圖 |
+| POST | /api/open/{manga_id} | 以系統程式開啟漫畫 |
+| GET | /api/random | 隨機選取一部漫畫 |
+| POST | /api/set-cover/{manga_id} | 上傳自訂封面 |
+| POST | /api/bookmark/{manga_id} | 切換書籤狀態 |
+| GET | /api/bookmarks | 取得書籤 ID 列表 |
+| GET | /api/settings | 取得設定 |
+| PUT | /api/settings | 更新設定 |
+| GET | /api/manga/{id}/pages | 取得漫畫頁面清單 |
+| GET | /api/manga/{id}/page/{index} | 取得頁面原始圖片 |
+| GET | /api/manga/{id}/page/{index}/thumb | 取得頁面縮圖 |
+| POST | /api/cache/clear | 清除快取 |
+| GET | /api/cache/stats | 快取統計 |
+| GET | /api/manga/{id}/tags | 取得漫畫標記標籤與自動標籤 |
+| POST | /api/manga/{id}/tags | 設定漫畫標記標籤（覆蓋式） |
+| GET | /api/tags/definitions | 取得所有標籤定義 |
+| POST | /api/tags/definition | 新增標籤定義 |
+| PUT | /api/tags/definition/{id} | 修改標籤定義 |
+| DELETE | /api/tags/definition/{id} | 刪除標籤定義 |
+| GET | /api/tags/export | 匯出標籤定義 JSON |
+| POST | /api/tags/import | 匯入標籤定義（multipart） |
+| GET | /api/tags/manga-ids | 取得有標記的漫畫 ID 集合 |
+| DELETE | /api/manga/{id} | 刪除漫畫（資料夾/壓縮檔）及所有關聯資料（v1.5.3） |
+| PUT | /api/manga/{id}/rename | 重新命名漫畫，附帶自動標籤重偵測與資料遷移（v1.5.3） |
+
+### 狀態檢查
+
+**`GET /api/status`**
+回傳伺服器狀態（目錄就緒、漫畫數量、掃描狀態、快取路徑）
+
+```json
+{
+    "ready": true, "root_folder": "/path", "manga_count": 30,
+    "scan_state": "idle", "thumb_cache": "..."
+}
+```
+
+`scan_state`（v1.5.4）：`idle` | `restoring` | `scanning`
+
+---
+
+### 漫畫目錄管理
+
+**`POST /api/select-folder`**
+開啟 tkinter 資料夾選擇對話框，選取後自動掃描子目錄並生成縮圖。
+
+- 使用者取消 → `{ "cancelled": true, "message": "..." }`
+- 成功 → `{ "cancelled": false, "root_folder": "...", "manga_list": [...], "total": N }`
+
+**`POST /api/rescan`**
+重新掃描目前已選擇的根目錄（用於新增漫畫後更新）。
+
+- 需要先選過目錄，否則 400 錯誤
+- 回傳 `{ "manga_list": [...], "total": N }`
+
+---
+
+### 漫畫清單
+
+**`GET /api/manga`**
+
+| 參數 | 類型 | 預設 | 說明 |
+|------|------|------|------|
+| `page` | int | 1 | 頁碼（從 1 開始） |
+| `per_page` | int | 28 | 每頁數量（1-100，⚠ 預設 28 非 20） |
+| `search` | str | "" | 搜尋關鍵字（比對漫畫名稱） |
+| `sort` | str | "name" | 排序欄位：name / date_modified / file_count |
+| `order` | str | "asc" | 排序方向：asc / desc |
+| `bookmarked_only` | bool | false | 僅顯示已書籤漫畫 |
+| `tag_ids` | str | "" | 依標籤過濾（逗號分隔多個 tag_id，OR 邏輯：符合任一個即納入） |
+
+回傳：
+```json
+{
+  "items": [{ "...", "bookmarked": true }],
+  "total": 30,
+  "page": 1,
+  "per_page": 28,
+  "total_pages": 2
+}
+```
+
+處理順序：搜尋過濾 → 書籤過濾 → 標籤過濾 → 排序 → 分頁 → 附加書籤狀態
+
+**v1.5.4**：當掃描狀態為 `restoring` 時回傳：
+```json
+{ "status": "restoring", "items": [], "total": 0, "page": 1, "per_page": 28, "total_pages": 0 }
+```
+
+---
+
+### 縮圖
+
+**`GET /api/thumbnail/{manga_id}`**
+回傳漫畫封面的 JPEG 縮圖（400px 寬）。
+
+- 快取不存在時會嘗試重新生成（支援實體資料夾與壓縮檔）
+- 回應標頭：`Cache-Control: public, max-age=86400`
+- 前端嚴禁直接請求原始圖片
+
+---
+
+### 打開漫畫
+
+**`POST /api/open/{manga_id}`**
+以系統檔案總管開啟漫畫資料夾，或是以預設程式開啟壓縮檔。
+
+- 實體資料夾 → `os.startfile()` (Windows) / `open` (macOS) / `xdg-open` (Linux)
+- 壓縮檔 → 同樣使用 `os.startfile()`，讓系統以預設漫畫閱讀器開啟
+
+---
+
+### 隨機漫畫
+
+**`GET /api/random`**
+從清單中隨機選取一部漫畫回傳。
+
+---
+
+### 自訂封面
+
+**`POST /api/set-cover/{manga_id}`**
+為漫畫上傳自訂封面圖片（multipart/form-data）。
+
+- 驗證檔案類型（jpg/jpeg/png/webp/bmp/gif）
+- 暫存上傳檔案 → CoverManager 儲存 → 生成新縮圖 → 更新記憶體中繼資料
+- 支援格式限制：僅 `_IMG_EXTS` 內的副檔名
+
+---
+
+### 書籤
+
+**`POST /api/bookmark/{manga_id}`**
+切換書籤狀態，回傳 `{ "manga_id": "...", "bookmarked": true/false }`
+
+**`GET /api/bookmarks`**
+回傳所有已書籤 ID：`{ "ids": [...], "count": N }`
+
+---
+
+### 設定
+
+**`GET /api/settings`**
+回傳完整設定字典。
+
+**`PUT /api/settings`**
+部分更新設定。僅允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`
+
+---
+
+### 漫畫頁面
+
+**`GET /api/manga/{id}/pages`**
+回傳漫畫內所有圖片頁面清單。
+
+支援實體資料夾與壓縮檔：
+- 資料夾 → `sorted(iterdir())` 依檔名排序
+- 壓縮檔 → `_get_archive_image_list()` 從記憶體讀取 + natsort 排序
+
+回傳：
+```json
+{
+  "manga_id": "...",
+  "manga_name": "...",
+  "total_pages": 120,
+  "pages": [{ "index": 0, "filename": "001.jpg", "size_bytes": 123456 }, ...]
+}
+```
+
+⚠ 壓縮檔的 `size_bytes` 固定為 0（無法精確取得解壓後大小）
+
+**`GET /api/manga/{id}/page/{index}`**
+回傳指定頁面的原始圖片檔案。
+
+- page_index 從 0 開始
+- 資料夾 → `FileResponse`
+- 壓縮檔 → `Response(content=bytes)` 從記憶體讀取，不解壓到硬碟
+- 回應標頭：`Cache-Control: public, max-age=3600`
+
+---
+
+### 頁面縮圖
+
+**`GET /api/manga/{id}/page/{index}/thumb`**
+回傳頁面預覽縮圖（200px 寬 JPEG，60% 品質）。
+
+- 快取於 `.thumb_cache/page_thumbs/`
+- 若快取不存在則即時生成
+- 回應標頭：`Cache-Control: public, max-age=86400`
+- 支援實體資料夾與壓縮檔
+
+---
+
+### 快取管理
+
+**`POST /api/cache/clear`**
+清除所有縮圖快取（保留 `custom_covers` 目錄）。
+
+回傳：`{ "success": true, "removed_count": N, "freed_size": "X MB" }`
+
+**`GET /api/cache/stats`**
+回傳快取統計：`{ "file_count": N, "total_size": "X MB" }`
+統計範圍包含 `page_thumbs` 子目錄。
+
+---
+
+## 壓縮檔輔助函式
+
+```python
+def _get_archive_image_list(archive_path: Path) -> list[str]:
+    # 讀取壓縮檔內所有圖片檔名，natsort 排序後回傳
+
+def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[bytes]:
+    # 從壓縮檔記憶體讀取指定檔案的位元組
+```
+
+兩者自動判斷 ZIP/CBZ vs RAR/CBR，RAR 需要 `rarfile` 套件與 `unrar` 命令列工具。
+
+## 相關文檔
+
+- [專案概覽](01-overview.md) — 整體架構
+- [漫畫掃描器](03-scanner.md) — 掃描邏輯與 ID 系統
+- [縮圖與快取](04-thumbnail.md) — ThumbnailManager API
+- [資料管理器](05-data-managers.md) — CoverManager、BookmarkManager、SettingsManager
+- [桌面進入點](08-run-entry.md) — run.py 如何啟動此伺服器
+
+---
+
+## 標籤 API（v1.5）
+
+標籤系統採用**雙檔案架構**，將可匯出的定義與不可匯出的對應關係分離儲存：
+
+| 檔案 | 用途 | 可匯出 |
+|------|------|--------|
+| `tag_definitions.json` | 使用者定義的標籤定義（id、name、color、description） | ✅ 是 |
+| `manga_tags.json` | 漫畫與標籤的對應關係 `{manga_id: [tag_id, ...]}` | ❌ 否 |
+
+此架構確保匯出/匯入時僅交換標籤定義，不會洩漏使用者的漫畫收藏資訊。
+
+---
+
+### GET /api/manga/{id}/tags — 取得漫畫標記標籤與自動標籤
+
+回傳指定漫畫的所有標記標籤（使用者手動標記）與自動標籤。
+
+- **路徑參數**：`id` (str) — 漫畫 ID
+- **回傳**：
+```json
+{
+  "manga_id": "abc123",
+  "tags": [
+    {"id": "tag_1", "name": "連載中", "color": "#ff0000", "is_auto": false}
+  ],
+  "auto_tags": ["無修正", "中国翻訳"]
+}
+```
+- `tags` 來自 `manga_tags.json` 中該漫畫的手動標記，查表 `tag_definitions.json` 取得完整定義
+- `auto_tags` 為掃描器從檔名 `[...]` 解析的文字陣列（非 tag_id），僅供前端顯示
+- 若漫畫無任何標記，兩陣列均為空
+
+---
+
+### POST /api/manga/{id}/tags — 設定漫畫標記標籤（覆蓋式）
+
+以請求中的 tag_id 陣列**完全覆蓋**該漫畫在 `manga_tags.json` 中的標記。
+
+- **路徑參數**：`id` (str) — 漫畫 ID
+- **請求體**：JSON 陣列（非物件包裹），例如：
+```json
+["tag_1", "tag_2"]
+```
+- **回傳**：
+```json
+{
+  "manga_id": "abc123",
+  "tags": [{"id": "tag_1", "name": "...", "color": "..."}, ...]
+}
+```
+- ⚠ 每次調用會完全取代舊有的標記，不支援增量新增/刪除。前端需先 GET 取得現有標記，修改後再 PUT 整組
+- 傳入空陣列 `"tag_ids": []` 可清除該漫畫所有標記
+- 傳入不存在的 tag_id 會回傳 400 錯誤
+
+---
+
+### GET /api/tags/definitions — 取得所有標籤定義
+
+回傳 `tag_definitions.json` 中所有使用者自訂的標籤定義。
+
+- **回傳**：
+```json
+{
+  "tags": [
+    {"id": "tag_1", "name": "連載中", "color": "#ff0000", "description": "仍在連載的作品"},
+    {"id": "tag_2", "name": "已完結", "color": "#00ff00", "description": ""}
+  ]
+}
+```
+- 依 `name` 字母序排列
+
+---
+
+### POST /api/tags/definition — 新增標籤定義
+
+在 `tag_definitions.json` 中建立新的標籤定義。
+
+- **請求體**：
+```json
+{
+  "name": "新標籤",
+  "color": "#0000ff",
+  "description": "可選的描述文字"
+}
+```
+- **欄位說明**：
+  | 欄位 | 類型 | 必要 | 說明 |
+  |------|------|------|------|
+  | `name` | str | ✅ | 標籤名稱（不可為空） |
+  | `color` | str | ✅ | hex 色碼，格式 `#rrggbb` |
+  | `description` | str | ❌ | 選填描述文字 |
+- **回傳**：新建立的標籤定義物件（含自動生成的 `id`）
+- `id` 由後端自動生成（格式：`tag_` + UUID 前 8 位）
+
+---
+
+### PUT /api/tags/definition/{id} — 修改標籤定義
+
+修改 `tag_definitions.json` 中現有標籤定義的屬性。
+
+- **路徑參數**：`id` (str) — 標籤定義 ID
+- **請求體**（部分更新）：
+```json
+{
+  "name": "新名稱",
+  "color": "#ff0000",
+  "description": "新的描述"
+}
+```
+- **回傳**：更新後的標籤定義物件
+- 僅傳入需要修改的欄位，未傳入的欄位保持不變（PATCH 語意）
+- 傳入不存在的 id 會回傳 404 錯誤
+
+---
+
+### DELETE /api/tags/definition/{id} — 刪除標籤定義
+
+從 `tag_definitions.json` 刪除指定標籤定義，並**自動清理** `manga_tags.json` 中所有引用此標籤的漫畫標記。
+
+- **路徑參數**：`id` (str) — 標籤定義 ID
+- **回傳**：
+```json
+{
+  "success": true,
+  "deleted_id": "tag_1",
+  "affected_manga_count": 5
+}
+```
+- `affected_manga_count` 表示有多少部漫畫的標記因此次刪除而被修改
+- 傳入不存在的 id 會回傳 404 錯誤
+
+---
+
+### GET /api/tags/export — 匯出標籤定義 JSON
+
+匯出 `tag_definitions.json` 的完整內容，供備份或跨裝置分享。
+
+- **回傳**：`tag_definitions.json` 的完整 JSON 內容
+- **回應標頭**：`Content-Disposition: attachment; filename="tag_definitions.json"`
+- ⚠ 僅匯出標籤定義，**不包含** `manga_tags.json` 中的漫畫-標籤對應
+
+---
+
+### POST /api/tags/import — 匯入標籤定義（multipart）
+
+從上傳的 JSON 檔案匯入標籤定義至 `tag_definitions.json`。
+
+- **請求格式**：multipart/form-data
+  | 欄位 | 類型 | 說明 |
+  |------|------|------|
+  | `file` | file | 上傳的 `.json` 檔案 |
+- **合併策略**：
+  - 以 `id` 為鍵：相同 id 則覆蓋既有定義，新 id 則新增
+  - 不會刪除 `tag_definitions.json` 中既有的定義（僅合併/更新）
+- **回傳**：
+```json
+{
+  "success": true,
+  "imported_count": 5,
+  "updated_count": 2
+}
+```
+- `imported_count`：新增的標籤定義數量
+- `updated_count`：被覆蓋更新的標籤定義數量
+- 上傳非 JSON 檔案或格式不符會回傳 400 錯誤
+
+---
+
+### GET /api/tags/manga-ids — 取得有標記的漫畫 ID 集合
+
+回傳 `manga_tags.json` 中所有已標記標籤的漫畫 ID 集合，用於前端快速判斷哪些漫畫有標記，以及篩選 UI 的下拉選單。
+
+- **回傳**：
+```json
+{
+  "manga_ids": ["abc123", "def456"],
+  "count": 2
+}
+```
+- 僅回傳至少有一個手動標記的漫畫 ID（不含自動標籤）
+- `count` 為不重複的漫畫 ID 數量
+
+---
+
+## 漫畫檔案操作 API（v1.5.3）
+
+### DELETE /api/manga/{id} — 刪除漫畫
+
+刪除指定漫畫的資料夾或壓縮檔，並自動清除所有關聯資料：
+書籤、標籤標記、自訂封面、縮圖快取（包含頁面縮圖）。
+
+- **路徑參數**：`id` (str) — 漫畫 ID
+- **回傳**：
+```json
+{ "ok": true, "deleted": "漫畫名稱" }
+```
+- 需先選擇漫畫目錄（`_current_root` 非空），否則回傳 400
+- 漫畫不存在回傳 404
+- 檔案系統刪除失敗回傳 500
+
+---
+
+### PUT /api/manga/{id}/rename — 重新命名漫畫
+
+重新命名指定漫畫的資料夾或壓縮檔。後端會自動：
+1. 在檔案系統執行 `rename()`（壓縮檔保留原副檔名）
+2. 重新計算 MD5 ID
+3. 重新偵測自動標籤（從新檔名解析 `[...]`）
+4. 遷移關聯資料（書籤、標籤、自訂封面）從舊 ID 到新 ID
+
+- **路徑參數**：`id` (str) — 漫畫 ID
+- **請求體**：`{ "new_name": "新名稱" }`
+- **回傳**：
+```json
+{ "ok": true, "manga": { ... } }
+```
+- 新名稱不可為空（回傳 400）
+- 目標名稱已存在回傳 409
+- 檔案系統重新命名失敗回傳 500
+- 壓縮檔會自動保留原副檔名（`.cbz`, `.zip` 等）

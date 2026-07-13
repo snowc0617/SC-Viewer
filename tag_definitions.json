@@ -1,0 +1,622 @@
+{
+  "tags": [
+    {
+      "id": "a023d6d2",
+      "name": "AMAM (雨あられ)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "31c79cec",
+      "name": "無修正",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "62f0882c",
+      "name": "買動漫",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "67df16c4",
+      "name": "繁體中文",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "70c84e8f",
+      "name": "DYLL (TSF RERE)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "b7c2b2ca",
+      "name": "中国翻訳",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "ecd568f4",
+      "name": "疏碼",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "d1d44965",
+      "name": "NT00",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "3766d19e",
+      "name": "中国語",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "bd8e72b3",
+      "name": "个人机翻润色",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "4e96cf62",
+      "name": "I_ll be BEAR (白熊☆°)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "3fea798d",
+      "name": "禁漫漢化組",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "7a0cdbac",
+      "name": "B_Meow个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "c49e5202",
+      "name": "DAMDA",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "7ed90d66",
+      "name": "白杨汉化组",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "4d38822c",
+      "name": "FANBOX",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "378c84c8",
+      "name": "みーと(meeeeton)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "fc027945",
+      "name": "2021.11-2025.10",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2e683275",
+      "name": "橙山个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "ddadd762",
+      "name": "KeinV",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "a7aef9ab",
+      "name": "Chinese",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "af48fa79",
+      "name": "paya8",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "83c2b7c1",
+      "name": "酸菜魚ゅ°",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "854aef35",
+      "name": "Riboshika Unit (リボシカ)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "4ea7c7cf",
+      "name": "Amerins漢化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "1cac97c7",
+      "name": "Skai_kun",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "e3669e6a",
+      "name": "颠佬旅者汉化组",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2ae227e0",
+      "name": "wakamaker (ワカメさん)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "90d07ce0",
+      "name": "寒杏渣嵌",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "0f5aad82",
+      "name": "「タカシ」",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2fc876ec",
+      "name": "英文",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "07bcac26",
+      "name": "あびすぐる",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "ac08f89e",
+      "name": "えるう",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "3fb79b24",
+      "name": "くすりゆび (黒結)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "46952b4d",
+      "name": "中譯",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "8f84df5e",
+      "name": "ごむはち (ゴム)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "49d124ba",
+      "name": "つるつるいっぱい",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "fb71059e",
+      "name": "どじろー",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "f07e2ca1",
+      "name": "暴碧汉化组｜牛歡喜無修",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "fadc9ad7",
+      "name": "にくとごはん",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "3efb95ce",
+      "name": "ねちょすけ。 (エチコ)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "bb1c8d2e",
+      "name": "ぱこむっち",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "f768a9ad",
+      "name": "中文",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "a92725c7",
+      "name": "弐弐参",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "1ef8ab86",
+      "name": "ぴーちストア",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "408c3dfc",
+      "name": "まりんメイト",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "e7b14f05",
+      "name": "紫藤汉化组",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "0be8dffc",
+      "name": "まんの",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "71e51b11",
+      "name": "Manno",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "9621cf82",
+      "name": "みくろぺえじ (黒本君)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "1f10d5c5",
+      "name": "むらむら村ソン",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "ac4fcb13",
+      "name": "COW个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "7a7c7d64",
+      "name": "むりぽよ",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "c055bd0e",
+      "name": "もふれん亭 (Xe)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "054980e0",
+      "name": "るち餡",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "78f4b394",
+      "name": "古月个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "6c526821",
+      "name": "れとりっく",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "6be081f1",
+      "name": "アルプス一万堂",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "811f65a0",
+      "name": "クラゲナムル (チョチョミ)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "c40381ac",
+      "name": "空気系☆漢化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "630e0698",
+      "name": "グラフィックL (えるん)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "be1b68f4",
+      "name": "粗碼",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "0515b352",
+      "name": "ソーラーぱぷりか",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2206aa0a",
+      "name": "テラスmc",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "a6ffee12",
+      "name": "柠檬水汉化组",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2887d5d4",
+      "name": "ハッピーエンド決死隊 (18sai_4)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "08bd21f8",
+      "name": "角都九阳个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "331b0065",
+      "name": "ポテトボム (ONEDOO)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "871893a9",
+      "name": "メメリスチャンネル (一宮夕羽)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "50bfd798",
+      "name": "メメ屋 (メメ50)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "d5616f25",
+      "name": "ユーキ菜園 (かーます)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2682c942",
+      "name": "リンリーカ",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "3afee2ec",
+      "name": "丸木戸ギド",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "443fe059",
+      "name": "全彩乱涂机上色",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "73c2ed3d",
+      "name": "さざれいと (大仲いと)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "6108a248",
+      "name": "ほたてちゃんぽん (ほたてちゃん)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "53d75c5f",
+      "name": "是小狐狸哦",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "e21b8f42",
+      "name": "无修正",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "ec1dce46",
+      "name": "もすきーと音。 (ぐれーともす)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "d9db232d",
+      "name": "加瀬大輝",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "d37a6c4c",
+      "name": "味噌汁専門店 (なこ汁)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "38d4e6a3",
+      "name": "速度の机翻",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "37a09be1",
+      "name": "和田マウンテン (「タカシ」)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "a68f66fa",
+      "name": "Bismuth个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "dbe77061",
+      "name": "少女哲 (ありあとらい)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "ee5fd598",
+      "name": "木鈴亭 (木鈴カケル)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "5ec2c3f4",
+      "name": "満開開花",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "f7044623",
+      "name": "PepeRabi个人汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "c2c3b3a1",
+      "name": "白ネギ屋 (miya9)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "a8a3b6b1",
+      "name": "白楯誤射",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "479b6654",
+      "name": "白猫屋",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "3640ed26",
+      "name": "种植园汉化",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "fad250ac",
+      "name": "空色まーち (成沢空)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "2c388c92",
+      "name": "2025年9月5日",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "e52c0b15",
+      "name": "笑笑餃子",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "6632f28c",
+      "name": "無邪気漢化組",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "bebfb17b",
+      "name": "Heart♡Throb無修正",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "a9ee78e9",
+      "name": "紅しゃむ (紅いほし)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "44459da0",
+      "name": "美影",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "8b9939c7",
+      "name": "赤月屋(赤月みゅうと)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "fc41da37",
+      "name": "銀色りんご畑 (迎江)",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "cb10137d",
+      "name": "黒本君",
+      "color": "#6366f1",
+      "is_auto": true
+    },
+    {
+      "id": "6ba204b6",
+      "name": "禁漫去碼",
+      "color": "#6366f1",
+      "is_auto": true
+    }
+  ]
+}

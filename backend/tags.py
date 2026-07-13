@@ -1,0 +1,286 @@
+"""
+SC-Viewer 標籤管理模組
+=====================
+負責管理使用者自訂標籤定義與漫畫標記對應。
+採用雙檔案架構：
+
+1. tag_definitions.json — 使用者定義的標籤及其設定（使用者可導出、遷移）
+   格式：{"tags": [{"id": "...", "name": "標籤名稱", "color": "#hex"}]}
+
+2. manga_tags.json — 漫畫 ID 與標籤的標記對應（與漫畫檔案綁定，不可導出）
+   格式：{"mappings": {"manga_id": ["tag_id_1", "tag_id_2"]}}
+"""
+
+import json
+import uuid
+from pathlib import Path
+from typing import Any, Optional
+
+from .utils import safe_print as _safe_print
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+TAG_DEFINITIONS_FILE = PROJECT_ROOT / "tag_definitions.json"
+MANGA_TAGS_FILE = PROJECT_ROOT / "manga_tags.json"
+
+
+class TagManager:
+    """管理使用者自訂標籤定義與漫畫標記對應"""
+
+    def __init__(self) -> None:
+        self._definitions: list[dict] = []   # 標籤定義列表 [{id, name, color}]
+        self._mappings: dict[str, list[str]] = {}  # manga_id → [tag_id, ...]
+        self.load()
+
+    # ------------------------------------------------------------------
+    # 讀取 / 寫入標籤定義檔
+    # ------------------------------------------------------------------
+    def load(self) -> None:
+        """從 tag_definitions.json 與 manga_tags.json 載入資料"""
+        if TAG_DEFINITIONS_FILE.exists():
+            try:
+                with open(TAG_DEFINITIONS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                self._definitions = data.get("tags", [])
+            except (json.JSONDecodeError, OSError, TypeError):
+                self._definitions = []
+        else:
+            self._definitions = []
+
+        if MANGA_TAGS_FILE.exists():
+            try:
+                with open(MANGA_TAGS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                self._mappings = data.get("mappings", {})
+            except (json.JSONDecodeError, OSError, TypeError):
+                self._mappings = {}
+        else:
+            self._mappings = {}
+
+    def _save_definitions(self) -> bool:
+        """將標籤定義寫回 tag_definitions.json"""
+        try:
+            with open(TAG_DEFINITIONS_FILE, "w", encoding="utf-8") as f:
+                json.dump({"tags": self._definitions}, f, ensure_ascii=False, indent=2)
+            return True
+        except OSError as e:
+            _safe_print(f"[tags] definitions write failed: {e}")
+            return False
+
+    def _save_mappings(self) -> bool:
+        """將漫畫標記對應寫回 manga_tags.json"""
+        try:
+            with open(MANGA_TAGS_FILE, "w", encoding="utf-8") as f:
+                json.dump({"mappings": self._mappings}, f, ensure_ascii=False, indent=2)
+            return True
+        except OSError as e:
+            _safe_print(f"[tags] mappings write failed: {e}")
+            return False
+
+    # ------------------------------------------------------------------
+    # 標籤定義 CRUD
+    # ------------------------------------------------------------------
+    def get_all_definitions(self) -> list[dict]:
+        """取得所有標籤定義（含自動標籤）"""
+        return list(self._definitions)
+
+    def get_all_user_definitions(self) -> list[dict]:
+        """取得使用者自訂標籤定義（不含自動標籤）"""
+        return [t for t in self._definitions if not t.get("is_auto")]
+
+    def ensure_auto_definition(self, name: str) -> Optional[str]:
+        """
+        確保自動標籤定義存在（若已存在則跳過，不存在則建立）。
+        用於掃描器發現檔名中的 [xxx] 標籤後自動建立。
+        :return: tag_id，失敗回傳 None
+        """
+        tag = self.add_definition(name, is_auto=True)
+        return tag["id"] if tag else None
+
+    def add_definition(self, name: str, color: str = "#6366f1", is_auto: bool = False) -> Optional[dict]:
+        """
+        新增標籤定義
+        :param name: 標籤名稱
+        :param color: 標籤顏色（6 位 hex）
+        :param is_auto: 是否為自動生成的標籤（不顯示在管理介面）
+        :return: 新增的標籤定義 dict，若名稱重複則回傳存在的那一則
+        """
+        # 檢查是否已有同名的標籤定義
+        for t in self._definitions:
+            if t["name"].lower() == name.strip().lower():
+                return t  # 已存在，直接回傳
+
+        tag = {
+            "id": uuid.uuid4().hex[:8],
+            "name": name.strip(),
+            "color": color,
+            "is_auto": is_auto,
+        }
+        self._definitions.append(tag)
+        if self._save_definitions():
+            return tag
+        self._definitions.pop()
+        return None
+
+    def update_definition(self, tag_id: str, name: Optional[str] = None, color: Optional[str] = None) -> bool:
+        """
+        修改標籤定義
+        :param tag_id: 標籤 ID
+        :param name: 新名稱（可選）
+        :param color: 新顏色（可選）
+        :return: 是否成功
+        """
+        for tag in self._definitions:
+            if tag["id"] == tag_id:
+                if name is not None:
+                    tag["name"] = name.strip()
+                if color is not None:
+                    tag["color"] = color
+                return self._save_definitions()
+        return False
+
+    def delete_definition(self, tag_id: str) -> bool:
+        """
+        刪除標籤定義，並一併清除所有漫畫上對該標籤的標記
+        :param tag_id: 標籤 ID
+        :return: 是否成功
+        """
+        # 移除定義
+        self._definitions = [t for t in self._definitions if t["id"] != tag_id]
+
+        # 從所有漫畫標記中移除該標籤
+        for manga_id in list(self._mappings.keys()):
+            self._mappings[manga_id] = [tid for tid in self._mappings[manga_id] if tid != tag_id]
+            if not self._mappings[manga_id]:
+                del self._mappings[manga_id]
+
+        saved_def = self._save_definitions()
+        saved_map = self._save_mappings()
+        return saved_def and saved_map
+
+    # ------------------------------------------------------------------
+    # 匯出 / 匯入標籤定義
+    # ------------------------------------------------------------------
+    def export_definitions_data(self) -> bytes:
+        """將使用者自訂標籤定義匯出為 JSON（不含自動標籤）"""
+        user_tags = self.get_all_user_definitions()
+        export = {"tags": user_tags, "exported_from": "SC-Viewer"}
+        content = json.dumps(export, ensure_ascii=False, indent=2)
+        return content.encode("utf-8")
+
+    def import_definitions(self, data: bytes) -> tuple[int, int]:
+        """
+        從 JSON 位元組匯入標籤定義（合併模式：保留現有，追加新標籤）
+        :param data: JSON 位元組
+        :return: (added_count, skipped_count)
+        """
+        try:
+            imported = json.loads(data.decode("utf-8"))
+            imported_tags = imported.get("tags", [])
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+            return 0, 0
+
+        existing_names = {t["name"].lower() for t in self._definitions}
+        added = 0
+        skipped = 0
+
+        for tag in imported_tags:
+            name = tag.get("name", "").strip()
+            if not name:
+                continue
+            if name.lower() in existing_names:
+                skipped += 1
+                continue
+            new_tag = {
+                "id": uuid.uuid4().hex[:8],
+                "name": name,
+                "color": tag.get("color", "#6366f1"),
+            }
+            self._definitions.append(new_tag)
+            existing_names.add(name.lower())
+            added += 1
+
+        if added > 0:
+            self._save_definitions()
+
+        return added, skipped
+
+    # ------------------------------------------------------------------
+    # 漫畫標記操作
+    # ------------------------------------------------------------------
+    def get_manga_tags(self, manga_id: str) -> list[str]:
+        """取得指定漫畫的標記標籤 ID 清單"""
+        return list(self._mappings.get(manga_id, []))
+
+    def set_manga_tags(self, manga_id: str, tag_ids: list[str]) -> bool:
+        """
+        設定漫畫的標記標籤（覆蓋式）
+        :param manga_id: 漫畫 ID
+        :param tag_ids: 標籤 ID 清單
+        :return: 是否成功
+        """
+        # 驗證所有 tag_id 都對應有效的標籤定義
+        valid_ids = {t["id"] for t in self._definitions}
+        filtered = [tid for tid in tag_ids if tid in valid_ids]
+
+        if filtered:
+            self._mappings[manga_id] = filtered
+        else:
+            if manga_id in self._mappings:
+                del self._mappings[manga_id]
+
+        return self._save_mappings()
+
+    def add_manga_tag(self, manga_id: str, tag_id: str) -> bool:
+        """
+        為漫畫新增單一標籤（追加式，不覆蓋現有）
+        :param manga_id: 漫畫 ID
+        :param tag_id: 標籤 ID
+        :return: 是否成功
+        """
+        valid_ids = {t["id"] for t in self._definitions}
+        if tag_id not in valid_ids:
+            return False
+
+        current = self._mappings.get(manga_id, [])
+        if tag_id in current:
+            return True  # 已存在，不需變更
+
+        current.append(tag_id)
+        self._mappings[manga_id] = current
+        return self._save_mappings()
+
+    def remove_manga_tag(self, manga_id: str, tag_id: str) -> bool:
+        """
+        從漫畫移除單一標籤
+        :param manga_id: 漫畫 ID
+        :param tag_id: 標籤 ID
+        :return: 是否成功
+        """
+        current = self._mappings.get(manga_id, [])
+        if tag_id not in current:
+            return True
+
+        current.remove(tag_id)
+        if not current:
+            del self._mappings[manga_id]
+        else:
+            self._mappings[manga_id] = current
+        return self._save_mappings()
+
+    # ------------------------------------------------------------------
+    # 批次查詢（供 API 回傳給前端用）
+    # ------------------------------------------------------------------
+    def get_tags_for_manga_with_names(self, manga_id: str) -> list[dict]:
+        """
+        取得指定漫畫的所有標記標籤（含完整定義）
+        用於預覽頁顯示
+        :param manga_id: 漫畫 ID
+        :return: [{id, name, color}, ...]
+        """
+        tag_ids = self._mappings.get(manga_id, [])
+        id_to_def = {t["id"]: t for t in self._definitions}
+        return [id_to_def[tid] for tid in tag_ids if tid in id_to_def]
+
+    def get_all_manga_ids_with_tags(self) -> set[str]:
+        """取得所有有標記標籤的漫畫 ID"""
+        return set(self._mappings.keys())

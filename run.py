@@ -78,6 +78,7 @@ def setup_static_files():
     app.mount("/css", StaticFiles(directory=frontend_dir / "css"), name="css")
     app.mount("/js", StaticFiles(directory=frontend_dir / "js"), name="js")
     app.mount("/logo", StaticFiles(directory=PROJECT_ROOT / "logo"), name="logo")
+    app.mount("/icon", StaticFiles(directory=PROJECT_ROOT / "icon"), name="icon")
 
     print(f"[前端] 靜態檔案目錄：{frontend_dir}")
 
@@ -148,13 +149,14 @@ def main():
         min_size=(800, 500),
         resizable=True,
         fullscreen=False,
+        maximized=True,
         easy_drag=False,
         text_select=True,
     )
 
     # --- 步驟 4：啟動桌面應用程式（阻塞式） ---
     print(f"[桌面] 開啟 SC-Viewer 視窗 → {server_url}")
-    webview.start(debug=args.debug, private_mode=False)
+    webview.start(debug=args.debug, private_mode=True)
 
     # 視窗關閉後，程式自然結束（daemon 執行緒會自動清理）
     print("[桌面] SC-Viewer 已關閉")
