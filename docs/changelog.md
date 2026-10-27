@@ -4,6 +4,63 @@
 
 ---
 
+## v0.7.7-alpha — 新增了自繪標題列，隱藏 Windows 原生標題列
+
+**日期**：2026-10-27
+
+### 功能說明
+
+Windows 的原生標題列外觀與這個封面牆應用不搭，現在改為無邊框視窗 + 自繪標題列：
+
+- **原生標題列消失**：`create_window(frameless=True)`，不再有系統標題列與邊框
+- **自繪標題列（32px）**：左側專案 logo + `SC-Viewer`，右側最小化／最大化（還原）／關閉；
+  配色沿用主題變數（6 種主題自動跟隨），關閉鈕 hover 為 Windows 慣例的紅色
+- **拖曳**：標題列左側為 `.pywebview-drag-region`，視窗其他區域不受影響（`easy_drag=False`）；
+  雙擊標題列切換最大化
+- **開場即貼齊工作區**：等同最大化，但不會蓋住工作列
+- **瀏覽器模式不受影響**：直接開 `localhost:8765` 測試時沒有 `window.pywebview`，
+  整條標題列維持 `hidden`，由瀏覽器自己的外框負責
+
+### 技術決策
+
+- **不用 `maximized=True`**：實測無邊框表單最大化後視窗矩形變成 `(0,0,2880,1800)`，
+  連工作列一起蓋住（工作區只到 1736），且最大化狀態下 `pywebviewMoveWindow` 拖曳失效。
+  改由 `WindowControls` 以工作區矩形 `move + resize` 模擬，狀態自己記。
+- **內容區落差補償**：Windows 建立無邊框視窗時，內容區比要求尺寸小約 13×36 CSS px（200% DPI），
+  造成「貼齊」仍留一圈縫。前端載入後回報 `innerWidth / innerHeight`，`viewport_ready()`
+  量出差距補在後續 `resize()` 上並重貼一次；量到 >200px 視為時機不對則忽略。
+- **工作區座標用邏輯像素**：`SPI_GETWORKAREA` 回傳物理像素，除以 `GetDpiForSystem()/96`；
+  每次最大化則由前端傳 `screen.avail*`（CSS 像素），多螢幕也正確。
+- **js_api 只暴露公開方法**：`WindowControls` 以底線開頭的成員不會被 pywebview 暴露，
+  對外只有 `minimize` / `toggle_maximize` / `close_window` / `is_maximized` / `viewport_ready`。
+- **遵循 J1**：標題列邏輯獨立為 `frontend/js/titlebar.js`（IIFE + `window.TitleBar`），
+  不塞進 `app.js`；按鈕提示走 i18n（`titlebar.*`，三語 193 keys）。
+- **驗證方式**：以 `evaluate_js()` 模擬點擊三顆按鈕，確認 JS → pywebview → WinForms 整條鏈
+  （最小化 `IsIconic`、還原、再次最大化貼齊、關閉後視窗消失）與視窗矩形皆正確。
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `run.py` | 新增 `_get_primary_work_area()` 與 `WindowControls`；`create_window` 改為 `frameless=True` + `js_api` + 工作區矩形；`easy_drag=False` |
+| `frontend/js/titlebar.js` | **新檔案** — 自繪標題列模組（拖曳區、三顆按鈕、狀態圖示、貼齊校正） |
+| `frontend/index.html` | 新增 `#custom-titlebar` 區塊（三顆按鈕的 SVG）、引入 `titlebar.js`、CSS 版本 `1.6 → 1.7` |
+| `frontend/css/style.css` | 新增 `.custom-titlebar` 系列樣式（`--titlebar-height`、hover、`has-titlebar` 時 `#app-header` 的 sticky 位移） |
+| `frontend/lang/*.json` | 三語新增 `titlebar.minimize` / `maximize` / `restore` / `close`（189 → 193 keys） |
+| `docs/08-run-entry.md` | 啟動流程更新；新增「無邊框視窗與自繪標題列」（工作區、落差補償、js_api 表、已知限制） |
+| `docs/06-frontend.md` | 新增 titlebar.js 模組章節（版面、狀態、校正、生命週期） |
+| `docs/09-pitfalls.md` | 新增陷阱 21（無邊框視窗最大化與內容區落差） |
+| `docs/01-overview.md`、`agent.md` | 版本 → v0.7.7、架構圖補 `titlebar.js`、檔案清單更新 |
+| `AGENTS.md` | 架構備忘補無邊框視窗；新增陷阱 8；JS 檔數 6 → 7 |
+
+### 相關文檔
+
+- [桌面進入點](08-run-entry.md) — 無邊框視窗與 `WindowControls`
+- [前端架構](06-frontend.md) — titlebar.js
+- [已知陷阱](09-pitfalls.md) — 陷阱 21
+
+---
+
 ## v0.7.6-alpha — 修復了三項長期技術債：縮圖一致性、儲存失敗感知、Observer 洩漏
 
 **日期**：2026-10-27

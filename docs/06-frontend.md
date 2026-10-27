@@ -309,6 +309,40 @@ window.addEventListener("beforeunload", () => {
 });
 ```
 
+## 自繪標題列 — titlebar.js（v0.7.7）
+
+`frontend/js/titlebar.js` 是遵循 J1 慣例的獨立模組。桌面模式以 pywebview 的
+`frameless` 視窗執行，原生標題列被隱藏，改由 `index.html` 的 `#custom-titlebar` 提供：
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ [logo] SC-Viewer                     ─        □/❐        ✕ │  ← #custom-titlebar（32px）
+├────────────────────────────────────────────────────────────┤
+│ [大 logo] SC-Viewer  搜索框 …                                │  ← #app-header
+```
+
+- **拖曳區**：`.titlebar-drag` 帶 `.pywebview-drag-region`，由 pywebview 內建邏輯處理拖曳
+  （`easy_drag=False`，所以視窗其他區域不會被誤拖）
+- **視窗按鈕**：`#titlebar-min` / `#titlebar-max` / `#titlebar-close` → `window.pywebview.api.*`
+- **瀏覽器模式**：沒有 `window.pywebview` 時整條標題列維持 `hidden`，由瀏覽器自己的外框負責
+- **版面**：標題列為 `position: sticky; top: 0`，出現時在 `<body>` 加上 `has-titlebar`，
+  `#app-header` 的 `top` 隨之改為 `--titlebar-height`，捲動時兩層不會互相遮蓋
+
+### 狀態與校正
+
+- `renderState()` 依 `is_maximized()` 切換圖示（`.titlebar-icon-max` / `.titlebar-icon-restore`）
+  與提示文字（`titlebar.maximize` / `titlebar.restore`，三語皆有）
+- `calibrate()` 在載入後與每次最大化後呼叫 `viewport_ready(innerWidth, innerHeight)`，
+  修正 Windows 無邊框視窗「內容區比要求尺寸小」的落差（見 [桌面進入點](08-run-entry.md)）
+- 雙擊拖曳區＝切換最大化（與原生標題列一致）
+
+### 生命週期
+
+- 初始化時機：`window.pywebview` 已存在則直接初始化，否則等 `pywebviewready`（只綁一次）
+- 沒有 Observer／計時器，只有按鈕事件與 `setTimeout` 校正輪次（上限兩輪，不累積）
+
+---
+
 ## 下一話推薦 — next-episode.js（v0.6.1）
 
 `frontend/js/next-episode.js` 是遵循 J1 慣例的獨立模組，負責兩處「下一話」入口：

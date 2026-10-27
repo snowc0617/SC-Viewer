@@ -187,5 +187,9 @@
   "toast.delete_failed": "Delete failed: {msg}",
   "modal.rename_title_inline": "Rename",
   "modal.rename_current": "Current name: {name}",
-  "modal.delete_desc_inline": "Delete \"{name}\"? This cannot be undone!"
+  "modal.delete_desc_inline": "Delete \"{name}\"? This cannot be undone!",
+  "titlebar.minimize": "Minimize",
+  "titlebar.maximize": "Maximize",
+  "titlebar.restore": "Restore",
+  "titlebar.close": "Close"
 }

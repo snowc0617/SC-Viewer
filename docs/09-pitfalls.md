@@ -291,6 +291,35 @@ except ImportError:
 
 ---
 
+## 陷阱 21：無邊框視窗的最大化與內容區落差（v0.7.7）
+
+❌ **錯誤做法**：`webview.create_window(..., frameless=True, maximized=True)`。
+
+實測（2880×1800、200% DPI）：
+
+| 狀態 | 視窗矩形 | 結果 |
+|------|----------|------|
+| `maximized=True` | `(0, 0, 2880, 1800)` | 連工作列一起蓋住 |
+| 工作區 `SPI_GETWORKAREA` | `(0, 0, 2880, 1736)` | 正確的可視範圍 |
+
+另外，最大化狀態下 `pywebviewMoveWindow`（`easy_drag` / drag region 的拖曳）會失效。
+
+✅ **必須**：
+- 以工作區矩形 `move + resize` 模擬最大化，狀態由 `WindowControls._maximized` 自己記
+  （不要呼叫 `window.maximize()`）
+- **內容區會比要求尺寸小**（本機 200% DPI 下約 13×36 CSS px）：建立視窗後由前端回報
+  `window.innerWidth / innerHeight`，`viewport_ready()` 量出差值補在後續 `resize()`
+  上並重貼一次，否則四周會留縫
+- 工作區座標必須用**邏輯像素**：`SPI_GETWORKAREA` 回傳物理像素，需除以
+  `GetDpiForSystem() / 96`；前端端則直接用 `screen.avail*`（CSS 像素）最準確，
+  也能正確處理多螢幕
+- 拖曳只能靠 `.pywebview-drag-region`（`easy_drag=False`），否則整個視窗都會被誤拖
+
+⚠ **已知限制**：`frameless` 會把 `FormBorderStyle` 設為 `None`，原生縮放邊框消失，
+`resizable=True` 不再生效；螢幕邊緣的 Aero Snap 也不適用。
+
+---
+
 ## 相關文檔
 
 - [漫畫掃描器](03-scanner.md) — ID 系統與 safe_print 詳細說明
@@ -299,3 +328,4 @@ except ImportError:
 - [縮圖與快取](04-thumbnail.md) — 共用縮圖管線 `_process_and_save()`
 - [資料管理器](05-data-managers.md) — save() 回傳值契約與回滾
 - [漫畫閱讀器](07-reader.md) — stripObserver 生命週期
+- [桌面進入點](08-run-entry.md) — 無邊框視窗與 `WindowControls`

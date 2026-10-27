@@ -1,13 +1,46 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SC-Viewer - 本地漫畫管理工具</title>
     <link rel="icon" type="image/png" href="/logo/sclogo.png">
-    <link rel="stylesheet" href="css/style.css?v=1.6">
+    <link rel="stylesheet" href="css/style.css?v=1.7">
 </head>
 <body>
+
+    <!-- ============================================================
+    自繪標題列（v0.7.7）— 僅桌面模式顯示
+    原生標題列已由 frameless 視窗隱藏；左側帶 .pywebview-drag-region
+    供 pywebview 拖曳，右側為最小化／最大化／關閉（見 js/titlebar.js）
+    ============================================================ -->
+    <div id="custom-titlebar" class="custom-titlebar" hidden>
+        <div class="titlebar-drag pywebview-drag-region">
+            <img src="/logo/sclogo.png" alt="" class="titlebar-logo">
+            <span class="titlebar-title">SC-Viewer</span>
+        </div>
+        <div class="titlebar-controls">
+            <button id="titlebar-min" class="titlebar-btn" type="button" title="最小化" data-i18n-title="titlebar.minimize">
+                <svg viewBox="0 0 12 12" class="titlebar-icon" aria-hidden="true" focusable="false">
+                    <rect x="2.5" y="5.5" width="7" height="1" fill="currentColor"></rect>
+                </svg>
+            </button>
+            <button id="titlebar-max" class="titlebar-btn" type="button" title="最大化">
+                <svg viewBox="0 0 12 12" class="titlebar-icon titlebar-icon-max" aria-hidden="true" focusable="false">
+                    <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1"></rect>
+                </svg>
+                <svg viewBox="0 0 12 12" class="titlebar-icon titlebar-icon-restore" aria-hidden="true" focusable="false">
+                    <rect x="2" y="3.5" width="6.5" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1"></rect>
+                    <path d="M4 3.5V2.2h5.8v5.8H8.5" fill="none" stroke="currentColor" stroke-width="1"></path>
+                </svg>
+            </button>
+            <button id="titlebar-close" class="titlebar-btn titlebar-btn-close" type="button" title="關閉" data-i18n-title="titlebar.close">
+                <svg viewBox="0 0 12 12" class="titlebar-icon" aria-hidden="true" focusable="false">
+                    <path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" fill="none" stroke="currentColor" stroke-width="1.1"></path>
+                </svg>
+            </button>
+        </div>
+    </div>
 
     <!-- ============================================================
     頂部導覽列 (Header)
@@ -464,6 +497,7 @@
     <script src="js/loading.js?v=1.0"></script>
     <script src="js/context-menu.js?v=1.0"></script>
     <script src="js/next-episode.js?v=1.0"></script>
+    <script src="js/titlebar.js?v=1.0"></script>
     <script src="js/app.js?v=1.9"></script>
 </body>
 </html>

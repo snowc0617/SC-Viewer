@@ -187,5 +187,9 @@
   "toast.delete_failed": "❌ 刪除失敗：{msg}",
   "modal.rename_title_inline": "修改標題",
   "modal.rename_current": "當前名稱：{name}",
-  "modal.delete_desc_inline": "確定要刪除「{name}」嗎？此操作無法復原，將會永久刪除檔案！"
+  "modal.delete_desc_inline": "確定要刪除「{name}」嗎？此操作無法復原，將會永久刪除檔案！",
+  "titlebar.minimize": "最小化",
+  "titlebar.maximize": "最大化",
+  "titlebar.restore": "還原",
+  "titlebar.close": "關閉"
 }

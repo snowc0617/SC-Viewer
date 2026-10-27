@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.6-alpha
+- **當前版本**：v0.7.7-alpha
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 
@@ -25,6 +25,7 @@
 │  │  - js/app.js (主要邏輯)           │  │
 │  │  - js/i18n.js (國際化)            │  │
 │  │  - js/next-episode.js (下一話)    │  │
+│  │  - js/titlebar.js (自繪標題列)    │  │
 │  │  - js/tags.js (標籤系統)          │  │
 │  │  - js/loading.js (載入指示)       │  │
 │  │  - js/context-menu.js (右鍵選單)  │  │

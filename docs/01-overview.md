@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.6-alpha（含 PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
+- **當前版本**：v0.7.7-alpha（含自繪標題列、PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）、`logo/sclogo.ico`（exe 與視窗圖示）
@@ -26,6 +26,7 @@
 │  │  - js/app.js (主要邏輯)           │  │
 │  │  - js/i18n.js (國際化)            │  │
 │  │  - js/next-episode.js (下一話)    │  │
+│  │  - js/titlebar.js (自繪標題列)    │  │
 │  │  - js/tags.js (標籤系統)          │  │
 │  │  - js/loading.js (載入指示)       │  │
 │  │  - js/context-menu.js (右鍵選單)  │  │
@@ -53,7 +54,7 @@
 
 | 檔案 | 角色 | 重要細節 |
 |------|------|----------|
-| `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗；掛載 `/logo`、`/icon` 靜態資源 |
+| `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗（v0.7.7 起為 frameless + js_api `WindowControls`）；掛載 `/logo`、`/icon` 靜態資源 |
 | `run.bat` | Windows 啟動檔 | 雙擊執行 `python run.py` |
 | `build_nuitka.py` | 打包腳本 | Nuitka standalone 編譯；清理執行期個人資料、可選依賴條件式納入、exe 圖示（v0.7.3） |
 | `backend/main.py` | API 路由 | 32 個 API 端點（含 manga/pages、manga/page、next-episode、cache/clear、cache/stats），lifespan 三階段恢復（快取 → 增量 → 完整） |
@@ -76,6 +77,7 @@
 | `frontend/js/loading.js` | 載入模組 | 區域性載入覆蓋層、背景恢復輪詢（v1.5.2） |
 | `frontend/js/context-menu.js` | 右鍵選單 | 漫畫卡片右鍵操作選單（修改標題/更換封面/刪除） |
 | `frontend/js/next-episode.js` | 下一話按鈕 | 燈箱「下一話」按鈕模組（IIFE + 依賴注入，v0.6.1） |
+| `frontend/js/titlebar.js` | 自繪標題列 | 無邊框視窗的拖曳區與最小化／最大化／關閉，經 `window.pywebview.api` 呼叫 `WindowControls`（IIFE，v0.7.7） |
 | `tests/` | 單元測試 | pytest，81 個測試（`test_next_episode` 43、`test_managers_save` 12、`test_scan_cache` 10、`test_thumbnail_consistency` 8、`test_scanner_incremental` 5、`test_restore_paths` 3） |
 | `frontend/lang/zh-TW.json` | 繁體中文語言包 | 189 個 key |
 | `frontend/lang/zh-CN.json` | 簡體中文語言包 | 189 個 key |

@@ -25,14 +25,16 @@ pip install -r requirements.txt            # 安裝依賴
 5. **RAR 支援是可選的** — 系統若無 `unrar` 命令列工具，`rarfile` 匯入會失敗，`_RARFILE_AVAILABLE` 設為 `False`，CBR/RAR 檔案直接跳過。不要假設 RAR 一定可用。
 6. **`save()` 一律回傳 boolean，且失敗要回滾** — `settings.py`、`bookmarks.py`、`covers.py` 自 v0.7.6 起不再靜默吞錯；API 端點收到 `False` 要回 500，批次流程記錄後繼續。新增 manager 時比照辦理，不要只 `_safe_print()`。
 7. **縮圖一律走 `ThumbnailManager._process_and_save()`** — 封面／頁面 × 檔案／位元組四條路徑共用同一管線（v0.7.6 修復了 `generate_from_bytes()` 對小圖塞進 400×400 方框的不一致）。新增變體時不要自己寫 resize。
+8. **無邊框視窗不能用 `maximized=True`** — WinForms 的 frameless 表單進入最大化會蓋住工作列（實測視窗 2880×1800，工作區只有 2880×1736），且最大化狀態下拖曳失效。改用「工作區矩形 move + resize」；另外內容區會比要求尺寸小約 13×36 CSS px，要靠 `viewport_ready()` 補償，否則四周留縫。
 
 ## 架構備忘
 
 - **前端後端分離但同行程**：FastAPI 在 daemon thread 中運行，pywebview 在主執行緒阻塞。所有通訊走 `localhost:8765` HTTP。
 - **啟動復原掃描**：伺服器啟動時 `lifespan` handler 在背景執行非阻塞掃描恢復（讀 `settings.json` 的 `root_folder`），期間 `/api/status` 回傳 `scan_state: "restoring"`。
 - **頁面縮圖快取每次啟動自動清除**：`_clean_page_thumbs_cache()` 在啟動時清空 `.thumb_cache/page_thumbs/`，防止無限增長。
-- **前端 JS 為原生模組**（無框架）：6 個 JS 檔案以 IIFE 封裝，`apiCall()` 是統一的 fetch wrapper（FormData 上傳除外），DOM 元素引用快取在 `DOM.*` 物件中。`app.js` 約 2845 行 — 是已知的技術債巨石。
+- **前端 JS 為原生模組**（無框架）：7 個 JS 檔案以 IIFE 封裝，`apiCall()` 是統一的 fetch wrapper（FormData 上傳除外），DOM 元素引用快取在 `DOM.*` 物件中。`app.js` 約 3090 行 — 是已知的技術債巨石。
 - **多語言**：`frontend/lang/` 下有 zh-TW、zh-CN、en 三個 JSON 語言包，`data-i18n` 屬性驅動前端翻譯。
+- **視窗是無邊框的**（v0.7.7）：`run.py` 以 `frameless=True` 建立視窗，原生標題列隱藏，改由 `frontend/js/titlebar.js` 與 `#custom-titlebar` 自繪。`run.py` 的 `WindowControls` 經 `js_api` 暴露 `minimize` / `toggle_maximize` / `close_window` / `is_maximized` / `viewport_ready`；只有 `.pywebview-drag-region` 區域可拖曳視窗。
 - **設定與快取皆為本機檔案**：`user_config/`（JSON 持久化，含 `settings.json`、`bookmarks.json`、`scan_cache.json` 等）、`.thumb_cache/`（JPEG 縮圖快取）。`user_config/` 與 `.thumb_cache/` **整個目錄**皆在 `.gitignore` 中（內含使用者漫畫庫的絕對路徑，不可進版控）。
 
 ## 開發前必讀文件

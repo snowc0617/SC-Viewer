@@ -468,6 +468,124 @@ body {
 }
 
 /* ============================================================
+ * 自繪標題列（v0.7.7）
+ * 桌面模式為 frameless 視窗，改用這條自繪列取代原生標題列：
+ * 左側拖曳區（.pywebview-drag-region 由 pywebview 處理），右側為視窗按鈕。
+ * 瀏覽器模式不顯示（保留瀏覽器自己的外框）。
+ * ============================================================ */
+:root {
+    --titlebar-height: 32px;
+}
+
+.custom-titlebar {
+    position: sticky;
+    top: 0;
+    z-index: 300;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 0 0 var(--titlebar-height);
+    height: var(--titlebar-height);
+    padding-left: 12px;
+    background: var(--bg-input);
+    border-bottom: 1px solid var(--border-color);
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+/* 需要明確覆寫，否則上面的 display:flex 會蓋掉 [hidden] 的預設樣式 */
+.custom-titlebar[hidden] {
+    display: none;
+}
+
+.titlebar-drag {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+}
+
+.titlebar-logo {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+.titlebar-title {
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.titlebar-controls {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+}
+
+.titlebar-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: default;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.titlebar-btn:hover {
+    background: var(--bg-card-hover);
+    color: var(--text-primary);
+}
+
+.titlebar-btn:active {
+    background: var(--bg-card);
+}
+
+/* 關閉鈕沿用 Windows 的紅色懸停慣例 */
+.titlebar-btn-close:hover {
+    background: #e81123;
+    color: #ffffff;
+}
+
+.titlebar-btn-close:active {
+    background: #f1707a;
+    color: #ffffff;
+}
+
+.titlebar-icon {
+    display: block;
+    width: 12px;
+    height: 12px;
+}
+
+.titlebar-icon-restore {
+    display: none;
+}
+
+.custom-titlebar.is-maximized .titlebar-icon-max {
+    display: none;
+}
+
+.custom-titlebar.is-maximized .titlebar-icon-restore {
+    display: block;
+}
+
+/* 標題列出現時，主導覽列要黏在它下緣，否則捲動時會被蓋住 */
+body.has-titlebar #app-header {
+    top: var(--titlebar-height);
+}
+
+/* ============================================================
  * Header 導覽列
  * ============================================================ */
 #app-header {
