@@ -661,6 +661,18 @@ body {
     transform: scale(1.05);
 }
 
+.icon-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.icon-btn:disabled:hover {
+    background: var(--bg-select);
+    border-color: var(--border-color);
+    transform: none;
+}
+
 .icon-btn.active {
     background: var(--accent-secondary);
     border-color: var(--accent);
@@ -1717,6 +1729,38 @@ body {
     font-size: 0.78rem;
 }
 
+/* 頁碼輸入框（首頁分頁 / 閱讀器底欄）：支援輸入頁碼快速跳轉 */
+.page-current-input,
+.reader-page-input {
+    width: 4ch;
+    min-width: 2.5em;
+    padding: 2px 4px;
+    text-align: center;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    outline: none;
+    user-select: text;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.page-current-input:focus,
+.reader-page-input:focus {
+    border-color: var(--accent);
+    background: rgba(128, 128, 128, 0.12);
+}
+
+.page-current-input::-webkit-outer-spin-button,
+.page-current-input::-webkit-inner-spin-button,
+.reader-page-input::-webkit-outer-spin-button,
+.reader-page-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
 /* ============================================================
  * 燈箱 (Lightbox) - 圖片預覽
  * ============================================================ */
@@ -2372,6 +2416,54 @@ body {
     min-width: 80px;
     text-align: center;
     user-select: none;
+}
+
+/* 讀完最後一頁的「下一話」推薦橫幅（v0.6.1） */
+.reader-next-banner {
+    position: absolute;
+    bottom: 68px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 90%;
+    padding: 10px 18px;
+    background: rgba(0, 0, 0, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 10px;
+    color: #ffffff;
+    font-size: 0.95rem;
+    z-index: 2100;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    animation: fadeIn 0.2s ease;
+}
+
+.reader-next-banner .icon-svg {
+    flex-shrink: 0;
+    color: var(--accent, #e94560);
+}
+
+.reader-next-banner-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.reader-next-banner-open {
+    flex-shrink: 0;
+    border: 1px solid var(--accent, #e94560);
+    border-radius: 8px;
+    background: var(--accent, #e94560);
+    color: #ffffff;
+    font-size: 0.9rem;
+    padding: 6px 14px;
+    cursor: pointer;
+    transition: background 0.2s, opacity 0.2s;
+}
+
+.reader-next-banner-open:hover {
+    opacity: 0.85;
 }
 
 /* ============================================================
