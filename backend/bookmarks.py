@@ -13,10 +13,10 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from .paths import BASE_DIR
 from .utils import safe_print as _safe_print
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+USER_CONFIG_DIR = BASE_DIR / "user_config"
 BOOKMARKS_FILE = USER_CONFIG_DIR / "bookmarks.json"
 
 
@@ -50,6 +50,7 @@ class BookmarkManager:
     # ------------------------------------------------------------------
     def save(self) -> None:
         """將書籤清單寫回 bookmarks.json"""
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with open(BOOKMARKS_FILE, "w", encoding="utf-8") as f:
                 json.dump({"ids": sorted(self._bookmarks)}, f, ensure_ascii=False, indent=2)

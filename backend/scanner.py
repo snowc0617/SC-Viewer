@@ -16,8 +16,10 @@ SC-Viewer 漫畫掃描模組
 - 實體資料夾（傳統漫畫目錄）
 - ZIP / CBZ 壓縮檔
 - RAR / CBR 壓縮檔（需安裝 unrar 命令列工具）
+- PDF 檔（需安裝 pypdfium2，頁面於記憶體渲染為圖片）
 """
 
+import copy
 import hashlib
 import io
 import os
@@ -28,6 +30,7 @@ from pathlib import Path
 from typing import Optional
 
 from .covers import CoverManager
+from .pdf import _PDF_AVAILABLE, get_pdf_page_count, render_pdf_cover_png
 from .tags import TagManager
 from .thumbnail import ThumbnailManager, ALLOWED_EXTENSIONS
 from .utils import safe_print as _safe_print
@@ -67,6 +70,8 @@ COVER_PRIORITY_PATTERNS = [
 ARCHIVE_EXTENSIONS = {".zip", ".cbz", ".rar", ".cbr"}
 # RAR 格式需要 unrar 工具
 _RAR_EXTENSIONS = {".rar", ".cbr"}
+# PDF 副檔名（視為一部漫畫，需要 pypdfium2）
+PDF_EXTENSIONS = {".pdf"}
 
 # 圖片副檔名（用於過濾壓縮檔內的圖片檔案）
 _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -178,6 +183,10 @@ class MangaScanner:
         self.cover_mgr = cover_manager or CoverManager()
         self.tag_mgr = tag_manager or TagManager()
         self._manga_list: list[dict] = []
+        # 掃描時收集的頂層項目名稱（供掃描清單快取驗證使用）
+        self._top_level_names: list[str] = []
+        # 自動標籤批次緩衝區：manga_id → 合併後的 tag_id 清單（掃描結束後一次寫入）
+        self._pending_tag_updates: dict[str, list[str]] = {}
 
     # ------------------------------------------------------------------
     # 產生漫畫 ID（base64 編碼的相對路徑，URL-safe）
@@ -259,15 +268,17 @@ class MangaScanner:
     # ------------------------------------------------------------------
     # 自動標籤處理 — 解析並建立標籤定義 + 對應
     # ------------------------------------------------------------------
-    def _apply_auto_tags(self, manga_id: str, name: str) -> list[str]:
+    def _apply_auto_tags(self, manga_id: str, name: str) -> tuple[list[str], list[str]]:
         """
         從漫畫名稱解析自動標籤，建立標籤定義（若不存在），
-        並在 manga_tags.json 中建立對應。
-        :return: 自動標籤文字清單
+        並將標記對應累積到批次緩衝區（由 scan() 結束時一次寫入磁碟）。
+
+        :return: (自動標籤文字清單, 合併後的標籤 ID 清單)
         """
         tags = _parse_auto_tags(name)
         if not tags:
-            return []
+            return [], []
+
         tag_ids = []
         for tag_name in tags:
             tid = self.tag_mgr.ensure_auto_definition(tag_name)
@@ -279,8 +290,28 @@ class MangaScanner:
                          if not any(t.get("id") == tid and t.get("is_auto")
                                     for t in self.tag_mgr._definitions)]
         merged = list(dict.fromkeys(tag_ids + existing_user))
-        self.tag_mgr.set_manga_tags(manga_id, merged)
-        return tags
+        self._pending_tag_updates[manga_id] = merged
+        return tags, merged
+
+    def _flush_auto_tags(self) -> None:
+        """
+        將批次累積的自動標籤標記一次寫入磁碟。
+        僅在標記有實際變更時才寫入 manga_tags.json，
+        避免每次掃描都對每部漫畫觸發一次 JSON 檔案寫入。
+        """
+        if not self._pending_tag_updates:
+            return
+
+        changed = False
+        for manga_id, tag_ids in self._pending_tag_updates.items():
+            current = self.tag_mgr.get_manga_tags(manga_id)
+            if set(current) != set(tag_ids):
+                self.tag_mgr.batch_set_manga_tags(manga_id, tag_ids)
+                changed = True
+        self._pending_tag_updates.clear()
+
+        if changed and not self.tag_mgr.save_mappings():
+            _safe_print("[scan] batch save manga tags failed")
 
     # ------------------------------------------------------------------
     # 計算資料夾中的圖片數量（原方法）
@@ -334,12 +365,14 @@ class MangaScanner:
                     pass
 
         # --- 生成縮圖（僅當有封面時）---
+        source_mtime: Optional[float] = None
         if cover_path and cover_path.exists():
             source_mtime = cover_path.stat().st_mtime
             if not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
                 self.thumbnail_mgr.generate(cover_path, manga_id)
 
         # --- 建立漫畫中繼資料 ---
+        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, folder.name)
         manga_info = {
             "id": manga_id,
             "name": folder.name,
@@ -356,7 +389,8 @@ class MangaScanner:
                 folder.stat().st_mtime, tz=timezone.utc
             ).isoformat(),
             "type": "folder",
-            "auto_tags": self._apply_auto_tags(manga_id, folder.name),
+            "auto_tags": parsed_auto_tags,
+            "source_mtime": source_mtime,
         }
         self._manga_list.append(manga_info)
 
@@ -390,6 +424,9 @@ class MangaScanner:
         image_count = 0
 
         try:
+            # 檔案的修改時間只需 stat 一次，供縮圖快取驗證與中繼資料共用
+            source_mtime = archive_path.stat().st_mtime
+
             if ext in (".zip", ".cbz"):
                 # --- ZIP / CBZ 處理 ---
                 with zipfile.ZipFile(archive_path, "r") as zf:
@@ -401,7 +438,6 @@ class MangaScanner:
                     )
 
                     if cover_name:
-                        source_mtime = archive_path.stat().st_mtime
                         if not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
                             cover_bytes = zf.read(cover_name)
                             self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)
@@ -420,7 +456,6 @@ class MangaScanner:
                     )
 
                     if cover_name:
-                        source_mtime = archive_path.stat().st_mtime
                         if not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
                             cover_bytes = rf.read(cover_name)
                             self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)
@@ -432,6 +467,7 @@ class MangaScanner:
             _safe_print(f"[scan] archive read error {archive_path.name}: {e}")
             # 即使讀取失敗，仍納入清單（讓使用者知道該檔案存在）
             has_cover = False
+            source_mtime = None
 
         # --- 檢查是否有自訂封面 ---
         cover_path = None
@@ -443,6 +479,7 @@ class MangaScanner:
                 _safe_print(f"[scan] using custom cover for archive: {archive_path.name}")
 
         # --- 建立漫畫中繼資料 ---
+        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, archive_path.stem)
         manga_info = {
             "id": manga_id,
             "name": archive_path.stem,  # 檔名不含副檔名
@@ -456,12 +493,131 @@ class MangaScanner:
             ),
             "file_count": image_count,
             "date_modified": datetime.fromtimestamp(
-                archive_path.stat().st_mtime, tz=timezone.utc
+                source_mtime if source_mtime is not None else archive_path.stat().st_mtime,
+                tz=timezone.utc,
             ).isoformat(),
             "type": "archive",
-            "auto_tags": self._apply_auto_tags(manga_id, archive_path.stem),
+            "auto_tags": parsed_auto_tags,
+            "source_mtime": source_mtime,
         }
         self._manga_list.append(manga_info)
+
+    # ------------------------------------------------------------------
+    # 掃描單一 PDF 檔
+    # ------------------------------------------------------------------
+    def _scan_single_pdf(self, pdf_path: Path, valid_ids: set) -> None:
+        """
+        掃描單一 PDF 漫畫檔。
+        封面取自第一頁（記憶體渲染），檔案數量為 PDF 頁數。
+
+        需要 pypdfium2 支援；未安裝時由 scan() 直接跳過。
+        """
+        if not _PDF_AVAILABLE:
+            _safe_print(f"[scan] skipping PDF (pypdfium2 not installed): {pdf_path.name}")
+            return
+
+        # 產生漫畫 ID
+        relative = pdf_path.relative_to(self.root)
+        manga_id = self.make_id(relative)
+        valid_ids.add(manga_id)
+
+        has_cover = True
+        page_count = 0
+
+        try:
+            source_mtime = pdf_path.stat().st_mtime
+            page_count = get_pdf_page_count(pdf_path)
+
+            if page_count > 0 and not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
+                cover_bytes = render_pdf_cover_png(pdf_path)
+                if cover_bytes:
+                    self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)
+                else:
+                    has_cover = False
+            elif page_count == 0:
+                has_cover = False
+                _safe_print(f"[scan] no pages in pdf: {pdf_path.name}")
+        except Exception as e:
+            _safe_print(f"[scan] pdf read error {pdf_path.name}: {e}")
+            # 即使讀取失敗，仍納入清單（讓使用者知道該檔案存在）
+            has_cover = False
+            source_mtime = None
+
+        # --- 檢查是否有自訂封面 ---
+        cover_path = None
+        if not has_cover:
+            custom_cover = self.cover_mgr.get_cover_path(manga_id)
+            if custom_cover:
+                cover_path = custom_cover
+                has_cover = True
+                _safe_print(f"[scan] using custom cover for pdf: {pdf_path.name}")
+
+        # --- 建立漫畫中繼資料 ---
+        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, pdf_path.stem)
+        manga_info = {
+            "id": manga_id,
+            "name": pdf_path.stem,  # 檔名不含副檔名
+            "relative_path": str(relative).replace("\\", "/"),
+            "full_path": str(pdf_path),
+            "cover_path": str(cover_path) if cover_path else None,
+            "has_cover": has_cover,
+            "is_custom_cover": (
+                cover_path is not None
+                and self.cover_mgr.has_custom_cover(manga_id)
+            ),
+            "file_count": page_count,
+            "date_modified": datetime.fromtimestamp(
+                source_mtime if source_mtime is not None else pdf_path.stat().st_mtime,
+                tz=timezone.utc,
+            ).isoformat(),
+            "type": "pdf",
+            "auto_tags": parsed_auto_tags,
+            "source_mtime": source_mtime,
+        }
+        self._manga_list.append(manga_info)
+
+    # ------------------------------------------------------------------
+    # 收集根目錄頂層項目（單次 scandir 遍歷）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def collect_root_entries(root: Path) -> tuple[list[Path], list[Path], list[Path]]:
+        """
+        以單次 os.scandir 收集根目錄的頂層項目（子資料夾、壓縮檔、PDF）。
+        取代原本三次 iterdir() 遍歷，減少 SMB/NAS 上的網路往返次數。
+        過濾規則與 scan() 一致：排除 .開頭與 __MACOSX。
+
+        :param root: 根目錄路徑
+        :return: (subdirs, archives, pdfs) 各自排序後的清單
+        """
+        subdirs: list[Path] = []
+        archives: list[Path] = []
+        pdfs: list[Path] = []
+
+        try:
+            with os.scandir(root) as entries:
+                for e in entries:
+                    name = e.name
+                    if name.startswith(".") or name.lower() == "__macosx":
+                        continue
+                    try:
+                        if e.is_dir():
+                            subdirs.append(Path(e.path))
+                        elif e.is_file():
+                            ext = os.path.splitext(name)[1].lower()
+                            if ext in ARCHIVE_EXTENSIONS:
+                                archives.append(Path(e.path))
+                            elif ext in PDF_EXTENSIONS:
+                                pdfs.append(Path(e.path))
+                    except OSError:
+                        continue
+        except OSError as e:
+            _safe_print(f"[scan] scandir error {root}: {e}")
+            return [], [], []
+
+        subdirs.sort(key=lambda d: d.name.lower())
+        archives.sort(key=lambda f: f.name.lower())
+        pdfs.sort(key=lambda f: f.name.lower())
+        return subdirs, archives, pdfs
 
     # ------------------------------------------------------------------
     # 執行掃描
@@ -479,28 +635,16 @@ class MangaScanner:
             _safe_print(f"[scan] directory does not exist: {self.root}")
             return []
 
-        # 收集所有子資料夾（排除隱藏資料夾和快取目錄）
-        subdirs = [
-            d for d in self.root.iterdir()
-            if d.is_dir()
-            and not d.name.startswith(".")       # 跳過隱藏資料夾
-            and d.name.lower() != "__macosx"      # 跳過 macOS 垃圾資料夾
-        ]
-        subdirs.sort(key=lambda d: d.name.lower())
+        # 單次 scandir 收集所有頂層項目（子資料夾 + 壓縮檔 + PDF）
+        subdirs, archives, pdfs = self.collect_root_entries(self.root)
+        # 記錄頂層項目名稱（供 scan_cache 驗證使用）
+        self._top_level_names = [p.name for p in (subdirs + archives + pdfs)]
 
-        # 收集所有壓縮檔（ZIP/CBZ/RAR/CBR）
-        archives = [
-            f for f in self.root.iterdir()
-            if f.is_file()
-            and f.suffix.lower() in ARCHIVE_EXTENSIONS
-            and not f.name.startswith(".")        # 跳過隱藏檔案
-        ]
-        archives.sort(key=lambda f: f.name.lower())
-
-        total = len(subdirs) + len(archives)
-        _safe_print(f"[scan] found {len(subdirs)} dirs + {len(archives)} archives in: {self.root}")
+        total = len(subdirs) + len(archives) + len(pdfs)
+        _safe_print(f"[scan] found {len(subdirs)} dirs + {len(archives)} archives + {len(pdfs)} pdfs in: {self.root}")
 
         self._manga_list = []
+        self._pending_tag_updates = {}
         valid_ids: set[str] = set()
 
         # 掃描實體資料夾
@@ -524,6 +668,23 @@ class MangaScanner:
             if progress_callback:
                 progress_callback(offset + idx + 1, total)
 
+        # 掃描 PDF 檔
+        offset = len(subdirs) + len(archives)
+        for idx, pdf in enumerate(pdfs):
+            try:
+                self._scan_single_pdf(pdf, valid_ids)
+            except Exception as e:
+                _safe_print(f"[scan] skipped bad pdf {pdf.name}: {e}")
+
+            if progress_callback:
+                progress_callback(offset + idx + 1, total)
+
+        # 批次寫入自動標籤標記（僅在掃描結束時寫入一次）
+        try:
+            self._flush_auto_tags()
+        except Exception as e:
+            _safe_print(f"[scan] flush auto tags failed: {e}")
+
         # 清理不再有效的孤立快取
         self.thumbnail_mgr.clean_orphans(valid_ids)
 
@@ -534,4 +695,80 @@ class MangaScanner:
     @property
     def manga_list(self) -> list[dict]:
         """取得掃描後的漫畫清單"""
+        return self._manga_list
+
+    @property
+    def top_level_names(self) -> list[str]:
+        """取得掃描時收集到的頂層項目名稱（供 scan_cache 驗證）"""
+        return list(self._top_level_names)
+
+    # ------------------------------------------------------------------
+    # 增量掃描（頂層有增刪時，只掃描變更的項目）
+    # ------------------------------------------------------------------
+    def scan_incremental(self, previous: list[dict], previous_top_level: list[str]) -> list[dict]:
+        """
+        以先前快取的漫畫清單為基礎做增量掃描：
+        - 頂層被移除的項目 → 直接從清單剔除
+        - 頂層新增的項目 → 只掃描這些項目（資料夾/壓縮檔/PDF）
+        - 未變更的項目 → 沿用快取的中繼資料（不重新列舉/生成縮圖）
+
+        :param previous: 先前掃描的漫畫清單（來自 scan_cache）
+        :param previous_top_level: 先前掃描時的頂層項目名稱
+        :return: 更新後的漫畫清單
+        """
+        subdirs, archives, pdfs = self.collect_root_entries(self.root)
+        self._top_level_names = [p.name for p in (subdirs + archives + pdfs)]
+
+        current_names = set(self._top_level_names)
+        new_names = current_names - set(previous_top_level)
+
+        # 保留頂層仍然存在的項目（防禦：依 relative_path 第一段比對，不存在則剔除）
+        kept = [
+            copy.deepcopy(m)
+            for m in previous
+            if m.get("relative_path", "").split("/", 1)[0] in current_names
+        ]
+
+        # 只掃描頂層新增的項目
+        new_subdirs = [d for d in subdirs if d.name in new_names]
+        new_archives = [a for a in archives if a.name in new_names]
+        new_pdfs = [p for p in pdfs if p.name in new_names]
+        total_new = len(new_subdirs) + len(new_archives) + len(new_pdfs)
+
+        _safe_print(
+            f"[scan] incremental: keep {len(kept)}, scan {total_new} new items "
+            f"({len(new_subdirs)} dirs + {len(new_archives)} archives + {len(new_pdfs)} pdfs)"
+        )
+
+        self._manga_list = kept
+        self._pending_tag_updates = {}
+        valid_ids: set[str] = {m["id"] for m in kept}
+
+        for folder in new_subdirs:
+            try:
+                self._scan_single_folder(folder, valid_ids)
+            except Exception as e:
+                _safe_print(f"[scan] skipped bad folder {folder.name}: {e}")
+
+        for archive in new_archives:
+            try:
+                self._scan_single_archive(archive, valid_ids)
+            except Exception as e:
+                _safe_print(f"[scan] skipped bad archive {archive.name}: {e}")
+
+        for pdf in new_pdfs:
+            try:
+                self._scan_single_pdf(pdf, valid_ids)
+            except Exception as e:
+                _safe_print(f"[scan] skipped bad pdf {pdf.name}: {e}")
+
+        # 批次寫入自動標籤標記（僅寫一次）
+        try:
+            self._flush_auto_tags()
+        except Exception as e:
+            _safe_print(f"[scan] flush auto tags failed: {e}")
+
+        # 清理被移除項目的孤立縮圖
+        self.thumbnail_mgr.clean_orphans(valid_ids)
+
         return self._manga_list

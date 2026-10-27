@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from .paths import BASE_DIR
 from .utils import safe_print as _safe_print
 
 
@@ -31,16 +32,15 @@ def _detect_os_lang() -> str:
 
 _detected_lang = _detect_os_lang()
 
-# 專案根目錄（backend 的上一層）
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+# 專案基準目錄（開發環境為專案根，編譯後為 exe 同層）
+USER_CONFIG_DIR = BASE_DIR / "user_config"
 SETTINGS_FILE = USER_CONFIG_DIR / "settings.json"
 
 # 預設設定值
 DEFAULT_SETTINGS: dict[str, Any] = {
     "theme": "dark",              # 主題：light, dark, sepia, midnight, forest
     "root_folder": None,          # 漫畫總資料夾路徑（None 表示尚未選取）
-    "sort": "name",               # 排序欄位：name, date_modified, file_count
+    "sort": "name",               # 排序欄位：name, date_modified, file_count, random
     "order": "asc",               # 排序方向：asc, desc
     "per_page": 28,               # 每頁顯示漫畫數量
     "last_page": 1,               # 上次瀏覽的頁碼
@@ -80,6 +80,7 @@ class SettingsManager:
     # ------------------------------------------------------------------
     def save(self) -> None:
         """將目前設定寫回 settings.json"""
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self._settings, f, ensure_ascii=False, indent=2)

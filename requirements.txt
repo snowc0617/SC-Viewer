@@ -23,5 +23,13 @@ rarfile>=4.1
 # 自然排序（封面偵測 fallback：對檔名做人類直覺的數字排序）
 natsort>=8.4.0
 
+# PDF 漫畫支援（頁面渲染為圖片）
+# 使用 pypdfium2（Apache-2.0 / BSD-3-Clause 授權，閉源/開源散布皆合規；
+# 不使用 PyMuPDF 因 AGPL 授權對公開散布有限制）
+pypdfium2>=4.30
+
+# 測試（tests/ 目錄，執行：python -m pytest tests/ -v）
+pytest>=8.0
+
 # 靜態檔案服務（FastAPI 內建，無需額外安裝）
 # aiofiles>=23.2.0  # 可選：提升 StaticFiles 效能

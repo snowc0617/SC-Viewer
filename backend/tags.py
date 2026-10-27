@@ -16,10 +16,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from .paths import BASE_DIR
 from .utils import safe_print as _safe_print
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+USER_CONFIG_DIR = BASE_DIR / "user_config"
 TAG_DEFINITIONS_FILE = USER_CONFIG_DIR / "tag_definitions.json"
 MANGA_TAGS_FILE = USER_CONFIG_DIR / "manga_tags.json"
 
@@ -60,6 +60,7 @@ class TagManager:
 
     def _save_definitions(self) -> bool:
         """將標籤定義寫回 tag_definitions.json"""
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with open(TAG_DEFINITIONS_FILE, "w", encoding="utf-8") as f:
                 json.dump({"tags": self._definitions}, f, ensure_ascii=False, indent=2)
@@ -70,6 +71,7 @@ class TagManager:
 
     def _save_mappings(self) -> bool:
         """將漫畫標記對應寫回 manga_tags.json"""
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with open(MANGA_TAGS_FILE, "w", encoding="utf-8") as f:
                 json.dump({"mappings": self._mappings}, f, ensure_ascii=False, indent=2)
@@ -220,7 +222,15 @@ class TagManager:
         :param tag_ids: 標籤 ID 清單
         :return: 是否成功
         """
-        # 驗證所有 tag_id 都對應有效的標籤定義
+        self.batch_set_manga_tags(manga_id, tag_ids)
+        return self._save_mappings()
+
+    def batch_set_manga_tags(self, manga_id: str, tag_ids: list[str]) -> None:
+        """
+        設定漫畫的標記標籤（覆蓋式，僅更新記憶體，不寫入磁碟）。
+        供掃描器批次累積標記後統一呼叫 save_mappings() 一次寫入，
+        避免每部漫畫都觸發一次 JSON 檔案寫入。
+        """
         valid_ids = {t["id"] for t in self._definitions}
         filtered = [tid for tid in tag_ids if tid in valid_ids]
 
@@ -230,6 +240,8 @@ class TagManager:
             if manga_id in self._mappings:
                 del self._mappings[manga_id]
 
+    def save_mappings(self) -> bool:
+        """將目前的漫畫標記對應寫回 manga_tags.json（批次寫入的收尾）"""
         return self._save_mappings()
 
     def add_manga_tag(self, manga_id: str, tag_id: str) -> bool:

@@ -16,12 +16,12 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+from .paths import BASE_DIR
 from .utils import safe_print as _safe_print
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-USER_CONFIG_DIR = PROJECT_ROOT / "user_config"
+USER_CONFIG_DIR = BASE_DIR / "user_config"
 COVERS_FILE = USER_CONFIG_DIR / "custom_covers.json"
-CUSTOM_COVERS_DIR = PROJECT_ROOT / ".thumb_cache" / "custom_covers"
+CUSTOM_COVERS_DIR = BASE_DIR / ".thumb_cache" / "custom_covers"
 
 
 class CoverManager:
@@ -51,6 +51,7 @@ class CoverManager:
 
     def save(self) -> None:
         """將自訂封面對應表寫回 custom_covers.json"""
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with open(COVERS_FILE, "w", encoding="utf-8") as f:
                 json.dump({"covers": self._covers}, f, ensure_ascii=False, indent=2)

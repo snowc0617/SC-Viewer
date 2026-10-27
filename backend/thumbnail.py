@@ -20,10 +20,10 @@ from typing import Optional
 
 from PIL import Image, UnidentifiedImageError
 
+from .paths import BASE_DIR
 from .utils import safe_print as _safe_print
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CACHE_DIR = PROJECT_ROOT / ".thumb_cache"
+DEFAULT_CACHE_DIR = BASE_DIR / ".thumb_cache"
 
 # 縮圖參數
 MAX_WIDTH = 400          # 縮圖最大寬度（px）
