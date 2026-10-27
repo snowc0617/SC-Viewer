@@ -4,6 +4,59 @@
 
 ---
 
+## v0.7.6-alpha — 修復了三項長期技術債：縮圖一致性、儲存失敗感知、Observer 洩漏
+
+**日期**：2026-10-27
+
+### 功能說明
+
+把 `agent.md` 中列為「現有 Bug／現有問題」的三條規範落實在程式碼裡：
+
+1. **縮圖四條路徑統一（P2）**：`generate()`／`generate_from_bytes()`／`generate_page_thumb()`／`generate_page_thumb_from_bytes()` 過去各自複製一份縮放邏輯，其中 `generate_from_bytes()` 對寬度 ≤ 400px 的圖片用 `img.thumbnail()` 塞進 400×400 方框 —— 同一張 300×900 的細長封面，放在資料夾會得到 300×900、放在壓縮檔卻變成 133×400。現在全部走 `_process_and_save()`：模式轉換 → 僅在寬度超出時等比例縮小 → JPEG 落盤。
+2. **儲存失敗不再靜默（P3）**：`settings`／`bookmarks`／`covers` 的 `save()` 改為回傳 boolean，寫入失敗時回滾記憶體狀態。API 端點（`PUT /api/settings`、`POST /api/bookmark/{id}`、三個封面端點）失敗回 500 並附中文原因；`/api/select-folder` 額外回傳 `settings_saved` 旗標；刪除／重新命名的關聯資料遷移僅記錄警告，不讓主操作失敗。
+3. **長條閱讀 Observer 生命週期（J3）**：`buildScrollStrip()` 每次重建都建立新的 `IntersectionObserver` 而不斷開舊的，反覆切換閱讀模式會持續累積。改為模組層級 `stripObserver`，重建前與 `closeReader()` 時都 `disconnect()`。
+
+### 技術決策
+
+- **封面寫入改為「先寫暫存檔、存檔成功再 `os.replace`」**：原本 `shutil.copy2` 直接覆蓋正式檔名，若隨後的對應表寫入失敗，使用者原有封面已被新圖取代且無法復原
+- **`remove_cover()` 改為「先改對應表、成功才刪檔」**：反向操作在寫入失敗時會留下「記錄還在、檔案已消失」的不一致狀態
+- **`toggle()` 以 `None` 表示失敗**：它必須回傳切換後的狀態，用 `False` 會與「已取消書籤」混淆
+- **根目錄設定寫入失敗不阻斷掃描**：`/api/select-folder` 的主要產物是漫畫清單，`root_folder` 沒存到只是下次啟動不會自動恢復，故以旗標回報而非 500
+- **以 monkeypatch 模擬磁碟滿**：新增 20 個迴歸測試鎖住「回傳 False／None + 狀態回滾」，不需要真的把磁碟寫滿
+
+### Bug 修復
+
+- 縮圖：細長封面在壓縮檔與資料夾中尺寸不一致（見上）
+- 封面：設定封面時若對應表寫入失敗，舊封面圖已被覆蓋而無法還原
+- 封面：`remove_cover()` 未收錄該 ID 時改為幂等回傳 `True`，刪除漫畫時不再產生無謂警告
+- 前端：長條閱讀模式反覆切換會累積未釋放的 `IntersectionObserver`
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/thumbnail.py` | 新增 `_to_rgb()`／`_resize_to_width()`／`_process_and_save()`，四條路徑改為共用 |
+| `backend/settings.py` | `save()`／`set()`／`set_bulk()` 回傳 bool |
+| `backend/bookmarks.py` | `save()`／`add()`／`remove()` 回傳 bool 並回滾；`toggle()` 回傳 `bool \| None` |
+| `backend/covers.py` | `save()` 回傳 bool；`set_cover()` 暫存檔 + `os.replace`、失敗回滾並回傳 `None`；`remove_cover()` 先改表後刪檔 |
+| `backend/main.py` | 端點檢查回傳值並回 500；`_apply_custom_cover` 重拋 `HTTPException`；select-folder 回傳 `settings_saved`；刪除／改名遷移改為記錄警告 |
+| `frontend/js/app.js` | 模組層級 `stripObserver`；`buildScrollStrip()`／`closeReader()` 皆 disconnect |
+| `tests/test_thumbnail_consistency.py` | **新檔案** — 8 個縮圖一致性測試 |
+| `tests/test_managers_save.py` | **新檔案** — 12 個儲存失敗／回滾測試 |
+| `agent.md` | P2／P3／J3 改為「已於 v0.7.6 修復」並補上呼叫方規範；架構圖補齊新模組；版本 → v0.7.6 |
+| `AGENTS.md` | 陷阱 6／7 改為現行規則；測試清單 6 檔 81 個 |
+| `docs/01-overview.md` | 版本、測試清單（61 → 81）、架構圖同步 |
+| `docs/02`、`04`、`05`、`06` | API 500 行為與 `settings_saved`、共用縮圖管線、`save()` 契約與回滾流程、`stripObserver` 生命週期 |
+| `icon/arrow-big-right.svg` | **移除** — 全專案無引用 |
+
+### 相關文檔
+
+- [縮圖與快取](04-thumbnail.md) — 共用管線與縮放規則
+- [資料管理器](05-data-managers.md) — `save()` 契約、回滾與 API 對應
+- [前端架構](06-frontend.md) — Observer 生命週期管理
+
+---
+
 ## v0.7.5-alpha — 補齊了版控忽略規則並同步了文件版本
 
 **日期**：2026-10-27

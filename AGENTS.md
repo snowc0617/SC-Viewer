@@ -13,7 +13,7 @@ pip install -r requirements.txt            # 安裝依賴
 ```
 
 - **沒有 lint、沒有 CI** — 此專案目前無自動化驗證基礎設施
-- 測試框架為 pytest（`tests/` 共 **61 個**：`test_next_episode.py` 43、`test_scan_cache.py` 10、`test_scanner_incremental.py` 5、`test_restore_paths.py` 3）
+- 測試框架為 pytest（`tests/` 共 **81 個**：`test_next_episode.py` 43、`test_managers_save.py` 12、`test_scan_cache.py` 10、`test_thumbnail_consistency.py` 8、`test_scanner_incremental.py` 5、`test_restore_paths.py` 3）
 - 僅有的語法檢查是 ad-hoc 的 `python -m py_compile backend/module.py` 和 `node --check frontend/js/app.js`（新模組亦需 `node --check`）
 
 ## 極易踩中的陷阱
@@ -23,8 +23,8 @@ pip install -r requirements.txt            # 安裝依賴
 3. **`per_page` 預設是 28**（不是常見的 20）。`settings.py` 和 `main.py` 的 Query 預設值必須一致。
 4. **壓縮檔（ZIP/CBZ/RAR/CBR）絕不解壓到硬碟** — 所有圖片讀取皆透過 `zipfile.read()` / `rarfile.read()` 在記憶體中完成，用 `io.BytesIO` 傳遞。
 5. **RAR 支援是可選的** — 系統若無 `unrar` 命令列工具，`rarfile` 匯入會失敗，`_RARFILE_AVAILABLE` 設為 `False`，CBR/RAR 檔案直接跳過。不要假設 RAR 一定可用。
-6. **`save()` 方法靜默吞掉錯誤** — `settings.py`、`bookmarks.py`、`covers.py` 的 `save()` 只 `_safe_print()` 而不回傳失敗訊號。呼叫方無法得知儲存成敗（已知問題）。
-7. **`generate()` 與 `generate_from_bytes()` 縮圖邏輯不一致** — 對小圖片（≤400px 寬）的處理方式不同（已知 bug）。
+6. **`save()` 一律回傳 boolean，且失敗要回滾** — `settings.py`、`bookmarks.py`、`covers.py` 自 v0.7.6 起不再靜默吞錯；API 端點收到 `False` 要回 500，批次流程記錄後繼續。新增 manager 時比照辦理，不要只 `_safe_print()`。
+7. **縮圖一律走 `ThumbnailManager._process_and_save()`** — 封面／頁面 × 檔案／位元組四條路徑共用同一管線（v0.7.6 修復了 `generate_from_bytes()` 對小圖塞進 400×400 方框的不一致）。新增變體時不要自己寫 resize。
 
 ## 架構備忘
 

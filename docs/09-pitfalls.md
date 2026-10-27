@@ -1,4 +1,4 @@
-﻿# 已知陷阱與開發標準
+# 已知陷阱與開發標準
 
 > 開發時必須注意的關鍵陷阱與編碼規範，避免重複踩坑。
 
@@ -67,43 +67,48 @@ DOM.lightboxChangeCover.addEventListener("click", () => {
 
 ---
 
-## 陷阱 7：generate() 與 generate_from_bytes() 行為不一致
+## 陷阱 7：縮圖管線必須共用（已於 v0.7.6 修復）
 
-❌ **現有 Bug**（`thumbnail.py`）：`generate_from_bytes()` 對寬度 ≤ 400px 的圖片使用 `img.thumbnail()`（縮放到 400×400 框內），但 `generate()` 對相同情況不做任何處理。
+✅ **現況**：四條縮圖路徑（封面／頁面 × 檔案／位元組）共用 `ThumbnailManager._process_and_save()`。
+
+⚠️ **歷史問題**：`generate_from_bytes()` 曾對寬度 ≤ 400px 的圖片使用 `img.thumbnail()`（縮放到 400×400 框內），而 `generate()` 對相同情況完全不處理 —— 同一張 300×900 的細長封面，資料夾版是 300×900、壓縮檔版卻變成 133×400。
 
 ```python
-# generate() — 不做處理（正確行為）
-if orig_width > MAX_WIDTH:
-    ratio = MAX_WIDTH / orig_width
-    new_height = int(orig_height * ratio)
-    img = img.resize((MAX_WIDTH, new_height), Image.LANCZOS)
-
-# generate_from_bytes() — 錯誤使用 thumbnail
-else:
-    img.thumbnail((MAX_WIDTH, MAX_WIDTH), Image.LANCZOS)  # ← 會縮小窄圖片！
+# ✅ 現在四條路徑都走同一條管線
+_process_and_save(img, cache_path, max_width, quality)
+  ├── _to_rgb(img)                       # RGBA / P / LA → RGB
+  ├── _resize_to_width(img, max_width)   # 僅在 orig_width > max_width 時等比例縮小
+  └── img.save(cache_path, "JPEG", quality=..., optimize=True)
 ```
 
-**影響**：窄圖片（如寬度 200px）從壓縮檔生成縮圖時會被不必要地縮小。
+**教訓**：新增縮圖變體時不要複製縮放程式碼，直接呼叫 `_process_and_save()`。
 
 ---
 
-## 陷阱 8：save() 方法靜默吞掉失敗
+## 陷阱 8：save() 不可靜默吞掉失敗（已於 v0.7.6 修復）
 
-❌ **現有問題**：`settings.py`、`bookmarks.py`、`covers.py` 的 `save()` 方法捕獲 `OSError` 後僅 `_safe_print()`，不回傳任何錯誤訊號。呼叫方無法得知儲存失敗。
+✅ **現況**：`settings`／`bookmarks`／`covers` 的 `save()` 回傳 boolean，寫入失敗時回滾記憶體狀態；API 端點在失敗時回 500，`/api/select-folder` 以 `settings_saved` 旗標回報。
 
+⚠️ **歷史問題**：
 ```python
 def save(self) -> None:
     try:
         # ... write file
     except OSError as e:
-        _safe_print(f"[module] write failed: {e}")  # ← 靜默失敗
+        _safe_print(f"[module] write failed: {e}")  # ← 呼叫方無從得知
 ```
+
+**教訓**：儲存失敗必須讓呼叫方能感知（見 agent.md P3）。API 端點 → 500；批次流程 → 記錄後繼續；狀態類方法 → 回傳 `None` 表示未變更。
 
 ---
 
-## 陷阱 9：buildScrollStrip() 的 Observer 記憶體洩漏
+## 陷阱 9：buildScrollStrip() 的 Observer 生命週期（已於 v0.7.6 修復）
 
-❌ **現有 Bug**（`app.js`）：每次呼叫 `buildScrollStrip()` 都建立新的 `IntersectionObserver`，但從不斷開 (disconnect) 舊的。切換模式或重新開啟閱讀器時會累積多個 Observer 實例。
+✅ **現況**：`app.js` 以模組層級 `stripObserver` 保存；`buildScrollStrip()` 重建前與 `closeReader()` 關閉時都會 `disconnect()`。
+
+⚠️ **歷史問題**：每次呼叫 `buildScrollStrip()` 都建立新的 `IntersectionObserver` 而從不斷開舊的，切換閱讀模式或重開閱讀器時會累積多個實例。
+
+**教訓**：任何建立 Observer／EventSource／計時器的函式都要有對應的釋放點（見 agent.md J3）。
 
 ---
 
@@ -291,6 +296,6 @@ except ImportError:
 - [漫畫掃描器](03-scanner.md) — ID 系統與 safe_print 詳細說明
 - [後端 API](02-backend-api.md) — per_page 參數、端點實作
 - [前端架構](06-frontend.md) — null guard 策略、Observer 管理
-- [縮圖與快取](04-thumbnail.md) — generate vs generate_from_bytes 行為差異
-- [資料管理器](05-data-managers.md) — save() 方法的錯誤處理
-- [漫畫閱讀器](07-reader.md) — buildScrollStrip Observer 生命週期
+- [縮圖與快取](04-thumbnail.md) — 共用縮圖管線 `_process_and_save()`
+- [資料管理器](05-data-managers.md) — save() 回傳值契約與回滾
+- [漫畫閱讀器](07-reader.md) — stripObserver 生命週期

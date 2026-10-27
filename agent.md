@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.5-alpha
+- **當前版本**：v0.7.6-alpha
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 
@@ -16,28 +16,33 @@
 
 ```
 ┌─────────────────────────────────────────┐
-│  pywebview 桌面視窗                       │
+│  pywebview 桌面視窗                     │
 │  ┌───────────────────────────────────┐  │
 │  │  frontend/ (HTML/CSS/JS)          │  │
 │  │  - index.html                     │  │
 │  │  - css/style.css (6 主題)         │  │
-│  │  - lang/ (zh-TW/zh-CN/en 語言包)  │  │
+│  │  - lang/ (zh-TW/zh-CN/en)         │  │
 │  │  - js/app.js (主要邏輯)           │  │
 │  │  - js/i18n.js (國際化)            │  │
-│  │  - js/tags.js (標籤系統)           │  │
-│  │  - js/loading.js (載入指示)        │  │
-│  │  - js/context-menu.js (右鍵選單)    │  │
+│  │  - js/next-episode.js (下一話)    │  │
+│  │  - js/tags.js (標籤系統)          │  │
+│  │  - js/loading.js (載入指示)       │  │
+│  │  - js/context-menu.js (右鍵選單)  │  │
 │  └──────────┬────────────────────────┘  │
-│             │ HTTP (localhost:8765)      │
+│             │ HTTP (localhost:8765)     │
 │  ┌──────────▼────────────────────────┐  │
 │  │  backend/ (Python FastAPI)        │  │
 │  │  - main.py (API 路由)             │  │
 │  │  - scanner.py (掃描)              │  │
+│  │  - scan_cache.py (掃描快取)       │  │
 │  │  - thumbnail.py (Pillow 縮圖)     │  │
 │  │  - covers.py (自訂封面)           │  │
 │  │  - bookmarks.py (書籤)            │  │
 │  │  - settings.py (設定)             │  │
-│  │  - tags.py (標籤管理器)            │  │
+│  │  - tags.py (標籤)                 │  │
+│  │  - next_episode.py (下一話)       │  │
+│  │  - pdf.py (PDF 渲染)              │  │
+│  │  - paths.py (路徑)                │  │
 │  │  - utils.py (safe_print)          │  │
 │  └───────────────────────────────────┘  │
 └─────────────────────────────────────────┘
@@ -108,9 +113,9 @@ def _get_manga_or_404(manga_id: str) -> dict:
 
 #### P2. 圖片處理邏輯必須一致
 
-❌ **現有 Bug**：`thumbnail.py` 中 `generate_from_bytes()` 對寬度 ≤ 400px 的圖片使用 `img.thumbnail()`（縮放到 400×400 框內），但 `generate()` 對相同情況不做任何處理。**行為不一致**。
+✅ **已於 v0.7.6 修復**：`generate_from_bytes()` 曾對寬度 ≤ 400px 的圖片使用 `img.thumbnail()`（塞進 400×400 方框），與 `generate()` 的「不處理」不一致（300×900 的細長封面會被壓成 133×400）。現在四條路徑共用 `ThumbnailManager._process_and_save()`。
 
-✅ **必須**：所有變體（file/bytes、cover/page）使用相同的縮放邏輯：
+✅ **必須**：新增任何縮圖變體（file/bytes、cover/page）時呼叫 `_process_and_save()`，不得自行複製縮放程式碼。縮放規則：
 ```python
 if orig_width > max_width:
     ratio = max_width / orig_width
@@ -121,9 +126,9 @@ if orig_width > max_width:
 
 #### P3. save() 方法不可靜默吞掉錯誤
 
-❌ **現有問題**：`settings.py`、`bookmarks.py`、`covers.py` 的 `save()` 方法捕獲 `OSError` 後僅 `_safe_print()`，不向上傳播。呼叫方無法得知儲存失敗。
+✅ **已於 v0.7.6 修復**：`settings.py`、`bookmarks.py`、`covers.py` 的 `save()` 過去只 `_safe_print()` 就吞掉 `OSError`，呼叫方無從得知。現在一律回傳 boolean。
 
-✅ **必須**：儲存失敗必須讓呼叫方能感知（至少回傳 boolean）：
+✅ **必須**：儲存失敗必須讓呼叫方能感知：
 ```python
 def save(self) -> bool:
     try:
@@ -135,7 +140,10 @@ def save(self) -> bool:
         return False
 ```
 
-呼叫方需檢查回傳值並做出適當處理（Toast 通知、重試等）。
+呼叫方需檢查回傳值並做出適當處理：
+- **API 端點**（設定、書籤、封面）→ 失敗回 `HTTPException(500, "…寫入失敗，請確認 user_config/ 的寫入權限與磁碟空間")`
+- **批次流程**（刪除／重新命名後的關聯資料遷移）→ `_safe_print()` 記錄並繼續，不讓主操作失敗
+- **寫入失敗必須回滾記憶體狀態**，避免「畫面顯示成功、重啟後消失」；`toggle()` 這類回傳狀態的方法以 `None` 表示未變更
 
 #### P4. 檔案操作前必須檢查存在性
 
@@ -240,7 +248,7 @@ if (!el) return;
 
 #### J3. 動態建立的 Observer 必須有生命週期管理
 
-❌ **現有 Bug**：`buildScrollStrip()` 每次呼叫都建立新的 `IntersectionObserver` 而不斷開舊的，造成記憶體洩漏。
+✅ **已於 v0.7.6 修復**：`buildScrollStrip()` 過去每次呼叫都建立新的 `IntersectionObserver` 而不斷開舊的（切換閱讀模式反覆操作會持續累積）。現在以模組層級 `stripObserver` 保存，重建前與 `closeReader()` 時都會 `disconnect()`。
 
 ✅ **必須**：任何建立 Observer、EventSource、計時器的函式，必須在清理時釋放資源：
 ```javascript
