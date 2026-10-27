@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -6,6 +6,15 @@ __pycache__/
 dist/
 build/
 *.egg
+
+# Nuitka 編譯產物
+.nuitka/
+*.build/
+*.dist/
+*.onefile-build/
+run.exe
+# Nuitka 編譯失敗時在工作目錄留下的診斷報告（含建置環境路徑）
+nuitka-crash-report.xml
 
 # Virtual environments
 venv/
@@ -26,10 +35,10 @@ Thumbs.db
 Desktop.ini
 
 # SC-Viewer (runtime data)
+# 整個目錄皆為執行期資料（settings/bookmarks/tags/scan_cache 等由程式自動建立），
+# 其中含使用者本機漫畫庫的絕對路徑，故整目錄忽略，避免新增檔案時漏列。
 .thumb_cache/
-user_config/bookmarks.json
-user_config/settings.json
-user_config/custom_covers.json
+user_config/
 
 # Logs
 *.log

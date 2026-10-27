@@ -1,7 +1,7 @@
 ﻿# 漫畫掃描器
 
 > `backend/scanner.py` — 掃描漫畫總資料夾、提取封面、建立漫畫清單。
-> 支援實體資料夾與壓縮檔（ZIP/CBZ/RAR/CBR）。
+> 支援實體資料夾、壓縮檔（ZIP/CBZ/RAR/CBR）與 PDF。
 
 ## ⚠️ 核心：漫畫 ID 系統（MD5 雜湊）
 
@@ -108,7 +108,7 @@ self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)  # → cache
 
 ### 漫畫類型欄位（`type`）
 
-中繼資料新增 `type` 欄位，值為 `"folder"` 或 `"archive"`。
+中繼資料新增 `type` 欄位，值為 `"folder"`、`"archive"` 或 `"pdf"`。
 前端根據此欄位調整 UI（卡片徽章、燈箱按鈕文字等）。
 
 ### 中繼資料結構
@@ -124,9 +124,39 @@ manga_info = {
     "is_custom_cover": True/False,
     "file_count": 120,
     "date_modified": "ISO 8601",
-    "type": "folder" | "archive",
+    "type": "folder" | "archive" | "pdf",
 }
 ```
+
+---
+
+## PDF 支援
+
+### 支援格式與依賴
+
+```python
+PDF_EXTENSIONS = {".pdf"}
+```
+
+- PDF 需要 `pypdfium2` 套件（Apache-2.0 / BSD-3-Clause 授權，閉源/開源散布皆合規）
+- 與 rarfile 相同為**可選依賴**：未安裝時 `_PDF_AVAILABLE = False`，掃描時直接跳過 PDF 並顯示警告
+- 不使用 PyMuPDF：AGPL 授權對公開散布有限制
+
+### 掃描邏輯（`_scan_single_pdf()`）
+
+- `type: "pdf"`、`file_count` = PDF 頁數（`get_pdf_page_count()`）
+- 封面 = 第一頁於記憶體渲染為 PNG → `thumbnail_mgr.generate_from_bytes()`（不寫入硬碟）
+- 讀取失敗仍納入清單（`has_cover: false`），與壓縮檔行為一致；自訂封面 fallback 同 archive
+
+### 渲染參數（`backend/pdf.py`）
+
+| 常數 | 值 | 用途 |
+|------|----|------|
+| `PDF_PAGE_MAX_WIDTH` | 1600 | 閱讀用頁面最大寬度（px） |
+| `PDF_PAGE_MAX_SCALE` | 2.0 | 渲染倍率上限（72 DPI 基準，防超大頁面吃爆記憶體） |
+| `PDF_COVER_MAX_WIDTH` | 400 | 封面最大寬度（px） |
+
+頁面渲染在記憶體中完成（`PdfBitmap.to_pil()` → PNG bytes），每次請求即時渲染，搭配瀏覽器 HTTP 快取。
 
 ---
 
@@ -148,12 +178,65 @@ manga_info = {
 
 ```
 scan()
-  ├── 收集子資料夾（排除 .開頭、__MACOSX）
-  ├── 收集壓縮檔（ZIP/CBZ/RAR/CBR）
+  ├── collect_root_entries()：單次 scandir 收集頂層項目（資料夾 + 壓縮檔 + PDF）
   ├── for each folder → _scan_single_folder()
   ├── for each archive → _scan_single_archive()
+  ├── for each pdf → _scan_single_pdf()
+  ├── _flush_auto_tags()：批次寫入自動標籤標記（僅一次）
   └── clean_orphans(valid_ids)
 ```
+
+## 掃描清單快取（v0.7.0）
+
+### 動機
+
+過去每次啟動都會對 NAS/SMB 執行完整重新掃描，即使縮圖已快取，
+每部漫畫仍要付出約 10 次網路往返（scandir + 6 次 glob + stat），
+400 部漫畫在 20ms RTT 下即約 80 秒，等同於使用者感知的「啟動時間」。
+
+### 機制（`backend/scan_cache.py`）
+
+- 完整掃描結束後，將漫畫清單 + 頂層項目名稱寫入 `user_config/scan_cache.json`
+- 啟動恢復（`main.py` `_do_startup_scan_sync`）依序嘗試三條路徑：
+  1. **快速路徑**：`ScanCacheManager.restore_manga_list()` 以單次 `collect_root_entries()`
+     比對頂層名稱集合，一致即直接載入清單，不再重新掃描
+  2. **增量路徑**：快取存在但頂層有增刪 → `MangaScanner.scan_incremental()`
+     只掃描**新增**的項目、剔除**已刪除**的項目，未變更的沿用快取中繼資料
+     （既有項目的縮圖與標籤完全不受影響）
+  3. **完整路徑**：無快取或快取結構無效 → 完整重新掃描後重新儲存
+- 頂層名稱收集規則與掃描器共用 `collect_root_entries()`，避免過濾條件不一致
+  造成每次啟動都誤判為「已變更」（例如根目錄有非漫畫檔案）
+- 應用程式內的重新命名/刪除操作會同步更新快取（`_refresh_scan_cache()`）
+
+### 縮圖惰性過期驗證
+
+快取恢復的資料不會逐部重新 stat 封面（避免啟動變慢），改為：
+`/api/thumbnail/{id}` 被前端實際請求時，比對來源檔案 mtime 與掃描時記錄的
+`source_mtime`，過期才重新生成並更新記錄。來源檔案消失時保留舊快取，避免瀏覽中斷。
+
+### 已知限制
+
+- 外部（檔案總管）直接修改漫畫資料夾**內容**（非頂層增刪）不會被偵測，
+  需手動「重新掃描」；頂層增刪則會自動觸發**增量掃描**（只掃變更的項目）
+- 漫畫中繼資料新增 `source_mtime` 欄位（來源封面/檔案 mtime），
+  供縮圖惰性驗證使用，對前端無關
+
+## 增量掃描（v0.7.0）
+
+`scan_incremental(previous, previous_top_level)` 以先前快取的清單為基礎：
+- 頂層被移除 → 清單剔除（`clean_orphans()` 一併清除其縮圖）
+- 頂層新增 → 只掃描新增項目並生成縮圖/自動標籤（批次寫入）
+- 未變更 → 沿用快取中繼資料，零網路列舉
+
+僅在「快取存在但頂層有增刪」時觸發（啟動快速路徑的 fallback）；
+使用者手動按「重新掃描」仍執行完整掃描，以反映資料夾內容的變化。
+
+## 自動標籤批次寫入（v0.7.0）
+
+`_apply_auto_tags()` 在掃描期間只把標記累積到 `_pending_tag_updates` 緩衝區，
+掃描結束後由 `_flush_auto_tags()` 一次寫入 `manga_tags.json`（`tags.py` 新增
+`batch_set_manga_tags()` / `save_mappings()`），且僅在標記有實際變更時才寫入。
+修正了原本每部帶 `[xxx]` 標籤的漫畫都觸發一次完整 JSON 寫入的問題。
 
 ## 自動標籤提取（v1.5）
 

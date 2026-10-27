@@ -3,6 +3,16 @@
 > 內建漫畫閱讀器，支援兩種閱讀模式 + 預覽頁入口。
 > 佔據 `app.js` 約 40% 程式碼量，是全專案最複雜的前端組件。
 
+## PDF 支援
+
+PDF 漫畫（`type: "pdf"`）由後端在記憶體中將每頁渲染為 PNG 圖片
+（見 `docs/03-scanner.md` PDF 支援），閱讀器本身**完全不需要特殊處理**：
+翻頁式、長條式、頁面縮圖、預覽頁皆沿用既有圖片流程
+（`/api/manga/{id}/pages` → `/page/{index}` → `/page/{index}/thumb`）。
+
+- 每頁請求時即時渲染（約 50-200ms），瀏覽器 HTTP 快取（max-age=3600）使翻回頁秒開
+- 長條式延遲載入下，每頁僅渲染一次
+
 ## 架構總覽
 
 ```
@@ -118,6 +128,7 @@ async function openReader(manga, options = {})
 | → 鍵 / 底部 ▶ / 右側點擊 | 下一頁 |
 | Home / 底部 ⏮ | 第一頁 |
 | End / 底部 ⏭ | 最後一頁 |
+| 底部頁碼框輸入數字 + Enter（或失焦） | 跳到指定頁（超出範圍自動夾取） |
 | ESC / 右鍵 / ✕ | 關閉閱讀器（若有來源，返回預覽頁） |
 
 ### 縮放（滾輪，滑鼠指向式）
@@ -132,6 +143,13 @@ async function openReader(manga, options = {})
 
 ### 雙擊重設
 - 雙擊圖片恢復 `zoom=1.0`，清除平移
+
+### 讀完最後一頁 — 下一話推薦橫幅（v0.6.1）
+- 翻到最後一頁時，`updateReaderUI()` 呼叫 `NextEpisode.onReaderPageChange()`，
+  若後端推薦出「下一話」，底部會浮現橫幅（`#reader-next-banner`，顯示候選名稱）
+- 點擊橫幅「開啟」→ 關閉閱讀器 → 開啟候選的預覽頁
+- 翻回非最後一頁或關閉閱讀器時橫幅隱藏（`hideReaderBanner()` 重置查詢狀態）
+- ⚠ 橫幅為初步呈現方式，後期可能改為其他提示形式；改動範圍：`frontend/js/next-episode.js` 與 `index.html` 橫幅區塊
 
 ---
 
@@ -191,8 +209,15 @@ Wrapper 的寬度直接決定佈局尺寸，圖片設為 `width: 100%` 填滿 wr
 - Alt 鍵釋放時重新聚焦 viewport
 
 ### 進度指示器
-- 底部顯示目前捲動到的頁碼位置（估算）
+- 底部顯示目前捲動到的頁碼位置
 - `scroll` 事件觸發更新
+- 依 `.reader-strip-wrapper` 的 `offsetTop` 比對捲動位置**精準**計算目前展示頁（+1px 容差處理壓線），非比例估算（`getScrollCurrentPageIndex()`）
+
+### 讀完最後一頁 — 下一話推薦橫幅（v0.6.1）
+- 長條模式捲到底部（30px 容差，`SCROLL_END_TOLERANCE_PX`）時，
+  `updateScrollIndicator()` 呼叫 `notifyScrollReachedEnd()` → `NextEpisode.onReaderPageChange()`，
+  與翻頁式共用同一套橫幅與去重查詢邏輯
+- 捲離底部（往上捲）或關閉閱讀器時橫幅隱藏
 
 ---
 

@@ -1,4 +1,4 @@
-﻿# 前端架構
+# 前端架構
 
 > `frontend/` — 純 Vanilla JavaScript，無外部依賴。使用 Intersection Observer 實現延遲載入，CSS 變數實現多主題。
 
@@ -189,8 +189,9 @@ const state = {
     totalPages: 1,        // 總頁數
     total: 0,             // 漫畫總數
     searchQuery: "",      // 搜尋關鍵字
-    sort: "name",         // 排序欄位
+    sort: "name",         // 排序欄位（name / date_modified / file_count / random）
     order: "asc",         // 排序方向
+    randomSeed: null,     // 隨機排序種子（sort=random 時產生，切換時重置）
     bookmarkFilter: false,// 書籤過濾
     theme: "dark",        // 主題名稱
     mangaItems: [],       // 當前頁漫畫資料
@@ -244,7 +245,7 @@ async function apiCall(endpoint, options = {})
 
 ### 網格渲染
 - `renderGrid()` — 使用 DocumentFragment 批次插入 DOM
-- `createMangaCard(manga, index)` — 建立單一卡片（封面 + 資訊 + 書籤圖示 + 壓縮檔徽章）
+- `createMangaCard(manga, index)` — 建立單一卡片（封面 + 資訊 + 書籤圖示 + 壓縮檔/PDF 徽章）
 - 無封面漫畫顯示特殊樣式（虛線邊框 + 新增封面提示）
 
 ### 延遲載入（Intersection Observer）
@@ -259,6 +260,8 @@ async function apiCall(endpoint, options = {})
 ### 分頁 / 排序 / 書籤過濾
 - `goToPage()` / `updateSort()` / `toggleOrder()` / `toggleBookmarkFilter()`
 - 變更時自動回到第一頁
+- **頁碼快速跳轉（v0.7.2）**：`#page-current` 為可輸入的頁碼框，輸入數字按 Enter（或失焦）即跳轉（`handlePageInputCommit()`），超出範圍自動夾取；快捷鍵在輸入框聚焦時不觸發（`handleKeyboardShortcuts()` 的 `isInput` 防衛）
+- **隨機排序（v0.6.0）**：`updateSort()` 切到 `random` 時以 `newRandomSeed()` 產生新種子（每次打開順序不同），翻頁沿用同一種子維持順序穩定；`loadManga()` 在 `sort=random` 時附加 `random_seed` 參數；`toggleOrder()` 在隨機模式下直接忽略，`order-toggle` 按鈕由 `syncOrderToggle()` 設為 `disabled`
 
 ### 主題管理
 - `applyTheme(themeName)` — 切換 `body` class，持久化到後端
@@ -270,6 +273,7 @@ async function apiCall(endpoint, options = {})
 ### 燈箱
 - `openLightbox(manga)` / `closeLightbox()`
 - 區分資料夾/壓縮檔圖示與按鈕文字
+- **下一話按鈕（v0.6.1）**：`openLightbox()` 時呼叫 `NextEpisode.check(manga)` 向後端查詢 `/api/manga/{id}/next-episode`；有推薦才顯示 `#lightbox-next-episode` 按鈕（title 為候選名稱），點擊後關閉燈箱並開啟候選
 
 ### 封面新增對話框
 - `openCoverUploadModal(manga)` — 同時處理「新增封面」與「更換封面」
@@ -301,6 +305,36 @@ window.addEventListener("beforeunload", () => {
     })});
 });
 ```
+
+## 下一話推薦 — next-episode.js（v0.6.1）
+
+`frontend/js/next-episode.js` 是遵循 J1 慣例的獨立模組，負責兩處「下一話」入口：
+
+1. **燈箱按鈕**（`#lightbox-next-episode`）：開啟燈箱時查詢，有推薦才顯示
+2. **閱讀器底部橫幅**（`#reader-next-banner`）：翻到最後一頁時顯示
+   （⚠ 橫幅為初步呈現方式，後期可能改為 Toast 等，修改範圍僅限本模組與 index.html 橫幅區塊）
+
+### 模組結構
+
+- **IIFE 包裝**：內部狀態與方法封裝在立即執行函數內，僅以 `window.NextEpisode` 暴露公開方法
+- **依賴注入**：`NextEpisode.init({ apiCall, tt, closeLightbox, openMangaPreview, closeReader })` 由 `app.js` 在 `bindEvents()` 傳入，不直接依賴 app.js 全域符號
+- **錯誤隔離**：API 查詢失敗僅隱藏按鈕/橫幅，不干擾使用者
+- **去重查詢**：閱讀器同一本漫畫只查詢一次（`readerCheckedMangaId` 標記），關閉閱讀器時重置
+
+### 公開方法
+
+| 方法 | 說明 |
+|------|------|
+| `init(deps)` | 快取燈箱按鈕與閱讀器橫幅 DOM 並綁定點擊事件（null guard） |
+| `check(manga)` | 燈箱開啟時查詢；有推薦則顯示按鈕並以候選名稱設 title |
+| `onReaderPageChange(manga, current, total)` | 閱讀器翻頁時呼叫；最後一頁顯示橫幅（文字 `reader.next_episode_banner`），其他頁隱藏。長條模式由 `updateScrollIndicator()` 捲到底部（30px 容差）時觸發 |
+| `hideReaderBanner()` | 關閉閱讀器時隱藏橫幅並重置查詢狀態 |
+
+### 與後端對應
+
+比對邏輯（解析/匹配/評分）完全在 `backend/next_episode.py`（純 Python），前端僅負責顯示與跳轉。
+
+---
 
 ## 標籤系統 — tags.js（v1.5）
 
@@ -555,7 +589,7 @@ function _tt(key, params, fallback) {
 
 - `t()` 找不到 key 時回傳 `null`，`_tt()` 退回使用 fallback（原始中文）
 - 確保語言檔載入失敗時 UI 不會顯示 raw key
-- **179 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags）
+- **189 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags）
 
 ### 語言偵測流程
 

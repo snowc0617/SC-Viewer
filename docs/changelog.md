@@ -1,6 +1,349 @@
-﻿# SC-Viewer 版本更新歷史
+# SC-Viewer 版本更新歷史
 
 > 按時間倒序排列（最新在前）。
+
+---
+
+## v0.7.5-alpha — 補齊了版控忽略規則並同步了文件版本
+
+**日期**：2026-10-27
+
+### 功能說明
+
+收尾 v0.5.5 ~ v0.7.4 累積的未提交成果，修正三處會造成實際風險或誤導的落差：
+
+- **執行期資料不再可能誤入版控**：`user_config/` 過去在 `.gitignore` 中逐檔列舉，漏了 v0.7.0 新增的 `scan_cache.json`（內含使用者漫畫庫的絕對路徑），一次 `git add -A` 即洩漏。改為整個目錄忽略，日後新增任何 JSON 都自動涵蓋
+- **Nuitka 編譯失敗報告不進版控**：`nuitka-crash-report.xml` 為編譯失敗時留在工作目錄的診斷檔（含建置環境路徑），已加入 `.gitignore`
+- **桌面進入點輸出統一走 `_safe_print()`**：`run.py` 原有 6 處（含本批新增 1 處）裸 `print()`，與規範第 1 條牴觸；訊息含中文路徑與全形符號，cp950 終端機下有 `UnicodeEncodeError` 風險，已全部替換
+- **文件版本號同步**：`agent.md`、`docs/01-overview.md` 停留在 v0.6.1；API 端點數、主題數、語言包 key 數、圖標數、測試檔案清單均為舊值，一併校正
+
+### 技術決策
+
+- `.gitignore` 以目錄為單位忽略 `user_config/`，而非繼續逐檔列舉 — 逐檔列舉的失效模式已經實際發生一次，且新增設定檔時沒有任何機制提醒補登
+- `run.py` 的 `_safe_print` 由 `backend.utils` 匯入，與後端模組共用同一實作（不複製貼上）
+- 版本號以 changelog 最新條目為單一真相來源；文件中的計數以實測值為準（`pytest --collect-only`、`grep -c '@app\\.'`、`json` 葉節點計數）
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `.gitignore` | `user_config/` 改為整目錄忽略（原本逐檔列舉，漏 `scan_cache.json`）；新增 `nuitka-crash-report.xml` |
+| `run.py` | 7 處 `print()` 改為 `_safe_print()`，新增 `backend.utils` 匯入 |
+| `agent.md` | 版本 v0.6.1 → v0.7.5、API 端點數 25+ → 32、changelog 連結範圍更新 |
+| `docs/01-overview.md` | 版本、API 端點數（17 → 32）、主題數（5 → 6）、語言包 key 數（179 → 189）、圖標數（16 → 31）、測試清單、新增模組列（`scan_cache.py`／`pdf.py`／`paths.py`／`build_nuitka.py`／`run.bat`／`scan_cache.json`／`sclogo.ico`） |
+| `docs/changelog.md` | v0.6.1 測試數 30 → 43（與同節表格一致）；新增本條目 |
+| `AGENTS.md` | 測試清單 2 檔 → 4 檔 61 個（實測 `test_scanner_incremental` 為 5 個，另補 `test_scan_cache` 10、`test_restore_paths` 3）；`user_config/` 說明改為整目錄忽略 |
+| `README.md` | 「五種主題」→「六種主題」（實際 6 個選項） |
+
+### 相關文檔
+
+- [已知陷阱](09-pitfalls.md) — `_safe_print` 規範與 cp950 風險
+- [設定檔與快取](10-config.md) — `user_config/` 內容與版控策略
+
+---
+
+## v0.7.4-alpha — 視窗標題欄與工作欄套用了專案 logo
+
+**日期**：2026-08-16
+
+### 功能說明
+
+執行中的應用程式視窗（標題欄左上角小圖示與工作欄大圖示）改為使用 `logo/sclogo.ico`，取代原先 pywebview 的預設圖示，與 exe 圖示、網頁 favicon 一致。
+
+### 技術決策
+
+- pywebview 6.x 的 `webview.create_window()` 無 `icon` 參數，但 `webview.start()` 支援 `icon`，會存入 `_state['icon']`；Windows 的 winforms 渲染器於建立視窗時讀取並設定 `Form.Icon`，同時涵蓋標題欄（ICON_SMALL）與工作欄（ICON_BIG）圖示
+- 路徑沿用 `PROJECT_ROOT / "logo" / "sclogo.ico"`（與靜態掛載同款解析），Nuitka 編譯後亦有效；檔案缺失時退回 `None` 不影響啟動
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `run.py` | `webview.start()` 傳入 `icon=logo/sclogo.ico`（存在時） |
+
+---
+
+## v0.7.3-alpha — 改善了打包腳本的個人資料保護與可選依賴評估
+
+**日期**：2026-08-16
+
+### 功能說明
+
+打包流程（`build_nuitka.py`）重整，確保發布 ZIP 不含開發者個人資料，並補上歷次更新累積的打包缺口：
+
+- **個人資料清理**：編譯成功後自動刪除產物內執行期產生的 `user_config/`（settings/bookmarks/tags/scan_cache）與 `.thumb_cache/`（封面、縮圖、頁面快取）。兩者皆由 exe 首次執行自動建立，若打包環境曾執行過 run.exe 測試會殘留個人設定（如 root_folder），直接壓 ZIP 即洩漏
+- **可選依賴條件式納入**：`rarfile` / `natsort` 依打包環境是否安裝動態決定是否打包（未安裝時印出警告，產物自動降級：不支援 RAR/CBR、退回基本排序）
+- **exe 圖示**：套用 `logo/sclogo.ico` 作為執行檔圖示（原本停留在註解）
+
+### 技術決策
+
+- 清理動作放在 `main()` 編譯成功後、發布訊息之前，故 `python build_nuitka.py` 一氣呵成即可發布，不依賴人工手動刪除
+- `rarfile`/`natsort` 在原始碼中皆為 try/except 保護的可選依賴（`_RARFILE_AVAILABLE` 模式），故以 `importlib.util.find_spec()` 偵測後條件式加入 `--include-package`，避免打包環境缺少時編譯失敗，也避免硬塞未安裝套件
+- `--include-data-dir=frontend=frontend` 整目錄複製，故歷次更新新增的 `next-episode.js` 等前端檔會自動納入，無需逐檔列出
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `build_nuitka.py` | 新增 `clean_runtime_data()` / `check_optional_packages()`、編譯成功後清理個人資料目錄、rarfile/natsort 條件式打包、啟用 exe 圖示 |
+
+---
+
+## v0.7.2-alpha — 新增了頁碼快速跳轉與精準進度顯示
+
+**日期**：2026-08-16
+
+### 功能說明
+
+在大量分頁或長篇漫畫中快速定位頁面：
+
+- **首頁分頁列**：「X / Y 頁（共 Z 部）」的 X 改為可輸入的頁碼框，輸入頁碼按 Enter（或失焦）即跳轉，超出範圍自動夾取
+- **翻頁式閱讀**：底部「X / Y」的 X 同樣可輸入跳轉（按 Enter 或失焦）
+- **長條式閱讀**：捲動時底部指示器改為顯示**精準**的目前頁碼（依各頁區塊位置計算，取代原先的比例估算），拖動捲動條時即時更新
+
+### 技術決策
+
+- 頁碼框使用 `input[type=number]`（隱藏 spinner），Enter 提交後失焦觸發 `change` 統一走提交處理；輸入無效時回復為目前頁碼
+- 長條模式以 `.reader-strip-wrapper[data-page-index]` 的 `offsetTop` 比對捲動位置計算目前展示頁（+1px 容差處理壓線），不再依捲動比例換算
+- 閱讀器全域快捷鍵（←/→/Home/End）在頁碼輸入框聚焦時不觸發，保留原生游標移動行為
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/index.html` | 首頁分頁 X 與閱讀器頁碼計數改為可輸入 input |
+| `frontend/js/app.js` | `updatePagination()` / `updateReaderUI()` 改用 input；新增 `handlePageInputCommit()` / `handleReaderPageCommit()`；新增 `getScrollCurrentPageIndex()` 精準頁碼計算；快捷鍵輸入框聚焦防衛 |
+| `frontend/css/style.css` | 新增 `.page-current-input` / `.reader-page-input` 樣式（含隱藏 spinner） |
+| `frontend/lang/zh-TW.json` | 新增 `footer.page_jump_hint` |
+| `frontend/lang/zh-CN.json` | 同上 |
+| `frontend/lang/en.json` | 同上 |
+| `docs/07-reader.md` | 翻頁式導覽新增頁碼輸入、長條式進度指示器改為精準計算 |
+| `docs/06-frontend.md` | 分頁章節新增頁碼快速跳轉說明 |
+
+---
+
+## v0.7.1-alpha — 改善了封面新增/更換的檔案選擇流程
+
+**日期**：2026-08-16
+
+### 功能說明
+
+為漫畫新增或更換封面時，檔案對話框現在會直接開啟在該漫畫的資料夾（而非使用者預設位置）。無封面時選取圖片後立即套用並更新封面縮圖；更換封面時保留「預覽 → 確認」步驟，確認後才套用。
+
+### 技術決策
+
+- HTML `<input type="file">` 無法設定初始目錄（瀏覽器安全限制），封面選擇流程改用後端 tkinter 原生對話框（與 `/api/select-folder` 相同模式）
+- 共用 `_ask_open_filename()` / `_manga_initialdir()`：以漫畫 `full_path` 作為 `initialdir`（壓縮檔/PDF 取其父目錄），對話框標題可經由 Query `title` 以 i18n 本地化
+- 將 `set_cover` 的套用邏輯抽出為共用 `_apply_custom_cover()`（格式/大小驗證 → CoverManager 儲存 → 縮圖重生成 → 更新中繼資料），`set-cover`、`pick-cover`、`apply-cover` 三端點共用
+- 無封面流程：`POST /api/pick-cover/{manga_id}` 選取即套用；更換封面流程：`POST /api/pick-cover-file/{manga_id}` 僅回傳路徑 + base64 預覽資料 → 前端預覽 → `POST /api/apply-cover/{manga_id}` 套用
+- 前端原生對話框不可用時（如 tkinter 缺失）退回原 HTML 檔案選擇流程
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/main.py` | 抽出 `_apply_custom_cover()` 共用邏輯與 `_ask_open_filename()` / `_manga_initialdir()` 對話框 helper、新增 `POST /api/pick-cover/{manga_id}`、`POST /api/pick-cover-file/{manga_id}`、`POST /api/apply-cover/{manga_id}` 端點 |
+| `frontend/js/app.js` | `triggerFileSelect()`：無封面走 pick-cover 直接套用、更換封面走 pick-cover-file + 預覽；`confirmCoverUpload()` 分流 apply-cover（路徑）與 set-cover（FormData）；抽出 `handleCoverApplySuccess()` 共用成功處理 |
+| `frontend/lang/zh-TW.json` | 更新 `modal.cover_add_desc`、新增 `modal.cover_pick_title` |
+| `frontend/lang/zh-CN.json` | 同上 |
+| `frontend/lang/en.json` | 同上 |
+| `docs/02-backend-api.md` | 新增 pick-cover / pick-cover-file / apply-cover 端點說明與 API 表格列 |
+
+---
+
+## v0.7.0-alpha — 新增了掃描清單快取與啟動加速
+
+**日期**：2026-08-16
+
+### 功能說明
+
+解決 NAS/SMB 環境下「第二次啟動依然很慢」的問題。過去即使縮圖已快取，
+每次啟動仍會對整個漫畫庫執行完整重新掃描（每部漫畫約 10 次網路往返），
+400 部漫畫在 20ms RTT 下即約 80 秒。現在完整掃描結果會持久化到本機，
+第二次啟動僅需一次頂層列舉驗證，即可近乎即時恢復。
+
+- **掃描清單快取（manifest）**：`user_config/scan_cache.json` 儲存漫畫中繼資料 + 頂層項目名稱
+- **快速恢復**：啟動時以單次 `os.scandir` 比對頂層名稱集合，一致即直接載入，跳過完整重掃
+- **增量掃描**：頂層有新增/刪除時不再全部重掃，只掃描新增的項目、剔除已刪除的項目，未變更的沿用快取（`scan_incremental()`）
+- **選擇資料夾同樣走三階段恢復**：切回舊庫時直接從快取恢復（秒開），無需完整重掃；`_restore_manga_list_for_root()` 為啟動與 select-folder 共用的三階段路徑（快取 → 增量 → 完整）
+- **縮圖惰性過期驗證**：封面 mtime 僅在縮圖被實際請求時比對，過期才重新生成
+- **掃描器單次列舉**：原本三次 `iterdir()` 收集頂層項目合併為一次 scandir（`collect_root_entries()`）
+- **自動標籤批次寫入**：`manga_tags.json` 從「每部漫畫寫一次」改為「整個掃描結束後一次」，且僅在有變更時寫入
+- 應用程式內重新命名/刪除漫畫會同步更新快取
+
+### 技術決策
+
+- 頂層名稱收集規則與掃描器共用 `collect_root_entries()`，避免過濾條件不一致造成每次啟動誤判為「已變更」
+- 頂層有增刪時自動走增量掃描（`scan_incremental()`），無需捨棄快取全部重掃；手動「重新掃描」仍為完整掃描
+- 外部直接修改資料夾內容（非頂層增刪）不被偵測，需手動「重新掃描」— 換取啟動速度的取捨
+- 漫畫中繼資料新增 `source_mtime` 欄位供惰性驗證使用
+
+### Bug 修復
+
+- **無封面卡片顯示 `_tt(...)` 字面文字**：`createMangaCard()` 的無封面佔位 HTML 在 i18n 批次替換時把 `_tt("card.click_add_cover", ...)` 誤嵌入 innerHTML 字串（陷阱 18 同類），導致無封面卡片顯示原始程式碼文字並因超長溢出被裁切、視覺歪斜。已改為字串拼接（`'+ _tt(...) +'`），Playwright 驗證文字恢復翻譯結果且無溢出（scrollWidth == clientWidth）
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/scan_cache.py` | **新檔案** — ScanCacheManager（讀寫/驗證/恢復/修剪） |
+| `backend/scanner.py` | `collect_root_entries()` 單次列舉、`source_mtime` 欄位、`_flush_auto_tags()` 批次寫入、`scan_incremental()` 增量掃描、`top_level_names` 屬性 |
+| `backend/tags.py` | 新增 `batch_set_manga_tags()` / `save_mappings()` |
+| `backend/main.py` | 啟動三階段恢復（快取 → 增量 → 完整）與 select-folder 共用 `_restore_manga_list_for_root()`、掃描後儲存 manifest、縮圖惰性過期驗證、rename/delete 同步快取 |
+| `frontend/js/app.js` | **Bug 修復** — 無封面卡片 `_tt()` 字面文字改為字串拼接 |
+| `tests/test_scan_cache.py` | **新檔案** — 10 個單元測試 |
+| `tests/test_scanner_incremental.py` | **新檔案** — 6 個增量掃描單元測試 |
+| `tests/test_restore_paths.py` | **新檔案** — 3 個三階段恢復路徑測試 |
+| `docs/03-scanner.md` | 掃描清單快取、批次寫入、掃描流程更新 |
+| `docs/10-config.md` | `scan_cache.json` 結構說明 |
+
+### 相關文檔
+
+- `docs/03-scanner.md` — 掃描清單快取機制與限制
+- `docs/10-config.md` — `scan_cache.json` 格式
+
+---
+
+## v0.6.1-alpha — 新增了下一話推薦
+
+**日期**：2026-08-15
+
+### 功能說明
+
+在燈箱開啟漫畫資訊時，後端會依檔名解析系列與話數，從漫畫庫中找出
+「最可能為下一話」的項目；有明確推薦時燈箱會顯示「下一話」按鈕，
+點擊即可直接開啟該候選，適合追連載/續作的使用者。
+
+- 閱讀器**翻到最後一頁**時，底部也會浮現「下一話」推薦橫幅，點擊「開啟」直接進入候選（橫幅為初步呈現方式，後期可能改為其他提示形式；長條式為捲到底部時觸發，30px 容差）
+- 四階段管線：標題解析 → 精確系列匹配（N+1 優先）→ 模糊續作降級 → 評分
+- 支援阿拉伯/中文/全形/羅馬數字、`上/中/下`、`前編/後編`、合輯範圍（`1+2`、`1-3`、`Ⅰ-Ⅲ` 取最大值）
+- 副標題區塊（`~...~`，每話不同）不參與系列比對，不會阻斷序號匹配
+- 尾段格式詞（`全彩`、`フルカラー版` 等）與「+附加內容」（`＋聖女アフター特別収録`）剝離，不阻斷序號與系列比對
+- 方括號內順序關鍵字（`[前編]`、`【后編】`、`[第3話]`）保留為實質文字，其餘方括號（漢化組等）仍視為標籤剝離
+- 模糊降級路徑防護：候選序號未超前（`1~2 After → 2`）或候選已被當前標題涵蓋（後日談本 → 舊本）時拒絕，不誤推
+- 排除日期、年份、章節碼（`t27`、`第11回`）、日文漢字（「一宮」的「一」）等混淆數字
+- 找不到明確下一話時回傳 `null`（不誤推），評分低於 60 不推薦
+
+### 技術決策
+
+- **純邏輯模組**：`backend/next_episode.py` 無 I/O、無 FastAPI 依賴，輸入輸出皆為標準型別，可直接以 pytest 測試
+- **首卷無序號 → 續集**：當前無序號時，同系列序號最小的候選視為下一話（Level 2，85 分）
+- **雙語標題**：`｜`/`_` 統一為分段符，匹配時任一分段命中即算；日文與中文翻譯標題不做跨語匹配（保守不誤推）
+- **錯誤隔離**：候選解析與推薦計算失敗僅 `_safe_print()` 並回傳 `found: false`，不讓端點 500
+- **測試框架**：首次導入 pytest（`tests/test_next_episode.py`，43 個測試）
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/next_episode.py` | **新檔案** — 標題解析/匹配/評分純邏輯模組 |
+| `backend/main.py` | 新增 `GET /api/manga/{id}/next-episode` 端點 |
+| `frontend/index.html` | 燈箱新增 `#lightbox-next-episode` 按鈕、閱讀器新增 `#reader-next-banner` 橫幅、引入 next-episode.js |
+| `frontend/js/next-episode.js` | **新檔案** — 燈箱按鈕 + 閱讀器橫幅模組（IIFE + 依賴注入） |
+| `frontend/js/app.js` | `openLightbox()`/`updateReaderUI()`/`closeReader()` 接線、`bindEvents()` 初始化模組 |
+| `frontend/css/style.css` | 新增 `.reader-next-banner` 橫幅樣式 |
+| `icon/arrow-right.svg` | **新檔案** — 下一話按鈕圖示（Lucide arrow-right） |
+| `frontend/lang/zh-TW.json` | 新增 `lightbox.next_episode`、`reader.next_episode_banner`、`reader.next_episode_open` |
+| `frontend/lang/zh-CN.json` | 同上（簡體） |
+| `frontend/lang/en.json` | 同上（英文） |
+| `tests/test_next_episode.py` | **新檔案** — 43 個單元測試（解析 + 匹配 + 邊界 + 副標題/全彩/＋収録/序號倒退防護/方括號順序詞） |
+| `tests/conftest.py` | **新檔案** — 專案根目錄加入 sys.path |
+| `requirements.txt` | 新增 `pytest>=8.0` |
+
+### 相關文檔
+
+- `docs/02-backend-api.md` — next-episode 端點章節
+- `docs/06-frontend.md` — next-episode.js 模組與燈箱按鈕說明
+- `docs/07-reader.md` — 讀完最後一頁的下一話推薦橫幅
+- `docs/09-pitfalls.md` — 陷阱 20：檔名數字解析的誤判情境
+
+---
+
+## v0.6.0-alpha — 新增了隨機排序
+
+**日期**：2026-08-15
+
+### 功能說明
+
+首頁排序下拉選單新增「隨機排序」選項，適合「不知道要看什麼」時隨機挑選。
+
+- 每次切換到「隨機排序」（或啟動時沿用此排序）都會產生**新的種子**，
+  因此每次打開隨機排序時，每部漫畫在首頁的出現順序都不同
+- 翻頁時沿用同一種子，順序穩定不重複、不遺漏（後端以種子驅動 shuffle，非每次請求重新隨機）
+- 隨機排序下「升冪/降冪」按鈕自動禁用（順序無方向之分）
+
+### 技術決策
+
+- **種子來源**：前端產生 31 位元整數種子並隨每個 `/api/manga` 請求以 `random_seed` 傳遞；
+  後端 `random.Random(seed).shuffle()` 產生**確定性**順序。種子不持久化到 `settings.json`
+  （僅持久化排序模式），確保每次開啟順序不同
+- **分頁穩定性**：隨機排序基於過濾後清單的穩定排列再切片分頁，同一種子下翻頁不會重複/遺漏
+- **避免污染全域清單**：`items = _manga_list` 為同一引用，shuffle 前必須 `list()` 複製，
+  防止原地打亂影響其他排序模式
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/main.py` | `/api/manga` 新增 `random_seed` Query；排序分支新增 `sort=random` |
+| `backend/settings.py` | `sort` 註解更新為含 `random` |
+| `frontend/index.html` | 排序下拉新增 `random` 選項 |
+| `frontend/js/app.js` | `state.randomSeed`、`newRandomSeed()`、`syncOrderToggle()`、`updateSort()`/`toggleOrder()`/`loadSettings()` 隨機分支 |
+| `frontend/css/style.css` | `.icon-btn:disabled` 樣式 |
+| `frontend/lang/zh-TW.json` | 新增 `header.sort_random_opt` |
+| `frontend/lang/zh-CN.json` | 同上（簡體） |
+| `frontend/lang/en.json` | 同上（英文） |
+
+### 相關文檔
+
+- `docs/02-backend-api.md` — `/api/manga` 參數表新增 `random_seed`
+- `docs/06-frontend.md` — 排序區塊新增隨機排序行為說明
+- `docs/10-config.md`、`docs/05-data-managers.md` — `sort` 合法值清單
+
+---
+
+## v0.5.5-alpha — 新增了 PDF 漫畫閱讀支援
+
+**日期**：2026-08-13
+
+### 功能說明
+
+漫畫根目錄下的 `.pdf` 檔案現在會被掃描為一部漫畫，可在內建閱讀器
+（翻頁式 / 長條式 / 頁面縮圖 / 預覽頁）中直接閱讀。
+
+- 新增 `type: "pdf"` 漫畫類型，封面取自 PDF 第一頁
+- 每頁於後端記憶體中即時渲染為 PNG 圖片（不寫入硬碟），瀏覽器 HTTP 快取加速翻回頁
+- 閱讀器前端**零修改**（沿用既有圖片流程），僅卡片/燈箱/預覽頁新增 PDF 型別圖示與標籤
+
+### 技術決策
+
+- **PDF 渲染函式庫**：選用 `pypdfium2`（Apache-2.0 / BSD-3-Clause 授權），
+  因本專案可能閉源/開源公開散布，PyMuPDF 的 AGPL 授權有限制故不採用
+- **可選依賴模式**：與 rarfile 相同，未安裝 pypdfium2 時自動跳過 PDF 檔案，不影響核心功能
+- **渲染參數**：閱讀頁面最大寬度 1600px、倍率上限 2.0（`backend/pdf.py` 常數），
+  防止超大頁面吃爆記憶體
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/pdf.py` | **新檔案** — PDF 頁數取得與頁面渲染輔助（可選依賴 + 命名常數） |
+| `backend/scanner.py` | `PDF_EXTENSIONS`、`_scan_single_pdf()`、掃描流程收集 PDF |
+| `backend/main.py` | pages/page/thumb/thumbnail 端點新增 PDF 分支；rename 保留 `.pdf` 副檔名 |
+| `requirements.txt` | 新增 `pypdfium2>=4.30` |
+| `build_nuitka.py` | 打包 `pypdfium2` 套件與 pdfium 原生 DLL |
+| `frontend/js/app.js` | 卡片/燈箱/預覽頁/開啟按鈕的 PDF 型別分支 |
+| `frontend/lang/zh-TW.json` | 新增 `card.pdf`、`lightbox.open_pdf`、`toast.pdf_opened`、`label.pdf` |
+| `frontend/lang/zh-CN.json` | 同上（簡體） |
+| `frontend/lang/en.json` | 同上（英文） |
+| `icon/file-text.svg` | **新檔案** — PDF 型別圖示（Lucide file-text） |
+
+### 相關文檔
+
+- `docs/03-scanner.md` — PDF 支援章節
+- `docs/02-backend-api.md` — 頁面端點 PDF 行為
+- `docs/07-reader.md` — PDF 閱讀機制說明
+- `docs/09-pitfalls.md` — 陷阱 19：PDF 可選依賴與授權注意
 
 ---
 

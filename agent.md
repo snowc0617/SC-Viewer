@@ -1,4 +1,4 @@
-﻿# SC-Viewer 開發指南
+# SC-Viewer 開發指南
 
 > 給 AI 助手的專案入口索引。詳細技術文件請參閱 `docs/` 目錄。
 
@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.5.4-alpha
+- **當前版本**：v0.7.5-alpha
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 
@@ -48,7 +48,7 @@
 | 文檔 | 說明 | 適用場景 |
 |------|------|----------|
 | [專案概覽](docs/01-overview.md) | 架構、檔案清單、快速指令 | 初次了解專案 |
-| [後端 API](docs/02-backend-api.md) | 完整 25+ API 端點說明 | 開發/修改 API |
+| [後端 API](docs/02-backend-api.md) | 完整 32 個 API 端點說明 | 開發/修改 API |
 | [漫畫掃描器](docs/03-scanner.md) | ID 系統、封面偵測、壓縮檔支援 | 修改掃描邏輯 |
 | [縮圖與快取](docs/04-thumbnail.md) | 縮圖生成、快取管理、清理機制 | 修改縮圖行為 |
 | [資料管理器](docs/05-data-managers.md) | CoverManager、BookmarkManager、SettingsManager | 修改持久化邏輯 |
@@ -57,7 +57,7 @@
 | [桌面進入點](docs/08-run-entry.md) | run.py、pywebview、生命週期、靜態路由 | 修改啟動流程 |
 | [已知陷阱](docs/09-pitfalls.md) | 開發注意事項與規範 | 開發前必讀 |
 | [設定檔與快取](docs/10-config.md) | user_config/ 設定檔、.thumb_cache/ 快取結構 | 了解持久化 |
-| [版本歷史](docs/changelog.md) | v0.0.0-alpha ~ v0.5.4-alpha 更新記錄 | 查閱過往變更 |
+| [版本歷史](docs/changelog.md) | v0.0.0-alpha ~ v0.7.5-alpha 更新記錄 | 查閱過往變更 |
 
 ## 快速指令
 

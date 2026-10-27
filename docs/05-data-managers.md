@@ -85,7 +85,7 @@ set_cover(manga_id, source_path)
 DEFAULT_SETTINGS = {
     "theme": "dark",
     "root_folder": None,
-    "sort": "name",
+    "sort": "name",       # name / date_modified / file_count / random
     "order": "asc",
     "per_page": 28,       # ⚠ 預設 28，非 20
     "last_page": 1,

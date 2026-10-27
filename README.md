@@ -1,4 +1,4 @@
-﻿# SC-Viewer — 本機漫畫管理桌面應用程式
+# SC-Viewer — 本機漫畫管理桌面應用程式
 
 ## 簡介
 
@@ -46,68 +46,99 @@ python run.py --window-width 1600   # 自訂視窗大小
 - 🔤 **多種排序**：依名稱、修改日期、檔案數量排序（升冪/降冪）
 - ⭐ **書籤管理**：一鍵收藏喜愛漫畫，支援書籤過濾顯示
 - 🎲 **隨機選擇**：不知道看什麼？幫你隨機挑一部
-- 🎨 **五種主題**：深色（預設）、淺色、復古、午夜藍、森林、黑白漫畫
+- 🎨 **六種主題**：深色（預設）、淺色、復古、午夜藍、森林、黑白漫畫
 - ⌨ **鍵盤快捷鍵**：← → 翻頁、Ctrl+F 搜尋、ESC 關閉預覽
 - 🖼 **燈箱預覽**：點擊封面查看大圖、詳細資訊、閱讀漫畫、更換封面
 - 📖 **漫畫預覽頁**：點擊封面後先進入內容預覽，查看封面、資訊與頁面縮圖總覽
 - 📖 **內建閱讀器**：支援翻頁式與長條式兩種閱讀模式，滾輪縮放/捲動、鍵盤操作
 - 🔗 **頁面跳轉**：預覽頁點擊縮圖直接跳轉到該頁開始閱讀
 - 📂 **一鍵開啟**：直接在系統檔案總管開啟漫畫資料夾
+- 📕 **PDF 漫畫支援**：`.pdf` 檔案直接視為一部漫畫，內建閱讀器即可翻閱（可選依賴 `pypdfium2`）
+- ⏭ **下一話推薦**：依檔名解析系列與話數，燈箱與讀完最後一頁時提供下一話候選
+- 🚀 **啟動加速**：掃描清單持久化於 `user_config/scan_cache.json`，第二次啟動僅需一次頂層比對即可恢復
 
 ## 專案結構
 
 ```
 mangabu/
-├── run.py                    # 桌面應用進入點
+├── run.py                    # 桌面應用進入點（uvicorn + pywebview）
+├── run.bat                   # Windows 雙擊啟動
+├── build_nuitka.py           # Nuitka standalone 打包腳本
 ├── requirements.txt          # Python 依賴
-├── project.txt               # 原始需求規格
 ├── README.md                 # 本文件
-├── agent.md                  # AI 助手開發指南
-├── MEMORY.md                 # 記憶索引
+├── AGENTS.md                 # AI 助手上手速查表
+├── agent.md                  # AI 助手開發指南（完整規範）
 ├── backend/
-│   ├── __init__.py
-│   ├── main.py               # FastAPI 伺服器 + API 路由
-│   ├── scanner.py            # 漫畫資料夾掃描邏輯
+│   ├── main.py               # FastAPI 伺服器 + 32 個 API 路由
+│   ├── scanner.py            # 漫畫資料夾/壓縮檔/PDF 掃描
+│   ├── scan_cache.py         # 掃描清單快取（啟動快速恢復、增量掃描）
 │   ├── thumbnail.py          # Pillow 縮圖生成與快取
 │   ├── covers.py             # 自訂封面管理（JSON 持久化）
 │   ├── bookmarks.py          # 書籤管理（JSON）
 │   ├── settings.py           # 使用者設定管理（JSON）
-│   └── utils.py              # 共用工具（safe_print 等）
+│   ├── tags.py               # 標籤定義與漫畫標籤對應
+│   ├── next_episode.py       # 下一話推薦（純邏輯，無 I/O）
+│   ├── pdf.py                # PDF 頁面渲染（可選依賴 pypdfium2）
+│   ├── paths.py              # 專案基準目錄解析（開發／編譯後）
+│   └── utils.py              # 共用工具（safe_print）
 ├── frontend/
 │   ├── index.html            # 前端主頁面
 │   ├── css/
-│   │   └── style.css         # 樣式表（含五種主題 + 燈箱 + 封面模態框）
-│   └── js/
-│       └── app.js            # 前端主程式（封面網格、搜尋、分頁、書籤等）
-├── .thumb_cache/             # 縮圖快取目錄（自動生成）
-│   ├── custom_covers/        # 自訂封面圖片儲存目錄
-│   └── page_thumbs/          # 頁面預覽縮圖（每次啟動自動清理）
-├── bookmarks.json            # 書籤資料（自動生成）
-├── settings.json             # 使用者設定（自動生成）
-└── custom_covers.json        # 自訂封面對應表（自動生成）
+│   │   └── style.css         # 樣式表（6 主題 + 燈箱 + 閱讀器）
+│   ├── js/
+│   │   ├── app.js            # 主程式（網格、搜尋、分頁、書籤、閱讀器）
+│   │   ├── next-episode.js   # 「下一話」按鈕與讀完橫幅
+│   │   ├── tags.js           # 標籤介面
+│   │   ├── context-menu.js   # 右鍵選單
+│   │   ├── i18n.js           # 國際化
+│   │   └── loading.js        # 載入指示
+│   └── lang/                 # zh-TW / zh-CN / en 語言包
+├── icon/                     # SVG 圖標（31 款）
+├── logo/                     # 應用程式 logo（png / ico / svg）
+├── tests/                    # pytest 單元測試（61 個）
+├── docs/                     # 技術文件（01~10 + changelog）
+├── user_config/              # 執行期設定（自動生成，不進版控）
+└── .thumb_cache/             # 縮圖快取（自動生成，不進版控）
 ```
 
 ## API 端點
 
 | 方法 | 端點 | 說明 |
 |------|------|------|
-| GET | `/api/status` | 伺服器狀態（目錄就緒、漫畫數量、快取路徑） |
-| POST | `/api/select-folder` | 選擇漫畫目錄並掃描（開啟系統對話框） |
-| POST | `/api/rescan` | 重新掃描目前目錄 |
-| GET | `/api/manga` | 漫畫清單（支援分頁、搜尋、排序、書籤過濾） |
-| GET | `/api/thumbnail/{id}` | 取得縮圖（JPEG，24 小時瀏覽器快取） |
-| POST | `/api/open/{id}` | 在系統檔案總管開啟漫畫資料夾 |
-| POST | `/api/bookmark/{id}` | 切換書籤狀態 |
-| GET | `/api/bookmarks` | 書籤清單 |
-| GET | `/api/random` | 隨機推薦一部漫畫 |
+| GET | `/api/status` | 伺服器狀態（`scan_state`、漫畫數量、根目錄） |
+| POST | `/api/select-folder` | 選擇漫畫根目錄並掃描（系統對話框） |
+| POST | `/api/rescan` | 完整重新掃描目前目錄 |
+| GET | `/api/manga` | 漫畫清單（分頁、搜尋、排序、書籤/標籤過濾、`random_seed`） |
+| GET | `/api/thumbnail/{manga_id}` | 封面縮圖（JPEG，瀏覽器快取） |
+| POST | `/api/open/{manga_id}` | 以系統檔案總管開啟漫畫 |
+| GET | `/api/random` | 隨機選取一部漫畫 |
+| GET | `/api/manga/{manga_id}/next-episode` | 下一話推薦（無明確候選時回傳 `null`） |
+| POST | `/api/set-cover/{manga_id}` | 上傳自訂封面（multipart/form-data） |
+| POST | `/api/pick-cover/{manga_id}` | 原生對話框選封面並直接套用 |
+| POST | `/api/pick-cover-file/{manga_id}` | 原生對話框選封面，僅回傳路徑與預覽 |
+| POST | `/api/apply-cover/{manga_id}` | 套用前一步選定的封面路徑 |
+| POST | `/api/bookmark/{manga_id}` | 切換書籤狀態 |
+| GET | `/api/bookmarks` | 書籤 ID 列表 |
 | GET | `/api/settings` | 取得使用者設定 |
 | PUT | `/api/settings` | 更新使用者設定（部分更新） |
-| POST | `/api/set-cover/{id}` | 上傳自訂封面圖片（multipart/form-data） |
-| GET | `/api/manga/{id}/pages` | 取得漫畫所有頁面列表（用於閱讀器） |
-| GET | `/api/manga/{id}/page/{index}` | 取得漫畫指定頁面的原始圖片 |
-| GET | `/api/manga/{id}/page/{index}/thumb` | 取得漫畫指定頁面的預覽縮圖（200px JPEG，臨時快取） |
-| POST | `/api/cache/clear` | 清除所有縮圖快取（保留自訂封面） |
-| GET | `/api/cache/stats` | 取得快取統計資訊 |
+| GET | `/api/manga/{manga_id}/pages` | 漫畫頁面清單（PDF 亦適用） |
+| GET | `/api/manga/{manga_id}/page/{page_index}` | 頁面原始圖片 |
+| GET | `/api/manga/{manga_id}/page/{page_index}/thumb` | 頁面預覽縮圖（200px JPEG） |
+| POST | `/api/cache/clear` | 清除縮圖快取（保留自訂封面） |
+| GET | `/api/cache/stats` | 快取統計資訊 |
+| GET | `/api/manga/{manga_id}/tags` | 漫畫標記標籤與自動標籤 |
+| POST | `/api/manga/{manga_id}/tags` | 設定漫畫標籤（覆蓋式） |
+| GET | `/api/tags/definitions` | 所有標籤定義 |
+| POST | `/api/tags/definition` | 新增標籤定義 |
+| PUT | `/api/tags/definition/{tag_id}` | 修改標籤定義 |
+| DELETE | `/api/tags/definition/{tag_id}` | 刪除標籤定義 |
+| GET | `/api/tags/export` | 匯出標籤定義 JSON |
+| POST | `/api/tags/import` | 匯入標籤定義（multipart） |
+| GET | `/api/tags/manga-ids` | 有標記的漫畫 ID 集合 |
+| DELETE | `/api/manga/{manga_id}` | 刪除漫畫及關聯資料 |
+| PUT | `/api/manga/{manga_id}/rename` | 重新命名漫畫（含資料遷移） |
+
+完整參數與回應格式見 [`docs/02-backend-api.md`](docs/02-backend-api.md)。
 
 ## 使用說明
 
@@ -145,13 +176,16 @@ mangabu/
 
 ## 設定檔說明
 
-`settings.json` 支援以下欄位：
+`user_config/settings.json` 支援以下欄位（缺少的鍵啟動時以預設值補齊）：
 
 | 欄位 | 預設值 | 說明 |
 |------|--------|------|
-| `theme` | `"dark"` | 主題：dark / light / sepia / midnight / forest |
+| `theme` | `"dark"` | 主題：dark / light / sepia / midnight / forest / mono |
 | `root_folder` | `null` | 漫畫總目錄路徑 |
-| `sort` | `"name"` | 排序欄位：name / date_modified / file_count |
+| `sort` | `"name"` | 排序欄位：name / date_modified / file_count / random |
 | `order` | `"asc"` | 排序方向：asc / desc |
 | `per_page` | `28` | 每頁漫畫數量 |
 | `last_page` | `1` | 上次瀏覽頁碼 |
+| `lang` | OS locale | 語言：zh-TW / zh-CN / en |
+
+其他執行期檔案同位於 `user_config/`：`bookmarks.json`（書籤）、`tag_definitions.json`（標籤定義）、`manga_tags.json`（漫畫↔標籤對應）、`scan_cache.json`（掃描清單快取）。整個目錄為執行期資料，不進版控。

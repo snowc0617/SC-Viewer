@@ -59,7 +59,11 @@ app.add_middleware(CORSMiddleware,
 | GET | /api/thumbnail/{manga_id} | 取得漫畫封面縮圖 |
 | POST | /api/open/{manga_id} | 以系統程式開啟漫畫 |
 | GET | /api/random | 隨機選取一部漫畫 |
+| GET | /api/manga/{manga_id}/next-episode | 下一話推薦（依名稱解析系列/話數，找不到回傳 next: null） |
 | POST | /api/set-cover/{manga_id} | 上傳自訂封面 |
+| POST | /api/pick-cover/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），選取後直接套用 |
+| POST | /api/pick-cover-file/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），僅回傳路徑 + base64 預覽，不套用 |
+| POST | /api/apply-cover/{manga_id} | 套用 pick-cover-file 選取的圖片路徑為封面（預覽確認後呼叫） |
 | POST | /api/bookmark/{manga_id} | 切換書籤狀態 |
 | GET | /api/bookmarks | 取得書籤 ID 列表 |
 | GET | /api/settings | 取得設定 |
@@ -104,9 +108,11 @@ app.add_middleware(CORSMiddleware,
 
 - 使用者取消 → `{ "cancelled": true, "message": "..." }`
 - 成功 → `{ "cancelled": false, "root_folder": "...", "manga_list": [...], "total": N }`
+- 恢復策略（v0.7.0）：與啟動共用三階段路徑（快取有效 → 直接恢復；頂層有增刪 → 增量掃描；否則完整掃描）。
+  因此切回曾經掃描過的舊庫時會秒開，不會完整重掃（選擇**新**資料夾仍會完整掃描）
 
 **`POST /api/rescan`**
-重新掃描目前已選擇的根目錄（用於新增漫畫後更新）。
+重新掃描目前已選擇的根目錄（用於新增漫畫後更新）。**永遠執行完整掃描**，以反映資料夾內容的變化。
 
 - 需要先選過目錄，否則 400 錯誤
 - 回傳 `{ "manga_list": [...], "total": N }`
@@ -122,8 +128,9 @@ app.add_middleware(CORSMiddleware,
 | `page` | int | 1 | 頁碼（從 1 開始） |
 | `per_page` | int | 28 | 每頁數量（1-100，⚠ 預設 28 非 20） |
 | `search` | str | "" | 搜尋關鍵字（比對漫畫名稱） |
-| `sort` | str | "name" | 排序欄位：name / date_modified / file_count |
-| `order` | str | "asc" | 排序方向：asc / desc |
+| `sort` | str | "name" | 排序欄位：name / date_modified / file_count / random |
+| `order` | str | "asc" | 排序方向：asc / desc（sort=random 時忽略） |
+| `random_seed` | int | null | 隨機排序種子（sort=random 時使用）。相同種子產生相同順序，翻頁穩定；前端在切換到隨機排序時產生新種子。省略時每次請求順序皆不同（不建議，翻頁會重複/遺漏） |
 | `bookmarked_only` | bool | false | 僅顯示已書籤漫畫 |
 | `tag_ids` | str | "" | 依標籤過濾（逗號分隔多個 tag_id，OR 邏輯：符合任一個即納入） |
 
@@ -152,7 +159,8 @@ app.add_middleware(CORSMiddleware,
 **`GET /api/thumbnail/{manga_id}`**
 回傳漫畫封面的 JPEG 縮圖（400px 寬）。
 
-- 快取不存在時會嘗試重新生成（支援實體資料夾與壓縮檔）
+- 快取不存在時會嘗試重新生成（支援實體資料夾、壓縮檔與 PDF）
+- 快取存在但封面來源 mtime 比掃描時記錄的 `source_mtime` 新 → 惰性重新生成（v0.7.0）
 - 回應標頭：`Cache-Control: public, max-age=86400`
 - 前端嚴禁直接請求原始圖片
 
@@ -161,10 +169,10 @@ app.add_middleware(CORSMiddleware,
 ### 打開漫畫
 
 **`POST /api/open/{manga_id}`**
-以系統檔案總管開啟漫畫資料夾，或是以預設程式開啟壓縮檔。
+以系統檔案總管開啟漫畫資料夾，或是以預設程式開啟壓縮檔/PDF。
 
 - 實體資料夾 → `os.startfile()` (Windows) / `open` (macOS) / `xdg-open` (Linux)
-- 壓縮檔 → 同樣使用 `os.startfile()`，讓系統以預設漫畫閱讀器開啟
+- 壓縮檔 / PDF → 同樣使用 `os.startfile()`，讓系統以預設漫畫閱讀器開啟
 
 ---
 
@@ -172,6 +180,30 @@ app.add_middleware(CORSMiddleware,
 
 **`GET /api/random`**
 從清單中隨機選取一部漫畫回傳。
+
+---
+
+### 下一話推薦
+
+**`GET /api/manga/{manga_id}/next-episode`**（v0.6.1）
+
+以指定漫畫的檔名解析系列與話數，從漫畫庫中找出「最可能為下一話」的項目；沒有明確下一話時 `next` 為 `null`。
+
+比對管線（`backend/next_episode.py`，純邏輯模組）：
+
+1. **階段一 解析**：剝離 `[...]` 標籤、`(...)` 標籤（保留作品名等實質內容）、副檔名；辨識序號（阿拉伯/中文/全形/羅馬數字、`上/中/下`、`前編/後編`、合輯範圍 `1+2`/`1-3` 取最大值）；排除日期、年份、章節碼（`t27`、`第11回`）等混淆數字
+2. **階段二 精確匹配**：核心系列名完全一致（大小寫不敏感、雙語任一分段命中）
+3. **階段三 模糊降級**：子字串包含或 LCS 相似度 ≥ 0.85，且差異部分帶續作語意詞（続/續/2nd/second/part 2/第二季…）
+4. **階段四 評分**：Level 1 = 100（序號 = N+1）、Level 2 = 85（序號大於 N 的最小值、或無序號首卷 → 續集）、Level 3 = 70（模糊續作）；低於 60 不推薦
+
+回傳：
+```json
+{ "found": true, "next": { "id": "...", "name": "...", "score": 85, "level": 2 } }
+{ "found": false, "next": null }
+```
+
+- `manga_id` 不存在 → `404`
+- 解析/計算失敗以錯誤隔離處理（僅 `_safe_print()`，回傳 `found: false`，不中斷端點）
 
 ---
 
@@ -183,6 +215,24 @@ app.add_middleware(CORSMiddleware,
 - 驗證檔案類型（jpg/jpeg/png/webp/bmp/gif）
 - 暫存上傳檔案 → CoverManager 儲存 → 生成新縮圖 → 更新記憶體中繼資料
 - 支援格式限制：僅 `_IMG_EXTS` 內的副檔名
+
+**`POST /api/pick-cover/{manga_id}`**
+開啟原生檔案對話框（tkinter）供使用者選擇封面圖片，選取後直接套用（跳過前端預覽）。
+
+- 初始目錄為該漫畫的資料夾（`full_path`；壓縮檔/PDF 取其父目錄），資料夾不存在時 fallback 至使用者家目錄
+- 可選 Query `title`：檔案對話框標題（供前端以 i18n 本地化）
+- 取消選擇 → `{ "cancelled": true }`；選取成功 → `{ "cancelled": false, ... }`（其餘欄位同 set-cover payload）
+- 與 `set_cover` 共用 `_apply_custom_cover()` 套用邏輯（main.py）
+
+**`POST /api/pick-cover-file/{manga_id}`**
+開啟原生檔案對話框（tkinter，初始目錄同上）供使用者選擇封面圖片，僅回傳選取結果與預覽資料，不立即套用。
+
+- 成功 → `{ "cancelled": false, "path": "...", "name": "...", "size": N, "data_url": "data:image/...;base64,..." }`
+- 取消選擇 → `{ "cancelled": true }`
+- 大小上限 20MB（`_MAX_COVER_BYTES`），格式僅 `_IMG_EXTS`
+
+**`POST /api/apply-cover/{manga_id}`**
+將 `pick-cover-file` 選取的圖片路徑套用為自訂封面（前端完成預覽確認後呼叫）。JSON body：`{ "path": "..." }`，回應同 set-cover payload。
 
 ---
 
@@ -211,9 +261,10 @@ app.add_middleware(CORSMiddleware,
 **`GET /api/manga/{id}/pages`**
 回傳漫畫內所有圖片頁面清單。
 
-支援實體資料夾與壓縮檔：
+支援實體資料夾、壓縮檔與 PDF：
 - 資料夾 → `sorted(iterdir())` 依檔名排序
 - 壓縮檔 → `_get_archive_image_list()` 從記憶體讀取 + natsort 排序
+- PDF → 渲染頁面清單（`filename` 為 `page_0001.png` 形式，無實際檔案）
 
 回傳：
 ```json
@@ -225,7 +276,7 @@ app.add_middleware(CORSMiddleware,
 }
 ```
 
-⚠ 壓縮檔的 `size_bytes` 固定為 0（無法精確取得解壓後大小）
+⚠ 壓縮檔與 PDF 的 `size_bytes` 固定為 0（無法精確取得解壓後/渲染後大小）
 
 **`GET /api/manga/{id}/page/{index}`**
 回傳指定頁面的原始圖片檔案。
@@ -233,6 +284,7 @@ app.add_middleware(CORSMiddleware,
 - page_index 從 0 開始
 - 資料夾 → `FileResponse`
 - 壓縮檔 → `Response(content=bytes)` 從記憶體讀取，不解壓到硬碟
+- PDF → `Response(content=bytes)` 於記憶體渲染頁面為 PNG（`image/png`）
 - 回應標頭：`Cache-Control: public, max-age=3600`
 
 ---
@@ -245,7 +297,7 @@ app.add_middleware(CORSMiddleware,
 - 快取於 `.thumb_cache/page_thumbs/`
 - 若快取不存在則即時生成
 - 回應標頭：`Cache-Control: public, max-age=86400`
-- 支援實體資料夾與壓縮檔
+- 支援實體資料夾、壓縮檔與 PDF（PDF 先以小尺寸渲染再生成縮圖）
 
 ---
 
@@ -488,8 +540,8 @@ def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[byte
 
 ### PUT /api/manga/{id}/rename — 重新命名漫畫
 
-重新命名指定漫畫的資料夾或壓縮檔。後端會自動：
-1. 在檔案系統執行 `rename()`（壓縮檔保留原副檔名）
+重新命名指定漫畫的資料夾、壓縮檔或 PDF。後端會自動：
+1. 在檔案系統執行 `rename()`（壓縮檔/PDF 保留原副檔名）
 2. 重新計算 MD5 ID
 3. 重新偵測自動標籤（從新檔名解析 `[...]`）
 4. 遷移關聯資料（書籤、標籤、自訂封面）從舊 ID 到新 ID
