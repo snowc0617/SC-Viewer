@@ -78,14 +78,16 @@ class SettingsManager:
     # ------------------------------------------------------------------
     # 寫入設定檔
     # ------------------------------------------------------------------
-    def save(self) -> None:
-        """將目前設定寫回 settings.json"""
-        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    def save(self) -> bool:
+        """將目前設定寫回 settings.json；寫入失敗回傳 False（呼叫方必須檢查）"""
         try:
+            USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self._settings, f, ensure_ascii=False, indent=2)
+            return True
         except OSError as e:
             _safe_print(f"[settings] write failed: {e}")
+            return False
 
     # ------------------------------------------------------------------
     # 取得 / 設定單一項目
@@ -94,15 +96,15 @@ class SettingsManager:
         """取得指定設定值"""
         return self._settings.get(key, default)
 
-    def set(self, key: str, value: Any) -> None:
-        """更新指定設定值並立即存檔"""
+    def set(self, key: str, value: Any) -> bool:
+        """更新指定設定值並立即存檔；回傳儲存是否成功"""
         self._settings[key] = value
-        self.save()
+        return self.save()
 
-    def set_bulk(self, updates: dict[str, Any]) -> None:
-        """批次更新設定值並存檔"""
+    def set_bulk(self, updates: dict[str, Any]) -> bool:
+        """批次更新設定值並存檔；回傳儲存是否成功"""
         self._settings.update(updates)
-        self.save()
+        return self.save()
 
     def get_all(self) -> dict[str, Any]:
         """取得完整設定字典（用於 API 回應）"""

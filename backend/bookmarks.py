@@ -48,14 +48,16 @@ class BookmarkManager:
     # ------------------------------------------------------------------
     # 寫入書籤檔
     # ------------------------------------------------------------------
-    def save(self) -> None:
-        """將書籤清單寫回 bookmarks.json"""
-        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    def save(self) -> bool:
+        """將書籤清單寫回 bookmarks.json；寫入失敗回傳 False（呼叫方必須檢查）"""
         try:
+            USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             with open(BOOKMARKS_FILE, "w", encoding="utf-8") as f:
                 json.dump({"ids": sorted(self._bookmarks)}, f, ensure_ascii=False, indent=2)
+            return True
         except OSError as e:
             _safe_print(f"[bookmark] write failed: {e}")
+            return False
 
     # ------------------------------------------------------------------
     # 書籤操作
@@ -64,27 +66,32 @@ class BookmarkManager:
         """檢查指定漫畫是否已加入書籤"""
         return manga_id in self._bookmarks
 
-    def add(self, manga_id: str) -> None:
-        """將漫畫加入書籤"""
+    def add(self, manga_id: str) -> bool:
+        """將漫畫加入書籤；儲存失敗時回滾記憶體狀態並回傳 False"""
         self._bookmarks.add(manga_id)
-        self.save()
-
-    def remove(self, manga_id: str) -> None:
-        """將漫畫從書籤移除"""
+        if self.save():
+            return True
         self._bookmarks.discard(manga_id)
-        self.save()
+        return False
 
-    def toggle(self, manga_id: str) -> bool:
+    def remove(self, manga_id: str) -> bool:
+        """將漫畫從書籤移除；儲存失敗時回滾記憶體狀態並回傳 False"""
+        existed = manga_id in self._bookmarks
+        self._bookmarks.discard(manga_id)
+        if self.save():
+            return True
+        if existed:
+            self._bookmarks.add(manga_id)
+        return False
+
+    def toggle(self, manga_id: str) -> Optional[bool]:
         """
         切換書籤狀態：已書籤→移除，未書籤→加入
-        回傳切換後是否為已書籤狀態
+        :return: 切換後是否為已書籤狀態；儲存失敗回傳 None（狀態已回滾）
         """
         if self.is_bookmarked(manga_id):
-            self.remove(manga_id)
-            return False
-        else:
-            self.add(manga_id)
-            return True
+            return False if self.remove(manga_id) else None
+        return True if self.add(manga_id) else None
 
     def get_all(self) -> set[str]:
         """取得所有已書籤的漫畫 ID"""

@@ -252,6 +252,9 @@ async function apiCall(endpoint, options = {})
 - `imageObserver` — 監控 `data-src` 屬性，進入可視區域才載入
 - rootMargin: 200px（提前載入）
 - `gridMutationObserver` — 自動觀測新增的圖片
+- `stripObserver` — 長條閱讀模式的頁面延遲載入觀察器（rootMargin 800px、前 5 頁 eager-load）。
+  `buildScrollStrip()` 重建前與 `closeReader()` 關閉時都會 `disconnect()`；**修正於 v0.7.6**，
+  原本每次重建都留下一個未釋放的觀察器（切換閱讀模式反覆操作會持續累積）
 
 ### 搜尋（300ms 防抖）
 - `handleSearchInput()` — 防抖計時器，等待使用者停止輸入

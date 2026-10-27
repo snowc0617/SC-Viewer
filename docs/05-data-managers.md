@@ -1,4 +1,4 @@
-﻿# 資料管理器
+# 資料管理器
 
 > CoverManager、BookmarkManager、SettingsManager — 三個獨立的 JSON 持久化資料管理模組。
 
@@ -26,18 +26,27 @@
 | 方法 | 說明 |
 |------|------|
 | `load()` | 從 JSON 載入對應表 |
-| `save()` | 寫回 JSON |
+| `save() -> bool` | 寫回 JSON；失敗回傳 `False`（v0.7.6 起不再靜默吞錯） |
 | `has_custom_cover(manga_id)` | 檢查是否有自訂封面 |
 | `get_cover_path(manga_id)` | 取得自訂封面路徑 |
-| `set_cover(manga_id, source_path)` | 設定自訂封面（複製圖片 + 記錄） |
-| `remove_cover(manga_id)` | 移除自訂封面（刪除圖片 + 移除記錄） |
+| `set_cover(manga_id, source_path) -> Path \| None` | 設定自訂封面（複製圖片 + 記錄）；對應表寫入失敗時回滾並回傳 `None` |
+| `remove_cover(manga_id) -> bool` | 移除自訂封面（移除記錄 + 刪除圖片）；寫入失敗時保留記錄與圖片 |
 
-### set_cover 流程
+### set_cover 流程（v0.7.6）
 ```
 set_cover(manga_id, source_path)
-  ├── shutil.copy2(source_path → custom_covers/{manga_id}.ext)
+  ├── shutil.copy2(source_path → custom_covers/{manga_id}.ext.tmp)
   ├── 記錄到 self._covers
-  └── save()
+  ├── save() ── 失敗 → 還原記錄、刪除 .tmp、回傳 None
+  └── os.replace(.tmp → 正式檔名)   # 寫入成功才取代舊封面，失敗不破壞原圖
+```
+
+### remove_cover 流程（v0.7.6）
+```
+remove_cover(manga_id)
+  ├── 先從 self._covers 移除並 save()
+  │     └── 失敗 → 還原記錄、回傳 False（圖片未動，可重試）
+  └── save() 成功後才刪除圖片檔（刪檔失敗僅記錄，狀態仍一致）
 ```
 
 ---
@@ -64,11 +73,11 @@ set_cover(manga_id, source_path)
 | 方法 | 說明 |
 |------|------|
 | `load()` | 從 JSON 載入書籤 |
-| `save()` | 寫回 JSON |
+| `save() -> bool` | 寫回 JSON；失敗回傳 `False`（v0.7.6） |
 | `is_bookmarked(manga_id)` | 檢查是否已書籤（O(1)） |
-| `add(manga_id)` | 加入書籤 |
-| `remove(manga_id)` | 移除書籤 |
-| `toggle(manga_id)` | 切換書籤狀態（回傳切換後狀態） |
+| `add(manga_id) -> bool` | 加入書籤；寫入失敗回滾並回傳 `False` |
+| `remove(manga_id) -> bool` | 移除書籤；寫入失敗回滾並回傳 `False` |
+| `toggle(manga_id) -> bool \| None` | 切換書籤狀態（回傳切換後狀態；寫入失敗回傳 `None` 且狀態已回滾） |
 | `get_all()` | 取得所有書籤 ID 集合（回傳副本） |
 
 ---
@@ -105,10 +114,10 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 | 方法 | 說明 |
 |------|------|
 | `load()` | 從 JSON 載入（合併預設值） |
-| `save()` | 寫回 JSON |
+| `save() -> bool` | 寫回 JSON；失敗回傳 `False`（v0.7.6） |
 | `get(key, default)` | 取得單一設定值 |
-| `set(key, value)` | 設定並存檔 |
-| `set_bulk(updates)` | 批次更新並存檔 |
+| `set(key, value) -> bool` | 設定並存檔；回傳儲存是否成功 |
+| `set_bulk(updates) -> bool` | 批次更新並存檔；回傳儲存是否成功 |
 | `get_all()` | 取得完整設定字典（回傳副本） |
 
 ---
@@ -117,6 +126,10 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 
 - 所有管理器在 `__init__()` 時自動 `load()`
 - 所有寫入操作立即 `save()` 持久化
+- **`save()` 一律回傳 boolean**（v0.7.6）：`settings`／`bookmarks`／`covers`／`tags`／`scan_cache` 皆是。
+  呼叫方必須檢查；API 端點在失敗時回 500（`user_config/` 寫入權限或磁碟空間問題），
+  批次流程（如刪除漫畫後的關聯資料清理）則記錄警告並繼續
+- 失敗時**記憶體狀態必須回滾**，不可留下「畫面顯示成功、重啟後消失」的落差
 - 使用 `_safe_print()` 輸出錯誤訊息（非 ASCII 安全）
 - UTF-8 編碼讀寫 JSON（`ensure_ascii=False`）
 - 對於損毀的 JSON 檔案有容錯處理

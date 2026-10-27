@@ -103,6 +103,9 @@ const RESTORE_POLL_INTERVAL_MS = 1500;
 // 長條模式捲到底部的容差（px，v0.6.1 下一話推薦橫幅觸發用）
 const SCROLL_END_TOLERANCE_PX = 30;
 
+// 長條模式延遲載入 Observer（J3：重建前必須 disconnect，關閉閱讀器時一併釋放）
+let stripObserver = null;
+
 // ==================================================================
 // DOM 元素參考快取 (DOM References Cache)
 // ==================================================================
@@ -1624,7 +1627,11 @@ function closeReader() {
     }
 
     DOM.reader.style.display = "none";
-    // 長條模式清理
+    // 長條模式清理（Observer 必須一併釋放，否則關閉閱讀器後仍留著觀察器）
+    if (stripObserver) {
+        stripObserver.disconnect();
+        stripObserver = null;
+    }
     DOM.readerStrip.innerHTML = "";
     DOM.readerStrip.style.display = "none";
     DOM.readerStrip.style.cursor = "";
@@ -1846,6 +1853,13 @@ function toggleReaderMode() {
  */
 function buildScrollStrip() {
     const strip = DOM.readerStrip;
+
+    // 重建前先斷開舊 Observer，否則每次重建都留下一份未釋放的觀察器（J3）
+    if (stripObserver) {
+        stripObserver.disconnect();
+        stripObserver = null;
+    }
+
     strip.innerHTML = "";
     strip.style.alignItems = "center";  // 預設置中，縮放時由 applyScrollZoom 動態調整
 
@@ -1927,6 +1941,7 @@ function buildScrollStrip() {
         rootMargin: "800px",  // 提前 800px 預載，捲動更流暢
         threshold: 0.01,
     });
+    stripObserver = observer;
 
     // 只觀察第 6 頁以後的 wrapper（前 5 頁已 eager-load）
     for (let i = EAGER_COUNT; i < pageWrappers.length; i++) {

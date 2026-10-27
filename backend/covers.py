@@ -12,6 +12,7 @@ SC-Viewer 自訂封面管理模組
 """
 
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Optional
@@ -49,14 +50,16 @@ class CoverManager:
             self._covers = {}
         return self._covers
 
-    def save(self) -> None:
-        """將自訂封面對應表寫回 custom_covers.json"""
-        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    def save(self) -> bool:
+        """將自訂封面對應表寫回 custom_covers.json；寫入失敗回傳 False（呼叫方必須檢查）"""
         try:
+            USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             with open(COVERS_FILE, "w", encoding="utf-8") as f:
                 json.dump({"covers": self._covers}, f, ensure_ascii=False, indent=2)
+            return True
         except OSError as e:
             _safe_print(f"[cover] write failed: {e}")
+            return False
 
     # ------------------------------------------------------------------
     # 封面操作
@@ -78,13 +81,13 @@ class CoverManager:
             return None
         return Path(self._covers[manga_id])
 
-    def set_cover(self, manga_id: str, source_path: Path) -> Path:
+    def set_cover(self, manga_id: str, source_path: Path) -> Optional[Path]:
         """
         為漫畫設定自訂封面
         將圖片複製到 custom_covers 目錄並記錄對應關係
         :param manga_id: 漫畫 ID
         :param source_path: 使用者選擇的圖片路徑
-        :return: 儲存後的自訂封面路徑
+        :return: 儲存後的自訂封面路徑；對應表寫入失敗時回滾並回傳 None
         """
         # 確保目標目錄存在
         CUSTOM_COVERS_DIR.mkdir(parents=True, exist_ok=True)
@@ -95,33 +98,59 @@ class CoverManager:
             ext = ".jpg"  # 預設使用 jpg
 
         dest_path = CUSTOM_COVERS_DIR / f"{manga_id}{ext}"
+        tmp_path = dest_path.with_name(dest_path.name + ".tmp")
 
-        # 複製圖片到自訂封面目錄
-        shutil.copy2(source_path, dest_path)
-        _safe_print(f"[cover] saved: {source_path} -> {dest_path}")
+        # 先複製到暫存檔，等對應表寫入成功才以 os.replace 原子替換，
+        # 這樣儲存失敗時不會破壞使用者原有的封面圖。
+        shutil.copy2(source_path, tmp_path)
 
         # 記錄對應關係
+        previous = self._covers.get(manga_id)
         self._covers[manga_id] = str(dest_path)
-        self.save()
+        if not self.save():
+            # 回滾：還原對應關係並移除暫存檔，避免留下孤兒圖片
+            if previous is None:
+                self._covers.pop(manga_id, None)
+            else:
+                self._covers[manga_id] = previous
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
+
+        try:
+            os.replace(tmp_path, dest_path)
+        except OSError as e:
+            _safe_print(f"[cover] replace failed: {e}")
+        _safe_print(f"[cover] saved: {source_path} -> {dest_path}")
 
         return dest_path
 
-    def remove_cover(self, manga_id: str) -> None:
+    def remove_cover(self, manga_id: str) -> bool:
         """
         移除漫畫的自訂封面
         :param manga_id: 漫畫 ID
+        :return: 是否成功；對應表寫入失敗時回傳 False 並保留記錄與圖片檔
         """
-        if manga_id in self._covers:
-            # 刪除圖片檔
-            cover_path = Path(self._covers[manga_id])
-            if cover_path.exists():
-                try:
-                    cover_path.unlink()
-                    _safe_print(f"[cover] deleted image: {cover_path}")
-                except OSError as e:
-                    _safe_print(f"[cover] delete failed: {e}")
+        if manga_id not in self._covers:
+            return True
 
-            # 移除記錄
-            del self._covers[manga_id]
-            self.save()
-            _safe_print(f"[cover] removed: {manga_id}")
+        # 先更新對應表，寫入成功後才刪檔 —— 反向操作會在失敗時留下
+        # 「記錄還在、檔案已消失」的不一致狀態。
+        removed_path = self._covers.pop(manga_id)
+        if not self.save():
+            self._covers[manga_id] = removed_path
+            return False
+
+        cover_path = Path(removed_path)
+        if cover_path.exists():
+            try:
+                cover_path.unlink()
+                _safe_print(f"[cover] deleted image: {cover_path}")
+            except OSError as e:
+                # 對應表已清除，殘留檔案僅浪費空間，下次覆寫時會被取代
+                _safe_print(f"[cover] delete failed（對應表已清除）: {e}")
+
+        _safe_print(f"[cover] removed: {manga_id}")
+        return True

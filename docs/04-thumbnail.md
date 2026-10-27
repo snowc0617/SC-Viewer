@@ -1,4 +1,4 @@
-﻿# 縮圖生成與快取管理
+# 縮圖生成與快取管理
 
 > `backend/thumbnail.py` — 使用 Pillow 將漫畫封面等比例縮小，以 JPEG 格式存入快取。
 
@@ -41,6 +41,7 @@
 | `is_cached(manga_id, source_mtime)` | 檢查快取是否有效 |
 | `generate(source_path, manga_id)` | 從檔案生成封面縮圖 |
 | `generate_from_bytes(data, manga_id)` | 從記憶體生成封面縮圖（壓縮檔） |
+| `_process_and_save(img, cache_path, max_width, quality)` | **共用管線** — 模式轉換 → 條件縮放 → JPEG 落盤（四條路徑共用，v0.7.6） |
 | `get_page_thumb_cache_path(manga_id, page_index)` | 取得頁面縮圖快取路徑 |
 | `generate_page_thumb(source_path, manga_id, page_index)` | 從檔案生成頁面縮圖 |
 | `generate_page_thumb_from_bytes(data, manga_id, page_index)` | 從記憶體生成頁面縮圖（壓縮檔） |
@@ -49,20 +50,22 @@
 
 ---
 
-## 封面縮圖生成流程
+## 封面／頁面縮圖生成流程
+
+四條產生路徑（封面／頁面 × 檔案／位元組）共用同一條管線（v0.7.6 起）：
 
 ```
-generate(source_path, manga_id)
-  ├── 檢查副檔名
-  ├── Image.open(source_path)
-  ├── 轉換為 RGB（處理 RGBA/P/LA 模式）
-  ├── 等比例縮小至 400px 寬
-  └── img.save(cache_path, "JPEG", quality=75, optimize=True)
+generate() / generate_from_bytes() / generate_page_thumb() / generate_page_thumb_from_bytes()
+  └── _process_and_save(img, cache_path, max_width, quality)
+        ├── _to_rgb(img)                      # RGBA / P / LA → RGB
+        ├── _resize_to_width(img, max_width)  # 僅在寬度超出時等比例縮小
+        └── img.save(cache_path, "JPEG", quality=..., optimize=True)
 ```
 
-`generate_from_bytes(data, manga_id)` 的差異：
-- 使用 `Image.open(io.BytesIO(data))` 而非檔案路徑
-- 其他流程相同
+- 縮放規則：`orig_width > max_width` 才等比例縮小；否則**原樣輸出**（不放大、也不塞進方框）
+- 歷史差異（v0.7.6 修正）：`generate_from_bytes()` 過去對寬度 ≤ 400px 的圖使用 `img.thumbnail((400, 400))`，
+  會把 300×900 的細長封面壓成 133×400，而 `generate()` 完全不處理 → 同一張圖兩種結果
+- 兩個 `*_from_bytes()` 與檔案版本的唯一差別是輸入來源：`Image.open(io.BytesIO(data))`
 
 ---
 

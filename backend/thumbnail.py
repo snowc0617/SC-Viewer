@@ -72,6 +72,61 @@ class ThumbnailManager:
         return cache_path.stat().st_mtime >= source_mtime
 
     # ------------------------------------------------------------------
+    # 共用圖片處理管線
+    # ------------------------------------------------------------------
+    # 所有縮圖變體（檔案／位元組、封面／頁面）都必須走同一條管線：
+    #   模式轉換 → 僅在寬度超出時等比例縮小 → JPEG 落盤
+    # 見 agent.md P2：過去 generate() 與 generate_from_bytes() 對小圖行為不一致。
+
+    @staticmethod
+    def _to_rgb(img: Image.Image) -> Image.Image:
+        """轉為 JPEG 可用的 RGB；已是 RGB/L 則原樣回傳"""
+        if img.mode in ("RGBA", "P", "LA") or img.mode not in ("RGB", "L"):
+            return img.convert("RGB")
+        return img
+
+    @staticmethod
+    def _resize_to_width(img: Image.Image, max_width: int) -> Image.Image:
+        """僅在寬度超過 max_width 時等比例縮小；未超出則原樣回傳（不放大、不縮放）"""
+        orig_width, orig_height = img.size
+        if orig_width <= max_width:
+            return img
+        ratio = max_width / orig_width
+        new_height = max(1, int(orig_height * ratio))
+        return img.resize((max_width, new_height), Image.LANCZOS)
+
+    def _process_and_save(
+        self,
+        img: Image.Image,
+        cache_path: Path,
+        max_width: int,
+        quality: int,
+    ) -> Optional[Path]:
+        """
+        統一的縮放與落盤管線（封面／頁面、檔案／位元組共用）
+        :param img: 已開啟的圖片
+        :param cache_path: 快取輸出路徑
+        :param max_width: 縮圖最大寬度
+        :param quality: JPEG 品質
+        :return: 快取路徑，寫入失敗回傳 None
+        """
+        try:
+            img = self._to_rgb(img)
+            orig_width, orig_height = img.size
+            img = self._resize_to_width(img, max_width)
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            img.save(cache_path, "JPEG", quality=quality, optimize=True)
+        except OSError as e:
+            _safe_print(f"[thumb] save failed {cache_path}: {e}")
+            return None
+
+        _safe_print(
+            f"[thumb] cached {cache_path.name}: "
+            f"{orig_width}x{orig_height} -> {img.width}x{img.height}"
+        )
+        return cache_path
+
+    # ------------------------------------------------------------------
     # 生成縮圖（核心邏輯）
     # ------------------------------------------------------------------
     def generate(self, source_path: Path, manga_id: str) -> Optional[Path]:
@@ -86,32 +141,14 @@ class ThumbnailManager:
             _safe_print(f"[thumb] unsupported format: {source_path.suffix}")
             return None
 
-        cache_path = self.get_cache_path(manga_id)
-
         try:
             with Image.open(source_path) as img:
-                # 轉換為 RGB（處理 RGBA / P 模式等，JPEG 不支援透明通道）
-                if img.mode in ("RGBA", "P", "LA"):
-                    img = img.convert("RGB")
-                elif img.mode not in ("RGB", "L"):
-                    img = img.convert("RGB")
-
-                # 等比例縮小：寬度不超過 MAX_WIDTH，高度自動計算
-                orig_width, orig_height = img.size
-                if orig_width > MAX_WIDTH:
-                    ratio = MAX_WIDTH / orig_width
-                    new_height = int(orig_height * ratio)
-                    img = img.resize((MAX_WIDTH, new_height), Image.LANCZOS)
-                    _safe_print(f"[thumb] {source_path.name}: {orig_width}x{orig_height} -> {MAX_WIDTH}x{new_height}")
-                else:
-                    _safe_print(f"[thumb] {source_path.name}: {orig_width}x{orig_height} (no resize)")
-
-                # 以 JPEG 格式存入快取目錄
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                img.save(cache_path, "JPEG", quality=JPEG_QUALITY, optimize=True)
-                _safe_print(f"[thumb] cached -> {cache_path}")
-
-                return cache_path
+                return self._process_and_save(
+                    img,
+                    self.get_cache_path(manga_id),
+                    MAX_WIDTH,
+                    JPEG_QUALITY,
+                )
 
         except (UnidentifiedImageError, OSError) as e:
             _safe_print(f"[thumb] failed {source_path}: {e}")
@@ -130,31 +167,14 @@ class ThumbnailManager:
         :param manga_id: 漫畫 ID（用作快取檔名）
         :return: 快取縮圖的路徑，失敗時回傳 None
         """
-        cache_path = self.get_cache_path(manga_id)
-
         try:
             with Image.open(io.BytesIO(data)) as img:
-                # 轉換為 RGB（JPEG 不支援透明通道）
-                if img.mode in ("RGBA", "P", "LA"):
-                    img = img.convert("RGB")
-                elif img.mode not in ("RGB", "L"):
-                    img = img.convert("RGB")
-
-                # 等比例縮小至寬度 400px
-                orig_width, orig_height = img.size
-                if orig_width > MAX_WIDTH:
-                    ratio = MAX_WIDTH / orig_width
-                    new_height = int(orig_height * ratio)
-                    img = img.resize((MAX_WIDTH, new_height), Image.LANCZOS)
-                else:
-                    img.thumbnail((MAX_WIDTH, MAX_WIDTH), Image.LANCZOS)
-
-                # 存入快取
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                img.save(cache_path, "JPEG", quality=JPEG_QUALITY, optimize=True)
-                _safe_print(f"[thumb] cached from bytes -> {cache_path}")
-
-                return cache_path
+                return self._process_and_save(
+                    img,
+                    self.get_cache_path(manga_id),
+                    MAX_WIDTH,
+                    JPEG_QUALITY,
+                )
 
         except (UnidentifiedImageError, OSError) as e:
             _safe_print(f"[thumb] failed from bytes: {e}")
@@ -187,25 +207,14 @@ class ThumbnailManager:
         if source_path.suffix.lower() not in ALLOWED_EXTENSIONS:
             return None
 
-        cache_path = self.get_page_thumb_cache_path(manga_id, page_index)
-
         try:
             with Image.open(source_path) as img:
-                if img.mode in ("RGBA", "P", "LA"):
-                    img = img.convert("RGB")
-                elif img.mode not in ("RGB", "L"):
-                    img = img.convert("RGB")
-
-                orig_width, orig_height = img.size
-                if orig_width > PAGE_THUMB_WIDTH:
-                    ratio = PAGE_THUMB_WIDTH / orig_width
-                    new_height = int(orig_height * ratio)
-                    img = img.resize((PAGE_THUMB_WIDTH, new_height), Image.LANCZOS)
-
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                img.save(cache_path, "JPEG", quality=PAGE_THUMB_QUALITY, optimize=True)
-
-                return cache_path
+                return self._process_and_save(
+                    img,
+                    self.get_page_thumb_cache_path(manga_id, page_index),
+                    PAGE_THUMB_WIDTH,
+                    PAGE_THUMB_QUALITY,
+                )
 
         except (UnidentifiedImageError, OSError) as e:
             _safe_print(f"[thumb] page thumb failed {source_path}: {e}")
@@ -222,25 +231,14 @@ class ThumbnailManager:
         :param page_index: 頁碼索引
         :return: 快取縮圖的路徑，失敗時回傳 None
         """
-        cache_path = self.get_page_thumb_cache_path(manga_id, page_index)
-
         try:
             with Image.open(io.BytesIO(data)) as img:
-                if img.mode in ("RGBA", "P", "LA"):
-                    img = img.convert("RGB")
-                elif img.mode not in ("RGB", "L"):
-                    img = img.convert("RGB")
-
-                orig_width, orig_height = img.size
-                if orig_width > PAGE_THUMB_WIDTH:
-                    ratio = PAGE_THUMB_WIDTH / orig_width
-                    new_height = int(orig_height * ratio)
-                    img = img.resize((PAGE_THUMB_WIDTH, new_height), Image.LANCZOS)
-
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                img.save(cache_path, "JPEG", quality=PAGE_THUMB_QUALITY, optimize=True)
-
-                return cache_path
+                return self._process_and_save(
+                    img,
+                    self.get_page_thumb_cache_path(manga_id, page_index),
+                    PAGE_THUMB_WIDTH,
+                    PAGE_THUMB_QUALITY,
+                )
 
         except (UnidentifiedImageError, OSError) as e:
             _safe_print(f"[thumb] page thumb from bytes failed: {e}")

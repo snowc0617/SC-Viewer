@@ -1,4 +1,4 @@
-﻿# 後端 API 伺服器
+# 後端 API 伺服器
 
 > FastAPI 應用程式 (`backend/main.py`)，提供漫畫掃描、縮圖提供、書籤管理、設定同步等 REST API。
 > 所有 API 均以 `/api/` 為前綴，僅供本機前端網頁調用。
@@ -107,7 +107,8 @@ app.add_middleware(CORSMiddleware,
 開啟 tkinter 資料夾選擇對話框，選取後自動掃描子目錄並生成縮圖。
 
 - 使用者取消 → `{ "cancelled": true, "message": "..." }`
-- 成功 → `{ "cancelled": false, "root_folder": "...", "manga_list": [...], "total": N }`
+- 成功 → `{ "cancelled": false, "root_folder": "...", "settings_saved": true, "manga_list": [...], "total": N }`
+- `settings_saved`（v0.7.6）：根目錄寫入 `user_config/settings.json` 是否成功。為 `false` 時本次瀏覽仍正常，但下次啟動不會自動載入（磁碟滿／無寫入權限）
 - 恢復策略（v0.7.0）：與啟動共用三階段路徑（快取有效 → 直接恢復；頂層有增刪 → 增量掃描；否則完整掃描）。
   因此切回曾經掃描過的舊庫時會秒開，不會完整重掃（選擇**新**資料夾仍會完整掃描）
 
@@ -241,6 +242,8 @@ app.add_middleware(CORSMiddleware,
 **`POST /api/bookmark/{manga_id}`**
 切換書籤狀態，回傳 `{ "manga_id": "...", "bookmarked": true/false }`
 
+v0.7.6 起：寫入 `user_config/bookmarks.json` 失敗時回 500（記憶體狀態已回滾，不會出現「畫面顯示成功但下次啟動消失」）。
+
 **`GET /api/bookmarks`**
 回傳所有已書籤 ID：`{ "ids": [...], "count": N }`
 
@@ -253,6 +256,8 @@ app.add_middleware(CORSMiddleware,
 
 **`PUT /api/settings`**
  部分更新設定。僅允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`, `lang`
+
+v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 
 ---
 

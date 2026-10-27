@@ -458,12 +458,15 @@ async def select_folder():
         # 三階段恢復：快取有效 → 直接恢復；否則增量/完整掃描
         _manga_list = _restore_manga_list_for_root(_current_root)
 
-        # 儲存根目錄設定
-        settings_mgr.set("root_folder", _current_root)
+        # 儲存根目錄設定（失敗僅警告：本次瀏覽仍可用，但下次啟動不會自動載入）
+        settings_saved = settings_mgr.set("root_folder", _current_root)
+        if not settings_saved:
+            _safe_print("[settings] 根目錄儲存失敗：本次瀏覽不受影響，但下次啟動不會自動恢復")
 
         return {
             "cancelled": False,
             "root_folder": _current_root,
+            "settings_saved": settings_saved,
             "manga_list": _manga_list,
             "total": len(_manga_list),
         }
@@ -843,6 +846,11 @@ def _apply_custom_cover(manga_id: str, source_path: Path) -> dict:
     try:
         # 使用 CoverManager 儲存自訂封面
         saved_path = cover_mgr.set_cover(manga_id, source_path)
+        if saved_path is None:
+            raise HTTPException(
+                status_code=500,
+                detail="封面對應表寫入失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+            )
 
         # 刪除舊的縮圖快取（強制重新生成）
         old_cache = thumbnail_mgr.get_cache_path(manga_id)
@@ -865,6 +873,8 @@ def _apply_custom_cover(manga_id: str, source_path: Path) -> dict:
             "message": "封面已設定完成",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"設定封面失敗：{e}")
 
@@ -988,6 +998,11 @@ async def toggle_bookmark(manga_id: str):
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 
     is_now_bookmarked = bookmark_mgr.toggle(manga_id)
+    if is_now_bookmarked is None:
+        raise HTTPException(
+            status_code=500,
+            detail="書籤寫入失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
     return {
         "manga_id": manga_id,
         "bookmarked": is_now_bookmarked,
@@ -1020,8 +1035,11 @@ async def update_settings(updates: dict):
     """
     allowed_keys = {"theme", "sort", "order", "per_page", "last_page", "lang"}
     filtered = {k: v for k, v in updates.items() if k in allowed_keys}
-    if filtered:
-        settings_mgr.set_bulk(filtered)
+    if filtered and not settings_mgr.set_bulk(filtered):
+        raise HTTPException(
+            status_code=500,
+            detail="設定儲存失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
     return settings_mgr.get_all()
 
 
@@ -1612,19 +1630,15 @@ async def delete_manga(manga_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"檔案刪除失敗：{e}")
 
-    # 2. 清除關聯資料
+    # 2. 清除關聯資料（漫畫本體已刪除，關聯資料失敗僅記錄、不中斷流程）
     try:
         tag_mgr.set_manga_tags(manga_id, [])
-    except Exception:
-        pass
-    try:
-        bookmark_mgr.remove(manga_id)
-    except Exception:
-        pass
-    try:
-        cover_mgr.remove_cover(manga_id)
-    except Exception:
-        pass
+    except Exception as e:
+        _safe_print(f"[delete] 標籤清除失敗：{e}")
+    if not bookmark_mgr.remove(manga_id):
+        _safe_print(f"[delete] 書籤清除失敗（漫畫已刪除）：{manga_id}")
+    if not cover_mgr.remove_cover(manga_id):
+        _safe_print(f"[delete] 自訂封面清除失敗：{manga_id}")
     # 清除縮圖快取
     try:
         cache_path = thumbnail_mgr.get_cache_path(manga_id)
@@ -1721,8 +1735,10 @@ async def rename_manga(manga_id: str, body: dict):
 def _migrate_manga_data(old_id: str, new_id: str) -> None:
     """將漫畫關聯資料從舊 ID 遷移到新 ID（重新命名後 ID 會改變）"""
     if bookmark_mgr.is_bookmarked(old_id):
-        bookmark_mgr.toggle(old_id)
-        bookmark_mgr.toggle(new_id)
+        removed = bookmark_mgr.toggle(old_id)
+        added = bookmark_mgr.toggle(new_id)
+        if removed is None or added is None:
+            _safe_print(f"[rename] 書籤遷移未完成：{old_id} -> {new_id}")
 
     old_tags = tag_mgr.get_manga_tags(old_id)
     tag_mgr.set_manga_tags(old_id, [])
@@ -1732,8 +1748,10 @@ def _migrate_manga_data(old_id: str, new_id: str) -> None:
     if cover_mgr.has_custom_cover(old_id):
         old_cover_path = cover_mgr.get_cover_path(old_id)
         if old_cover_path and Path(old_cover_path).exists():
-            cover_mgr.set_cover(new_id, Path(old_cover_path))
-            cover_mgr.remove_cover(old_id)
+            if cover_mgr.set_cover(new_id, Path(old_cover_path)) is None:
+                _safe_print(f"[rename] 自訂封面遷移失敗：{old_id} -> {new_id}")
+            elif not cover_mgr.remove_cover(old_id):
+                _safe_print(f"[rename] 舊封面記錄移除失敗：{old_id}")
 
 
 
