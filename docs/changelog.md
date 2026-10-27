@@ -4,6 +4,38 @@
 
 ---
 
+## v0.7.8-alpha — 移除了 Header 的大 logo
+
+**日期**：2026-10-27
+
+### 功能說明
+
+自繪標題列（v0.7.7）左側已有專案 logo，Header 再放一顆 28px 的大 logo 顯得重複，
+因此移除 `#app-header` 內的 `.app-logo`，只保留 `SC-Viewer` 標題文字；不再使用的
+`.app-logo` CSS 規則一併刪除。
+
+### 技術決策
+
+- **只拿掉圖、保留字**：標題列的 `SC-Viewer` 是 0.75rem 次要色（品牌列），Header 的是
+  1.4rem 主色（內容區標題），視覺層級不同，不視為重複
+- **瀏覽器模式會完全沒有 logo**：直接開 `localhost:8765` 時標題列是隱藏的，只剩 favicon。
+  桌面模式則由標題列 logo、視窗圖示（`logo/sclogo.ico`）與 exe 圖示呈現品牌
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/index.html` | 移除 `.app-logo` img；CSS 版本 `1.7 → 1.8` |
+| `frontend/css/style.css` | 刪除 `.app-logo` 規則 |
+| `docs/01-overview.md` | 版本 → v0.7.8；`index.html` 說明改為「自繪標題列…」 |
+| `agent.md` | 版本 → v0.7.8 |
+
+### 相關文檔
+
+- [前端架構](06-frontend.md) — 自繪標題列與 Header 的層級
+
+---
+
 ## v0.7.7-alpha — 新增了自繪標題列，隱藏 Windows 原生標題列
 
 **日期**：2026-10-27

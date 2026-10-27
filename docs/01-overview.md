@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.7-alpha（含自繪標題列、PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
+- **當前版本**：v0.7.8-alpha（含自繪標題列、PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）、`logo/sclogo.ico`（exe 與視窗圖示）
@@ -69,7 +69,7 @@
 | `backend/pdf.py` | PDF 渲染 | pypdfium2 可選依賴，頁數取得與頁面 PNG 渲染（記憶體內，不落地，v0.5.5） |
 | `backend/paths.py` | 路徑解析 | `get_base_dir()`：開發取原始碼根、Nuitka 編譯後取 exe 同層目錄 |
 | `backend/utils.py` | 共用工具 | safe_print() 函式 |
-| `frontend/index.html` | 主頁面 | SC-Viewer logo、搜尋框、網格容器、燈箱、封面模態框、設定模態框、預覽頁、閱讀器、分頁器 |
+| `frontend/index.html` | 主頁面 | 自繪標題列、搜尋框、網格容器、燈箱、封面模態框、設定模態框、預覽頁、閱讀器、分頁器 |
 | `frontend/css/style.css` | 樣式 | 6 主題（CSS 變數 + `--icon-color`）、SVG 圖標系統、標籤徽章樣式、無封面卡片樣式、設定模態框樣式、閱讀器樣式、RWD |
 | `frontend/js/app.js` | 前端邏輯 | 全功能：掃描、搜尋、排序、分頁、書籤、燈箱、封面新增、設定管理、預覽頁、閱讀器、語言切換 |
 | `frontend/js/i18n.js` | 國際化 | 語言載入、DOM 翻譯、參數替換（v0.5.4-alpha） |

@@ -623,13 +623,6 @@ body.has-titlebar #app-header {
     gap: 8px;
 }
 
-.app-logo {
-    width: 28px;
-    height: 28px;
-    object-fit: contain;
-    flex-shrink: 0;
-}
-
 .manga-count {
     font-size: 0.8rem;
     color: var(--text-muted);
