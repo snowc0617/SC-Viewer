@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.8-alpha（含自繪標題列、PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
+- **當前版本**：v0.7.9-alpha（含自繪標題列、PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）、`logo/sclogo.ico`（exe 與視窗圖示）

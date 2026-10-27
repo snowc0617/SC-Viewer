@@ -4,6 +4,39 @@
 
 ---
 
+## v0.7.9-alpha — 移除了 Header 的標題文字，品牌只留在標題列
+
+**日期**：2026-10-27
+
+### 功能說明
+
+上一版移除 Header 的大 logo 後，紅色的 `SC-Viewer` 標題文字仍與標題列重複。現在整段
+`h1.app-title` 一併移除，Header 左側只留「目錄狀態／漫畫數量」與更換目錄按鈕，
+品牌識別完全交給自繪標題列。
+
+### 技術決策
+
+- **Header 回歸工具列本分**：左側只剩 `#header-count` 狀態文字與 `📁` 按鈕，視覺第一落點
+  回到搜尋框，而不是重複的品牌名
+- **連帶刪除死 CSS**：`.app-title` 主規則與 `max-width: 768px` 的縮放規則一併移除，
+  全專案已無 `app-title` 引用（以 `grep` 確認）
+- **瀏覽器模式**：直接開 `localhost:8765` 時標題列是隱藏的，頁面上不會再出現任何
+  `SC-Viewer` 字樣，只剩 favicon 與 `<title>`
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/index.html` | 移除 `h1.app-title`；CSS 版本 `1.8 → 1.9` |
+| `frontend/css/style.css` | 刪除 `.app-title` 與其響應式規則 |
+| `docs/01-overview.md`、`agent.md` | 版本 → v0.7.9 |
+
+### 相關文檔
+
+- [前端架構](06-frontend.md) — 自繪標題列與 Header 的層級
+
+---
+
 ## v0.7.8-alpha — 移除了 Header 的大 logo
 
 **日期**：2026-10-27

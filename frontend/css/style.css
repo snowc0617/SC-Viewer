@@ -612,17 +612,6 @@ body.has-titlebar #app-header {
     flex-shrink: 0;
 }
 
-.app-title {
-    font-size: 1.4rem;
-    font-weight: 700;
-    color: var(--accent);
-    white-space: nowrap;
-    user-select: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
 .manga-count {
     font-size: 0.8rem;
     color: var(--text-muted);
@@ -2597,10 +2586,6 @@ body.has-titlebar #app-header {
         order: 3;
         flex: 1 1 100%;
         max-width: none;
-    }
-
-    .app-title {
-        font-size: 1.1rem;
     }
 }
 
