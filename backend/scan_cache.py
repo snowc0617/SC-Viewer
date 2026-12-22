@@ -157,3 +157,16 @@ class ScanCacheManager:
                 del roots[root]
                 return self.save()
         return True
+
+    def reset(self) -> bool:
+        """
+        清空所有根目錄的掃描快取並寫回磁碟。
+        寫入失敗時回滾記憶體狀態並回傳 False。
+        """
+        with self._lock:
+            previous = copy.deepcopy(self._data)
+            self._data = {"roots": {}}
+            if self.save():
+                return True
+            self._data = previous
+            return False

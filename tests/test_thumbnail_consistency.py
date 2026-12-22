@@ -1,5 +1,5 @@
 """
-縮圖處理一致性測試（agent.md P2）
+縮圖處理一致性測試（AGENTS.md P2）
 =================================
 `generate()` 與 `generate_from_bytes()` 對同一張圖必須產生相同尺寸，
 `generate_page_thumb()` 與 `generate_page_thumb_from_bytes()` 亦然。

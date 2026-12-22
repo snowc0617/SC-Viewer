@@ -157,10 +157,10 @@ def build() -> int:
         # rarfile / natsort：可選依賴，依打包環境是否安裝動態加入
         *check_optional_packages(),
 
-        # --- 控制台視窗（封測階段保留）---
-        # force：強制保留主控台，測試人員遇 Bug 可截圖終端機報錯日誌。
-        # ★ 正式發布時改為 disable 即可隱藏黑窗：--windows-console-mode=disable
-        "--windows-console-mode=force",
+        # --- 控制台視窗（隱藏黑窗）---
+        # disable：啟動時不開啟終端機視窗，執行期日誌改寫入 user_config/logs/app.log
+        # （可於應用內「日誌」按鈕或直接開啟檔案檢視）。除錯時可改為 force 或執行 python run.py。
+        "--windows-console-mode=disable",
 
         # --- 輸出位置 ---
         f"--output-dir={OUTPUT_DIR}",

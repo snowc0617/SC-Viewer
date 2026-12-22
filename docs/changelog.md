@@ -1,1184 +1,403 @@
 # SC-Viewer 版本更新歷史
 
-> 按時間倒序排列（最新在前）。
+> 按時間倒序排列（最新在前）。**主檔僅保留最近 5~10 個版本**。
+> 更早的版本已封存至 [`changelog-archive.md`](changelog-archive.md)；
+> 除非要排查**歷史回歸 Bug**，否則無需讀取封存檔。
+>
+> 舊版本條目中提到的 `agent.md` 是合併前的歷史檔名，內容現已整合進 [`AGENTS.md`](../AGENTS.md)。
 
 ---
 
-## v0.7.9-alpha — 移除了 Header 的標題文字，品牌只留在標題列
+## v0.7.27-alpha — 初始歡迎畫面新增三語趣味隨機 i18n 文案
 
-**日期**：2026-10-27
+**日期**：2026-12-21
 
 ### 功能說明
 
-上一版移除 Header 的大 logo 後，紅色的 `SC-Viewer` 標題文字仍與標題列重複。現在整段
-`h1.app-title` 一併移除，Header 左側只留「目錄狀態／漫畫數量」與更換目錄按鈕，
-品牌識別完全交給自繪標題列。
+將使用者初始開啟應用程式（尚未選擇漫畫目錄）時顯示的標題 `empty.title`（原「尚未選擇漫畫目錄」）升級為依語言獨立設計的趣味多句文案，每次啟動或切換語言時隨機呈現：
+
+- **繁體中文（`zh-TW`）**：5 句（含「你的學習資料呢？」、「阿偉你又在玩電動喔，休息一下吧，去看個本子好不好？」、「你本子借我看一下，我請你吃統一布丁」、「幫我撐十秒，順便去選個漫畫資料夾」、「颱風就是要看本子啊」）
+- **簡體中文（`zh-CN`）**：5 句（含「这里只有滚木」、「已购买，小孩爱看」、「你这本子保熟吗？」、「此处应有本」、「V我50个G看看实力」）
+- **英文（`en`）**：5 句（含 `"It's as empty as the Void."`、`"No sauce? My pasta is dry."`、`"It's dangerous to go alone! Pick a folder."`、`"Zero manga found. Literally unreadable."`、`"Pick the folder, Shinji."`）
 
 ### 技術決策
 
-- **Header 回歸工具列本分**：左側只剩 `#header-count` 狀態文字與 `📁` 按鈕，視覺第一落點
-  回到搜尋框，而不是重複的品牌名
-- **連帶刪除死 CSS**：`.app-title` 主規則與 `max-width: 768px` 的縮放規則一併移除，
-  全專案已無 `app-title` 引用（以 `grep` 確認）
-- **瀏覽器模式**：直接開 `localhost:8765` 時標題列是隱藏的，頁面上不會再出現任何
-  `SC-Viewer` 字樣，只剩 favicon 與 `<title>`
+- **通用陣列隨機翻譯機制（`frontend/js/i18n.js`）**：於 `I18n` 新增 `_resolveEntry(raw, randomFn)`，讓語言包 JSON 原生支援「字串陣列」條目並在 `t()`／`applyToDOM()` 時隨機挑選一項；同時為 `/lang/*.json` 加上版本查詢參數（`LANG_ASSET_VERSION`）避免桌面 WebView2 讀到舊快取
+- **排版與重置復原**：`.empty-state h2` 補上 `max-width: 680px` 與 `line-height: 1.45` 讓較長趣味句在窄視窗自然換行；`handleAppResetComplete()` 同步確保選擇目錄按鈕顯示與空狀態標題重新套用
+
+### 驗證
+
+- `node --check`（`i18n.js` / `app.js`）通過
+- Node.js 自動化驗證（三語 JSON 結構與 15 句文案逐字核對、陣列隨機抽取、邊界防禦與語言切換 DOM 更新）全部通過
+- `python -m pytest tests/ -q` 全部 **119 passed**
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `frontend/index.html` | 移除 `h1.app-title`；CSS 版本 `1.8 → 1.9` |
-| `frontend/css/style.css` | 刪除 `.app-title` 與其響應式規則 |
-| `docs/01-overview.md`、`agent.md` | 版本 → v0.7.9 |
-
-### 相關文檔
-
-- [前端架構](06-frontend.md) — 自繪標題列與 Header 的層級
+| `frontend/lang/zh-TW.json`、`zh-CN.json`、`en.json` | 將 `empty.title` 改為各 5 句三語趣味隨機文案陣列 |
+| `frontend/js/i18n.js` | 新增 `_resolveEntry()` 支援陣列型翻譯條目隨機挑選與語言檔版本參數 |
+| `frontend/css/style.css` | `.empty-state h2` 補上 `max-width: 680px` 與 `line-height: 1.45` |
+| `frontend/js/app.js` | `handleAppResetComplete()` 確保重置回歡迎畫面時顯示選資料夾鈕並刷新 i18n |
+| `frontend/index.html` | 升版 `style.css`、`i18n.js`、`app.js` 靜態資源版本參數 |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 更新國際化文檔、版本號並封存 v0.7.17 |
 
 ---
 
-## v0.7.8-alpha — 移除了 Header 的大 logo
+## v0.7.26-alpha — 強化長條式閱讀縮放控制（工具列按鈕、Ctrl/觸控板縮放與精準錨點修正）
 
-**日期**：2026-10-27
+**日期**：2026-12-21
 
 ### 功能說明
 
-自繪標題列（v0.7.7）左側已有專案 logo，Header 再放一顆 28px 的大 logo 顯得重複，
-因此移除 `#app-header` 內的 `.app-logo`，只保留 `SC-Viewer` 標題文字；不再使用的
-`.app-logo` CSS 規則一併刪除。
+全面升級長條式閱讀（並同步惠及翻頁式）的縮放互動與穩定性，解決原先缺乏直覺操作入口與縮放位移 Bug 的問題：
+
+- **頂部工具列常駐縮放控制組（`#reader-zoom-controls`）**：於閱讀器頂欄新增 `[ − ] [ 100% ] [ + ]` 控制膠囊（取代原本隱藏的百分比徽章），長條模式支援 **30%～500%** 自由縮放、點擊百分比即可一鍵重設回 100%，達上下限自動停用按鈕
+- **完整手勢與鍵盤支援**：
+  - 長條模式新增 **`Ctrl + 滾輪`**（與 `Cmd + 滾輪`）及筆電**觸控板雙指捏合（pinch-to-zoom）**連續平滑縮放，同時向下相容既有 `Alt + 滾輪`；於整個 `#reader` 層攔截 `Ctrl/Cmd + 滾輪` 防止桌面 WebView2 誤縮放整頁 UI
+  - 閱讀器開啟時新增鍵盤 **`+` / `=` 放大、`-` / `_` 縮小、`0` 重設為 100%**（含 `Ctrl`/`Cmd` 組合與小鍵盤）
+- **修正長條縮放核心 Bug 與效能**：
+  - 改以 CSS 變數 `--scroll-zoom-width` 與 `.is-zoomed-in`（`width: max-content`）控制全頁寬度，縮放為 **O(1)** DOM 更新且延遲載入的新頁面自動繼承當前倍率
+  - **修復重設回 100% 時被彈回第 1 頁頂端**的問題（原實作強制 `scrollTop = 0`），現在所有縮放與雙擊重設皆按比例保留目前閱讀位置
+  - **修復跨 100% 縮放的水平偏移錯誤**，精準換算 `≤ 100%` 置中與 `> 100%` 靠左的水平基準點
+  - 視窗大小改變（`resize`）時以 rAF 節流同步重算縮放寬度並維持當前頁位；`.reader-viewport.scroll-mode` 加入 `scrollbar-gutter: stable` 避免垂直捲軸顯隱造成寬度跳動
 
 ### 技術決策
 
-- **只拿掉圖、保留字**：標題列的 `SC-Viewer` 是 0.75rem 次要色（品牌列），Header 的是
-  1.4rem 主色（內容區標題），視覺層級不同，不視為重複
-- **瀏覽器模式會完全沒有 logo**：直接開 `localhost:8765` 時標題列是隱藏的，只剩 favicon。
-  桌面模式則由標題列 logo、視窗圖示（`logo/sclogo.ico`）與 exe 圖示呈現品牌
+- **獨立縮放模組（AGENTS.md J1 / J3 / J5 / G1）**：新建 `frontend/js/reader-zoom.js`（IIFE，`window.ReaderZoom`）承擔長條寬度計算、錨點數學公式、觸控板捏合識別、resize 重算與控制列同步，並以純函式設計支援 Node.js 直接驗證
+- **三語同步**：於 `zh-TW.json`、`zh-CN.json`、`en.json` 補齊縮放按鈕與操作提示翻譯鍵
+
+### 驗證
+
+- `node --check`（`reader-zoom.js` / `app.js`）通過
+- Node.js 自動化單元測試（三語鍵值、倍率夾取／步進、滑鼠滾輪 vs 觸控板捏合、跨 100% 水平錨點、重設回 100% 保留垂直頁位、CSS 變數／resize 重算與控制列狀態同步）全部通過
+- `python -m pytest tests/ -q` 全部 **119 passed**
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `frontend/index.html` | 移除 `.app-logo` img；CSS 版本 `1.7 → 1.8` |
-| `frontend/css/style.css` | 刪除 `.app-logo` 規則 |
-| `docs/01-overview.md` | 版本 → v0.7.8；`index.html` 說明改為「自繪標題列…」 |
-| `agent.md` | 版本 → v0.7.8 |
-
-### 相關文檔
-
-- [前端架構](06-frontend.md) — 自繪標題列與 Header 的層級
+| `frontend/js/reader-zoom.js` | **新增**；獨立閱讀器縮放與長條佈局控制模組（`window.ReaderZoom`） |
+| `frontend/index.html` | 閱讀器頂欄新增 `#reader-zoom-controls`（`−` / `100%` / `+`），引入 `reader-zoom.js` 並升版靜態資源參數 |
+| `frontend/css/style.css` | 新增縮放控制膠囊樣式；長條模式改用 `--scroll-zoom-width`、`.is-zoomed-in` 與 `scrollbar-gutter: stable` |
+| `frontend/js/app.js` | 接入 `ReaderZoom`，整合 `Ctrl/Cmd/Alt + 滾輪`、鍵盤 `+/- /0`、工具列按鈕、雙擊原地重設與視窗 resize 同步 |
+| `frontend/lang/zh-TW.json`、`zh-CN.json`、`en.json` | 補齊 `reader.zoom_*` 翻譯鍵 |
+| `docs/06-frontend.md`、`docs/07-reader.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新文檔、版本號並封存 v0.7.16 |
 
 ---
 
-## v0.7.7-alpha — 新增了自繪標題列，隱藏 Windows 原生標題列
+## v0.7.25-alpha — 消除閱讀器翻頁／捲動短暫閃出「載入中」並加入雙模式預載
 
-**日期**：2026-10-27
+**日期**：2026-12-20
 
 ### 功能說明
 
-Windows 的原生標題列外觀與這個封面牆應用不搭，現在改為無邊框視窗 + 自繪標題列：
+修復閱讀中（不論翻頁式或長條式）只要翻動就會短暫閃出載入提示／佔位畫面的體驗問題，同步消除封面牆與詳情頁快取命中時的短暫載入閃爍：
 
-- **原生標題列消失**：`create_window(frameless=True)`，不再有系統標題列與邊框
-- **自繪標題列（32px）**：左側專案 logo + `SC-Viewer`，右側最小化／最大化（還原）／關閉；
-  配色沿用主題變數（6 種主題自動跟隨），關閉鈕 hover 為 Windows 慣例的紅色
-- **拖曳**：標題列左側為 `.pywebview-drag-region`，視窗其他區域不受影響（`easy_drag=False`）；
-  雙擊標題列切換最大化
-- **開場即貼齊工作區**：等同最大化，但不會蓋住工作列
-- **瀏覽器模式不受影響**：直接開 `localhost:8765` 測試時沒有 `window.pywebview`，
-  整條標題列維持 `hidden`，由瀏覽器自己的外框負責
+- **延遲顯示載入覆蓋層（`loading.js`）**：為 `showReader`、`showGrid`、`showLightbox`、`showPreview` 引入 **180ms 延遲顯示門檻（`DEFAULT_DELAY_MS`）**。本機檔案或快取命中在 180ms 內完成時直接取消計時器、完全不閃出覆蓋層與 120ms 退場動畫；真正耗時的載入（如 NAS、大圖、PDF 即時渲染）才會平滑顯示載入提示（`showRestore` 維持立即顯示）
+- **翻頁模式無閃爍切換＋相鄰頁預載（`reader-preloader.js`）**：
+  - 改採離屏 `Image` + `decode()` 解碼完成後再原子切換 `#reader-image`，並以請求序號隔離快速連翻競態；切換前舊頁保持穩定不閃黑，首次開啟或關閉以 `removeAttribute("src")` 與 `visibility` 避開破圖閃爍
+  - 每頁載入完成後於背景自動預載相鄰頁（`+1 / +2 / -1 / +3`）並以 12 筆 LRU 快取維持解碼結果，正常閱讀翻頁達成零延遲秒切
+- **長條模式大邊界前瞻預讀＋延遲佔位提示**：
+  - `IntersectionObserver` 預載邊界由固定 `800px` 升級為動態 `Math.max(2800, 3 × viewportHeight) px 0px`，初始立即載入由 5 頁增至 6 頁，並於捲動時主動前瞻預讀當前頁前 6 頁／後 1 頁
+  - 單頁佔位圖示（`.reader-strip-placeholder`）改為預設透明，載入超過 **220ms** 或失敗時才淡入顯示，消除翻動時的佔位閃爍；圖片就緒後以 `.loaded` 覆寫 `aspect-ratio: auto`，橫向跨頁不再留白
+  - 切換至長條模式或關閉閱讀器時立即取消進行中翻頁請求與佔位計時器，杜絕覆蓋層殘留
 
 ### 技術決策
 
-- **不用 `maximized=True`**：實測無邊框表單最大化後視窗矩形變成 `(0,0,2880,1800)`，
-  連工作列一起蓋住（工作區只到 1736），且最大化狀態下 `pywebviewMoveWindow` 拖曳失效。
-  改由 `WindowControls` 以工作區矩形 `move + resize` 模擬，狀態自己記。
-- **內容區落差補償**：Windows 建立無邊框視窗時，內容區比要求尺寸小約 13×36 CSS px（200% DPI），
-  造成「貼齊」仍留一圈縫。前端載入後回報 `innerWidth / innerHeight`，`viewport_ready()`
-  量出差距補在後續 `resize()` 上並重貼一次；量到 >200px 視為時機不對則忽略。
-- **工作區座標用邏輯像素**：`SPI_GETWORKAREA` 回傳物理像素，除以 `GetDpiForSystem()/96`；
-  每次最大化則由前端傳 `screen.avail*`（CSS 像素），多螢幕也正確。
-- **js_api 只暴露公開方法**：`WindowControls` 以底線開頭的成員不會被 pywebview 暴露，
-  對外只有 `minimize` / `toggle_maximize` / `close_window` / `is_maximized` / `viewport_ready`。
-- **遵循 J1**：標題列邏輯獨立為 `frontend/js/titlebar.js`（IIFE + `window.TitleBar`），
-  不塞進 `app.js`；按鈕提示走 i18n（`titlebar.*`，三語 193 keys）。
-- **驗證方式**：以 `evaluate_js()` 模擬點擊三顆按鈕，確認 JS → pywebview → WinForms 整條鏈
-  （最小化 `IsIconic`、還原、再次最大化貼齊、關閉後視窗消失）與視窗矩形皆正確。
+- **獨立預載模組（AGENTS.md J1 / J3 / J5 / G1）**：新建 `frontend/js/reader-preloader.js`（IIFE，`window.ReaderPreloader`）承擔翻頁離屏解碼、LRU 快取與長條前瞻／計時器生命週期管理，避免繼續堆疊 `app.js`
+- **零全域變數與完整資源釋放**：`loading.js` 以 `WeakMap` 追蹤待顯示計時器；`reader-preloader.js` 集中追蹤長條佔位計時器並於重建／切換模式／關閉閱讀器時全數清除
+
+### 驗證
+
+- `node --check`（`loading.js` / `reader-preloader.js` / `app.js`）全部通過
+- Node.js 模組行為測試（5 項情境：快圖零閃爍、慢圖 180ms 顯示、連翻競態隔離、LRU 快取秒命中＋預載、長條延遲佔位與計時器釋放）全部通過
+- `python -m pytest tests/ -q` 全部 **119 passed**
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `run.py` | 新增 `_get_primary_work_area()` 與 `WindowControls`；`create_window` 改為 `frameless=True` + `js_api` + 工作區矩形；`easy_drag=False` |
-| `frontend/js/titlebar.js` | **新檔案** — 自繪標題列模組（拖曳區、三顆按鈕、狀態圖示、貼齊校正） |
-| `frontend/index.html` | 新增 `#custom-titlebar` 區塊（三顆按鈕的 SVG）、引入 `titlebar.js`、CSS 版本 `1.6 → 1.7` |
-| `frontend/css/style.css` | 新增 `.custom-titlebar` 系列樣式（`--titlebar-height`、hover、`has-titlebar` 時 `#app-header` 的 sticky 位移） |
-| `frontend/lang/*.json` | 三語新增 `titlebar.minimize` / `maximize` / `restore` / `close`（189 → 193 keys） |
-| `docs/08-run-entry.md` | 啟動流程更新；新增「無邊框視窗與自繪標題列」（工作區、落差補償、js_api 表、已知限制） |
-| `docs/06-frontend.md` | 新增 titlebar.js 模組章節（版面、狀態、校正、生命週期） |
-| `docs/09-pitfalls.md` | 新增陷阱 21（無邊框視窗最大化與內容區落差） |
-| `docs/01-overview.md`、`agent.md` | 版本 → v0.7.7、架構圖補 `titlebar.js`、檔案清單更新 |
-| `AGENTS.md` | 架構備忘補無邊框視窗；新增陷阱 8；JS 檔數 6 → 7 |
-
-### 相關文檔
-
-- [桌面進入點](08-run-entry.md) — 無邊框視窗與 `WindowControls`
-- [前端架構](06-frontend.md) — titlebar.js
-- [已知陷阱](09-pitfalls.md) — 陷阱 21
+| `frontend/js/loading.js` | 新增 180ms 延遲顯示門檻（`DEFAULT_DELAY_MS`）、`WeakMap` 計時器取消與 `instant` 立即收合參數 |
+| `frontend/js/reader-preloader.js` | **新增**；翻頁離屏解碼＋LRU 相鄰預載、長條動態預載邊界／前瞻預讀與 220ms 延遲佔位管理 |
+| `frontend/js/app.js` | 接入 `ReaderPreloader`，修正 `loadReaderPage`、`buildScrollStrip`、`updateScrollIndicator`、`applyReaderMode`、`closeReader` 與 `openLightbox` 載入流程 |
+| `frontend/css/style.css` | 長條佔位預設透明，`.is-loading-slow` / `.is-error` 淡入、`.loaded` 重設 `aspect-ratio: auto` |
+| `frontend/index.html` | 引入 `reader-preloader.js`、移除 `#reader-image` 空 `src` 並升版靜態資源參數 |
+| `docs/06-frontend.md`、`docs/07-reader.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新前端與閱讀器文檔、版本號並封存 v0.7.15 |
 
 ---
 
-## v0.7.6-alpha — 修復了三項長期技術債：縮圖一致性、儲存失敗感知、Observer 洩漏
+## v0.7.24-alpha — P1 大庫與啟動效能優化（頁面縮圖 LRU 持久化、多核單次 scandir 掃描、整合快速恢復輪詢）
 
-**日期**：2026-10-27
+**日期**：2026-12-20
 
 ### 功能說明
 
-把 `agent.md` 中列為「現有 Bug／現有問題」的三條規範落實在程式碼裡：
+針對百部以上資料夾漫畫庫的冷掃描速度、重開後二次預覽秒開以及啟動恢復空等進行全面 P1 優化：
 
-1. **縮圖四條路徑統一（P2）**：`generate()`／`generate_from_bytes()`／`generate_page_thumb()`／`generate_page_thumb_from_bytes()` 過去各自複製一份縮放邏輯，其中 `generate_from_bytes()` 對寬度 ≤ 400px 的圖片用 `img.thumbnail()` 塞進 400×400 方框 —— 同一張 300×900 的細長封面，放在資料夾會得到 300×900、放在壓縮檔卻變成 133×400。現在全部走 `_process_and_save()`：模式轉換 → 僅在寬度超出時等比例縮小 → JPEG 落盤。
-2. **儲存失敗不再靜默（P3）**：`settings`／`bookmarks`／`covers` 的 `save()` 改為回傳 boolean，寫入失敗時回滾記憶體狀態。API 端點（`PUT /api/settings`、`POST /api/bookmark/{id}`、三個封面端點）失敗回 500 並附中文原因；`/api/select-folder` 額外回傳 `settings_saved` 旗標；刪除／重新命名的關聯資料遷移僅記錄警告，不讓主操作失敗。
-3. **長條閱讀 Observer 生命週期（J3）**：`buildScrollStrip()` 每次重建都建立新的 `IntersectionObserver` 而不斷開舊的，反覆切換閱讀模式會持續累積。改為模組層級 `stripObserver`，重建前與 `closeReader()` 時都 `disconnect()`。
+- **頁面縮圖 LRU 持久化＋來源過期驗證（P1-1）**：
+  - 啟動不再全數清空 `.thumb_cache/page_thumbs/`，改以高／低水位（200 MB → 150 MB）執行單次 `os.scandir()` LRU 淘汰並順手清掉異常殘留 `.tmp`
+  - 每次命中頁面縮圖皆以來源 `mtime`（ZIP/PDF 比對檔案本身；資料夾同時取資料夾與圖片兩者較新時間）驗證新鮮度，外部換檔／刪頁自動重算，並以 24 小時節流 `os.utime()` 避開 Windows NTFS 預設關閉 `atime` 的限制
+- **百部漫畫冷掃描多核提速（P1-2）**：
+  - 合併 `_find_cover()` 與 `_count_images()` 為單次 `os.scandir()` 的 `_inspect_folder_images()`，每部資料夾漫畫從 9 次目錄列舉（1 次 scandir + 8 次 glob）降至 **1 次**
+  - `MangaScanner` 改採 Map-Reduce 多執行緒架構（`SCAN_MAX_WORKERS = min(4, cpu_count)`）：Worker 僅做純 I/O 與封面縮圖，主執行緒依原順序提交 `_manga_list` 與自動標籤，兼顧 SSD 提速、HDD/NAS 防磁頭抖動、順序確定與零鎖競爭
+  - `TagManager` 新增 `batch_ensure_auto_definition()` 與帶 P3 失敗回滾的 `save_definitions()`，首次掃描大量 `[標籤]` 時 `tag_definitions.json` 從寫入上百次降為**僅寫入 1 次**
+- **啟動恢復輪詢整合與提速（P1-3）**：
+  - `ScanProgress` 改用串列 `setTimeout`（取代 `setInterval`）並支援自訂 `pollIntervalMs` 與 `onIdle` 回呼
+  - `app.js` 將 `RESTORE_POLL_INTERVAL_MS` 由 1500ms 縮短為 **250ms**，且與 `ScanProgress` 整併為單一輪詢器，消除雙輪詢重複請求與潛在重疊
 
-### 技術決策
+### 驗證
 
-- **封面寫入改為「先寫暫存檔、存檔成功再 `os.replace`」**：原本 `shutil.copy2` 直接覆蓋正式檔名，若隨後的對應表寫入失敗，使用者原有封面已被新圖取代且無法復原
-- **`remove_cover()` 改為「先改對應表、成功才刪檔」**：反向操作在寫入失敗時會留下「記錄還在、檔案已消失」的不一致狀態
-- **`toggle()` 以 `None` 表示失敗**：它必須回傳切換後的狀態，用 `False` 會與「已取消書籤」混淆
-- **根目錄設定寫入失敗不阻斷掃描**：`/api/select-folder` 的主要產物是漫畫清單，`root_folder` 沒存到只是下次啟動不會自動恢復，故以旗標回報而非 500
-- **以 monkeypatch 模擬磁碟滿**：新增 20 個迴歸測試鎖住「回傳 False／None + 狀態回滾」，不需要真的把磁碟寫滿
-
-### Bug 修復
-
-- 縮圖：細長封面在壓縮檔與資料夾中尺寸不一致（見上）
-- 封面：設定封面時若對應表寫入失敗，舊封面圖已被覆蓋而無法還原
-- 封面：`remove_cover()` 未收錄該 ID 時改為幂等回傳 `True`，刪除漫畫時不再產生無謂警告
-- 前端：長條閱讀模式反覆切換會累積未釋放的 `IntersectionObserver`
+- `python -m py_compile`（`thumbnail.py` / `tags.py` / `scanner.py` / `main.py`）與 `node --check`（`scan-progress.js` / `app.js`）全部通過
+- `python -m pytest tests/ -q` 全部 **119 passed**（含新增 `tests/test_perf_p1.py` 6 個 LRU、mtime 過期重算、無 glob 單次 scandir、多執行緒掃描確定順序／單次寫盤與批次標籤回滾測試）
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `backend/thumbnail.py` | 新增 `_to_rgb()`／`_resize_to_width()`／`_process_and_save()`，四條路徑改為共用 |
-| `backend/settings.py` | `save()`／`set()`／`set_bulk()` 回傳 bool |
-| `backend/bookmarks.py` | `save()`／`add()`／`remove()` 回傳 bool 並回滾；`toggle()` 回傳 `bool \| None` |
-| `backend/covers.py` | `save()` 回傳 bool；`set_cover()` 暫存檔 + `os.replace`、失敗回滾並回傳 `None`；`remove_cover()` 先改表後刪檔 |
-| `backend/main.py` | 端點檢查回傳值並回 500；`_apply_custom_cover` 重拋 `HTTPException`；select-folder 回傳 `settings_saved`；刪除／改名遷移改為記錄警告 |
-| `frontend/js/app.js` | 模組層級 `stripObserver`；`buildScrollStrip()`／`closeReader()` 皆 disconnect |
-| `tests/test_thumbnail_consistency.py` | **新檔案** — 8 個縮圖一致性測試 |
-| `tests/test_managers_save.py` | **新檔案** — 12 個儲存失敗／回滾測試 |
-| `agent.md` | P2／P3／J3 改為「已於 v0.7.6 修復」並補上呼叫方規範；架構圖補齊新模組；版本 → v0.7.6 |
-| `AGENTS.md` | 陷阱 6／7 改為現行規則；測試清單 6 檔 81 個 |
-| `docs/01-overview.md` | 版本、測試清單（61 → 81）、架構圖同步 |
-| `docs/02`、`04`、`05`、`06` | API 500 行為與 `settings_saved`、共用縮圖管線、`save()` 契約與回滾流程、`stripObserver` 生命週期 |
-| `icon/arrow-big-right.svg` | **移除** — 全專案無引用 |
-
-### 相關文檔
-
-- [縮圖與快取](04-thumbnail.md) — 共用管線與縮放規則
-- [資料管理器](05-data-managers.md) — `save()` 契約、回滾與 API 對應
-- [前端架構](06-frontend.md) — Observer 生命週期管理
+| `backend/thumbnail.py` | 新增 `PAGE_THUMB_CACHE_MAX_BYTES` / `TARGET_BYTES` / `TOUCH_INTERVAL_SEC`、`is_page_thumb_fresh()`、`touch_page_thumb()`、`prune_page_thumbs()` |
+| `backend/main.py` | `_clean_page_thumbs_cache()` 改呼叫 LRU 淘汰；`get_manga_page_thumb()` 補齊來源 `mtime` 驗證與節流觸摸 |
+| `backend/tags.py` | 新增 `batch_ensure_auto_definition()` 與具 P3 回滾的 `save_definitions()` |
+| `backend/scanner.py` | 新增單次 scandir `_inspect_folder_images()`、Map-Reduce `_prepare_*_item()` / `_commit_prepared_item()` / `_run_scan_tasks()` 與批次落盤 `tag_definitions.json` |
+| `frontend/js/scan-progress.js`、`frontend/js/app.js`、`frontend/index.html` | 串列 `setTimeout`、`pollIntervalMs`/`onIdle` 整併單一輪詢，恢復間隔縮短至 250ms，升版靜態資源參數 |
+| `tests/test_perf_p1.py` | **新增**；6 個 P1 單元與整合測試 |
+| `docs/03-scanner.md`、`docs/04-thumbnail.md`、`docs/10-config.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新掃描器、縮圖 LRU、快取文檔與版本歷史，封存 v0.7.14 |
 
 ---
 
-## v0.7.5-alpha — 補齊了版控忽略規則並同步了文件版本
+## v0.7.23-alpha — P0 後端預覽效能優化（多核並行縮圖、頁面清單快取、Pillow 與 PDF 管線加速）
 
-**日期**：2026-10-27
+**日期**：2026-12-20
 
 ### 功能說明
 
-收尾 v0.5.5 ~ v0.7.4 累積的未提交成果，修正三處會造成實際風險或誤導的落差：
+解決進入漫畫詳情頁載入前 21 頁預覽縮圖耗時 3～5 秒的後端效能瓶頸（實測 21 頁 2000×2800 高解析度 ZIP 預覽由 **3.71s → 0.57s，提速約 6.5 倍**）：
 
-- **執行期資料不再可能誤入版控**：`user_config/` 過去在 `.gitignore` 中逐檔列舉，漏了 v0.7.0 新增的 `scan_cache.json`（內含使用者漫畫庫的絕對路徑），一次 `git add -A` 即洩漏。改為整個目錄忽略，日後新增任何 JSON 都自動涵蓋
-- **Nuitka 編譯失敗報告不進版控**：`nuitka-crash-report.xml` 為編譯失敗時留在工作目錄的診斷檔（含建置環境路徑），已加入 `.gitignore`
-- **桌面進入點輸出統一走 `_safe_print()`**：`run.py` 原有 6 處（含本批新增 1 處）裸 `print()`，與規範第 1 條牴觸；訊息含中文路徑與全形符號，cp950 終端機下有 `UnicodeEncodeError` 風險，已全部替換
-- **文件版本號同步**：`agent.md`、`docs/01-overview.md` 停留在 v0.6.1；API 端點數、主題數、語言包 key 數、圖標數、測試檔案清單均為舊值，一併校正
+- **釋放多核並行**：將 `get_manga_page_thumb`、`get_thumbnail`、`get_manga_pages`、`get_manga_page`、`set_cover_from_page` 從 `async def` 改為同步 `def`，交由 FastAPI 執行緒池平行處理，不再阻塞單一 asyncio 事件迴圈
+- **新增頁面清單 LRU 快取（`backend/page_cache.py`）**：以 `(st_mtime_ns, st_size)` 指紋自動失效，快取資料夾 `os.scandir()` 結果、壓縮檔 `natsort` 清單與 PDF 頁數，消除預覽 21 頁時重複掃目錄／重複開關壓縮檔與 `natsort`；僅快取純中繼資料、不常駐檔案句柄（避免 Windows 檔案鎖定）
+- **Pillow 與 PDF 縮圖管線加速**：
+  - 超大 JPEG（原寬 ≥ 4× 目標寬度）啟用 `img.draft("RGB", ...)` 以 ≥ 2× 目標寬度降採樣解碼，保持 P2 輸出尺寸 100% 一致
+  - `Image.LANCZOS` 搭配 `reducing_gap=2.0` 兩段式縮放，兼顧速度與漫畫網點防摩爾紋
+  - 200px 臨時頁面縮圖關閉 JPEG `optimize=True`（永久封面縮圖維持 `True`）
+  - PDF 頁面縮圖經 `render_pdf_page_thumb_pil()` 直接傳 `PIL.Image` 轉存 JPEG，跳過無謂的 PNG 編解碼
+- **完整併發防護**：`_process_and_save()` 改為同目錄 `.tmp` + `os.replace()` 原子落盤；`ThumbnailManager` 新增單鍵鎖 `acquire_cache_lock()`（防同縮圖重複生成）與 `worker_slot()` 併發上限節流；`backend/pdf.py` 以 `_PDF_LOCK` 序列化非執行緒安全的 PDFium 呼叫
 
 ### 技術決策
 
-- `.gitignore` 以目錄為單位忽略 `user_config/`，而非繼續逐檔列舉 — 逐檔列舉的失效模式已經實際發生一次，且新增設定檔時沒有任何機制提醒補登
-- `run.py` 的 `_safe_print` 由 `backend.utils` 匯入，與後端模組共用同一實作（不複製貼上）
-- 版本號以 changelog 最新條目為單一真相來源；文件中的計數以實測值為準（`pytest --collect-only`、`grep -c '@app\\.'`、`json` 葉節點計數）
+- **遵守 AGENTS.md G1 / P1 / P2**：頁面快取封裝於獨立模組 `backend/page_cache.py`（`PageListCache`），不新增 `main.py` 裸狀態變數；新增 `generate_page_thumb_from_pil()` 仍走共用 `_process_and_save()` 管線
+- **快取主動失效**：於 `select_folder`、`rescan`、`reset_app` 清空 `page_cache_mgr`，於 `delete_manga`、`rename_manga` 精準失效對應路徑
+
+### 驗證
+
+- `python -m py_compile backend/thumbnail.py backend/pdf.py backend/page_cache.py backend/main.py` 通過
+- `python -m pytest tests/ -v` 全部 **113 passed**（含新增 `tests/test_preview_perf_p0.py` 8 個快取、P2 尺寸、原子寫入、singleflight 與 21 頁併發整合測試）
+- 21 頁 2000×2800 擬真雜訊 JPEG ZIP 實測：舊流程 3708.5 ms → P0 571.2 ms（**6.49× 加速**）
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `.gitignore` | `user_config/` 改為整目錄忽略（原本逐檔列舉，漏 `scan_cache.json`）；新增 `nuitka-crash-report.xml` |
-| `run.py` | 7 處 `print()` 改為 `_safe_print()`，新增 `backend.utils` 匯入 |
-| `agent.md` | 版本 v0.6.1 → v0.7.5、API 端點數 25+ → 32、changelog 連結範圍更新 |
-| `docs/01-overview.md` | 版本、API 端點數（17 → 32）、主題數（5 → 6）、語言包 key 數（179 → 189）、圖標數（16 → 31）、測試清單、新增模組列（`scan_cache.py`／`pdf.py`／`paths.py`／`build_nuitka.py`／`run.bat`／`scan_cache.json`／`sclogo.ico`） |
-| `docs/changelog.md` | v0.6.1 測試數 30 → 43（與同節表格一致）；新增本條目 |
-| `AGENTS.md` | 測試清單 2 檔 → 4 檔 61 個（實測 `test_scanner_incremental` 為 5 個，另補 `test_scan_cache` 10、`test_restore_paths` 3）；`user_config/` 說明改為整目錄忽略 |
-| `README.md` | 「五種主題」→「六種主題」（實際 6 個選項） |
-
-### 相關文檔
-
-- [已知陷阱](09-pitfalls.md) — `_safe_print` 規範與 cp950 風險
-- [設定檔與快取](10-config.md) — `user_config/` 內容與版控策略
+| `backend/page_cache.py` | **新增**；執行緒安全 LRU 頁面清單快取（`PageListCache`、`list_folder_images`、`list_archive_images`） |
+| `backend/thumbnail.py` | 新增 `acquire_cache_lock()`、`worker_slot()`、原子落盤、JPEG `draft()` 門檻保護、`reducing_gap=2.0`、頁面縮圖 `optimize=False` 與 `generate_page_thumb_from_pil()` |
+| `backend/pdf.py` | 加入 `_PDF_LOCK` 保護 PDFium 執行緒安全，抽取 `_render_pdf_pil()` 並新增 `render_pdf_page_thumb_pil()` |
+| `backend/main.py` | 媒體／縮圖端點改同步 `def`、接入 `page_cache_mgr` 與並行鎖護欄、清理重複查詢與未使用匯入 |
+| `tests/test_preview_perf_p0.py` | **新增**；8 個 P0 快取、尺寸一致性、原子寫入與 21 頁併發測試 |
+| `docs/02-backend-api.md`、`docs/04-thumbnail.md`、`docs/09-pitfalls.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新 API、縮圖管線、陷阱 27、版本歷史並封存 v0.7.13 |
 
 ---
 
-## v0.7.4-alpha — 視窗標題欄與工作欄套用了專案 logo
+## v0.7.22-alpha — 新增「稜鏡」主題（極克制清透水晶），取代「黑白漫畫」主題
 
-**日期**：2026-08-16
+**日期**：2026-12-20
 
 ### 功能說明
 
-執行中的應用程式視窗（標題欄左上角小圖示與工作欄大圖示）改為使用 `logo/sclogo.ico`，取代原先 pywebview 的預設圖示，與 exe 圖示、網頁 favicon 一致。
+以淺色光學材質風格的「**稜鏡 (`theme-prism`)**」取代原「黑白漫畫 (`theme-mono`)」，與深色系的「黑曜石 (`theme-obsidian`)」形成一明一暗的玻璃材質雙主題：
+
+- **極克制清透水晶視覺**：冰透珍珠白底（`#eef2f8`）搭配四向極淡環境光譜色散（青／紫／粉／薄荷 6%～9%），避免與彩色漫畫封面搶奪焦點
+- **高透水晶毛玻璃與微光切面**：頂部導覽列、篩選面板、已啟用篩選列、模態框、詳情頁、彈出／右鍵選單、浮動分頁與 Toast 採亮面毛玻璃與頂部純白內高光；導覽列底緣與對話框頂緣附 1px～1.5px 極淡光譜折射線
+- **封面卡片 hover 色散與掃光**：卡片維持不使用 `backdrop-filter`（確保捲動流暢），hover 時滑過一道極淡青／白／粉掃光並浮現 1.5px 光譜折射外環；`@media (prefers-reduced-motion: reduce)` 下自動停用掃光
+- **舊設定平滑回退**：既有 `user_config/settings.json` 若仍記錄 `"theme": "mono"`，啟動時由 `applyTheme()` 自動清理 `theme-mono` 並回退為預設 `dark` 寫回設定，不出現空白主題選項
 
 ### 技術決策
 
-- pywebview 6.x 的 `webview.create_window()` 無 `icon` 參數，但 `webview.start()` 支援 `icon`，會存入 `_state['icon']`；Windows 的 winforms 渲染器於建立視窗時讀取並設定 `Form.Icon`，同時涵蓋標題欄（ICON_SMALL）與工作欄（ICON_BIG）圖示
-- 路徑沿用 `PROJECT_ROOT / "logo" / "sclogo.ico"`（與靜態掛載同款解析），Nuitka 編譯後亦有效；檔案缺失時退回 `None` 不影響啟動
+- **零全域變數／集中主題清單（AGENTS.md G1 / J2）**：僅更新 `AVAILABLE_THEMES`、CSS 主題區塊、設定頁 `#theme-select` 與色塊按鈕以及三語 JSON 鍵（`settings.theme_mono` → `settings.theme_prism`），完全沿用既有 `UiShell.syncTheme()` 與 `applyTheme()` 機制
+- **沿用 `.card-cover-wrapper::after` 繪製折射外環**：hover 時改以 CSS `mask-composite: exclude` 呈現 1.5px 光譜環，不額外增加 DOM 節點
+
+### 驗證
+
+- `node --check frontend/js/app.js` 與 `python -m py_compile backend/settings.py` 通過
+- 三語 JSON 鍵值同步與 `index.html` `data-i18n` 交叉驗證 0 缺失
+- `python -m pytest tests/ -q` 全部 **105 passed**
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `run.py` | `webview.start()` 傳入 `icon=logo/sclogo.ico`（存在時） |
+| `frontend/css/style.css` | 移除 `theme-mono` 變數與高對比覆寫，新增 `theme-prism` 色票、「14. 稜鏡主題專屬特效」與 `prefers-reduced-motion` 規則 |
+| `frontend/index.html` | `#theme-select` 與 `#settings-theme-swatches` 以 `prism` 取代 `mono`，更新 `style.css` 與 `app.js` 版本參數為 `3.2` |
+| `frontend/js/app.js` | `AVAILABLE_THEMES` 以 `prism` 取代 `mono`，`applyTheme()` 補清殘留 `theme-mono` 類別 |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | `settings.theme_mono` → `settings.theme_prism`（稜鏡 / 棱镜 / Prism） |
+| `backend/settings.py`、`tests/test_app_reset.py`、`tests/test_managers_save.py` | 更新設定註解與測試主題範例字串為 `prism` |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md`、`README.md` | 同步更新主題文檔、版本號並封存 v0.7.12 |
 
 ---
 
-## v0.7.3-alpha — 改善了打包腳本的個人資料保護與可選依賴評估
+## v0.7.21-alpha — 掃描載入動畫改為「書架抽出」純 SVG＋CSS 動畫
 
-**日期**：2026-08-16
+**日期**：2026-12-19
 
 ### 功能說明
 
-打包流程（`build_nuitka.py`）重整，確保發布 ZIP 不含開發者個人資料，並補上歷次更新累積的打包缺口：
+將漫畫庫掃描與啟動恢復時的圓圈 `.spinner` 替換為更具漫畫／書架意象的「書架抽出（Bookshelf Pull）」純 SVG＋CSS 動畫：
 
-- **個人資料清理**：編譯成功後自動刪除產物內執行期產生的 `user_config/`（settings/bookmarks/tags/scan_cache）與 `.thumb_cache/`（封面、縮圖、頁面快取）。兩者皆由 exe 首次執行自動建立，若打包環境曾執行過 run.exe 測試會殘留個人設定（如 root_folder），直接壓 ZIP 即洩漏
-- **可選依賴條件式納入**：`rarfile` / `natsort` 依打包環境是否安裝動態決定是否打包（未安裝時印出警告，產物自動降級：不支援 RAR/CBR、退回基本排序）
-- **exe 圖示**：套用 `logo/sclogo.ico` 作為執行檔圖示（原本停留在註解）
+- **適用範圍**：涵蓋手動掃描／重新掃描（`#loading-indicator`）與背景啟動恢復（`#restore-indicator`）兩處掃描指示器；封面牆、閱讀器、燈箱與預覽縮圖等一般覆蓋層維持既有 `.spinner`
+- **六主題自適應**：SVG 線條採 `stroke: currentColor` 搭配 `var(--accent)`，深色／淺色／復古／午夜藍／黑曜石／黑白漫畫皆自動對應強調色
+- **無障礙支援**：掃描指示器補上 `role="status"`、裝飾性 SVG 設 `aria-hidden="true"`（沿用多語言狀態文字），並在 `@media (prefers-reduced-motion: reduce)` 下停用書本動畫
 
 ### 技術決策
 
-- 清理動作放在 `main()` 編譯成功後、發布訊息之前，故 `python build_nuitka.py` 一氣呵成即可發布，不依賴人工手動刪除
-- `rarfile`/`natsort` 在原始碼中皆為 try/except 保護的可選依賴（`_RARFILE_AVAILABLE` 模式），故以 `importlib.util.find_spec()` 偵測後條件式加入 `--include-package`，避免打包環境缺少時編譯失敗，也避免硬塞未安裝套件
-- `--include-data-dir=frontend=frontend` 整目錄複製，故歷次更新新增的 `next-episode.js` 等前端檔會自動納入，無需逐檔列出
+- **單一範本避免重複標記（AGENTS.md G5）**：於 `frontend/index.html` 定義單一 `<template id="book-loader-template">`，透過 `frontend/js/scan-progress.js` 的 `mountBookLoaders()` 冪等克隆至 `[data-book-loader]` 插槽（避開 SVG `<use>` 封閉 Shadow DOM 導致外部 CSS keyframes 失效的問題）
+
+### 驗證
+
+- `node --check frontend/js/scan-progress.js` 通過
+- `python -m pytest tests/ -q` 全部 **105 passed**
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `build_nuitka.py` | 新增 `clean_runtime_data()` / `check_optional_packages()`、編譯成功後清理個人資料目錄、rarfile/natsort 條件式打包、啟用 exe 圖示 |
+| `frontend/index.html` | 新增 `<template id="book-loader-template">`，將 `#restore-indicator` 與 `#loading-indicator` 內的 `.spinner` 改為 `[data-book-loader]` 插槽並更新靜態資源版本參數 |
+| `frontend/js/scan-progress.js` | 新增 `mountBookLoaders()` 冪等掛載書架抽出 SVG 範本 |
+| `frontend/css/style.css` | 新增 `.book-loader` / `.l-pull` / `@keyframes anim-pull` 樣式與 `prefers-reduced-motion` 規則 |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新前端文檔、版本歷史與封存 v0.7.11 |
 
 ---
 
-## v0.7.2-alpha — 新增了頁碼快速跳轉與精準進度顯示
+## v0.7.20-alpha — 新增介面內「從漫畫內頁挑選封面」功能，並修復更換封面對話框選擇器失效
 
-**日期**：2026-08-16
+**日期**：2026-12-19
 
 ### 功能說明
 
-在大量分頁或長篇漫畫中快速定位頁面：
+過去更換封面需彈出作業系統檔案對話框盲找圖片，且壓縮檔（ZIP/CBZ/RAR/CBR）與 PDF 無法直接從內頁挑選封面。本版讓使用者直接在前端 UI 視覺化挑頁設為封面，並同步修復 v0.7.19 更換封面無效的回歸問題：
 
-- **首頁分頁列**：「X / Y 頁（共 Z 部）」的 X 改為可輸入的頁碼框，輸入頁碼按 Enter（或失焦）即跳轉，超出範圍自動夾取
-- **翻頁式閱讀**：底部「X / Y」的 X 同樣可輸入跳轉（按 Enter 或失焦）
-- **長條式閱讀**：捲動時底部指示器改為顯示**精準**的目前頁碼（依各頁區塊位置計算，取代原先的比例估算），拖動捲動條時即時更新
+- **UI 內頁縮圖挑選器**：開啟「設定／更換封面」對話框時直接載入該漫畫的內頁縮圖網格（5×3 分頁），單擊選中並顯示頁碼提示、雙擊直接套用；同時支援資料夾、壓縮檔與 PDF
+- **保留外部圖片選項**：左下角保留「從本機選擇圖片」按鈕，想用電腦裡其他外部圖片時仍可走原本檔案選取流程
+- **即時刷新封面快取**：套用完成後為漫畫附加 `_coverRev` 時間戳避開瀏覽器快取，封面牆與詳情頁立即顯示新封面
+- **修復回歸**：修復 v0.7.19 移除 `.modal-icon` 後 `openCoverUploadModal()` 查詢 `null` 導致點擊更換封面無效的問題
 
 ### 技術決策
 
-- 頁碼框使用 `input[type=number]`（隱藏 spinner），Enter 提交後失焦觸發 `change` 統一走提交處理；輸入無效時回復為目前頁碼
-- 長條模式以 `.reader-strip-wrapper[data-page-index]` 的 `offsetTop` 比對捲動位置計算目前展示頁（+1px 容差處理壓線），不再依捲動比例換算
-- 閱讀器全域快捷鍵（←/→/Home/End）在頁碼輸入框聚焦時不觸發，保留原生游標移動行為
+- **後端共用提交與記憶體寫入（AGENTS.md P1 / P3）**：`CoverManager` 抽取 `_commit_cover_tmp()` 並新增 `set_cover_bytes()`（原子替換、失敗回滾並清理不同副檔名的舊自訂封面）；`main.py` 抽取 `_finalize_custom_cover()` 與 `_apply_custom_cover_bytes()`，新增 `POST /api/manga/{manga_id}/cover-from-page`（壓縮檔維持記憶體讀取不解壓）
+- **前端獨立模組（AGENTS.md J1 / J4 / J6）**：新建 `frontend/js/cover-picker.js`（IIFE、`window.CoverPicker`）管理內頁縮圖網格、分頁、選取狀態與請求序號防競態
+
+### 驗證
+
+- `python -m py_compile backend/covers.py backend/main.py` 與 `node --check`（`cover-picker.js` / `app.js`）通過
+- 三語 JSON 與所有 JS `getElementById` 交叉檢查 0 缺失
+- `python -m pytest tests/ -q` 全部 **105 passed**（含新增 `tests/test_cover_from_page.py` 2 個整合／回滾測試）
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `frontend/index.html` | 首頁分頁 X 與閱讀器頁碼計數改為可輸入 input |
-| `frontend/js/app.js` | `updatePagination()` / `updateReaderUI()` 改用 input；新增 `handlePageInputCommit()` / `handleReaderPageCommit()`；新增 `getScrollCurrentPageIndex()` 精準頁碼計算；快捷鍵輸入框聚焦防衛 |
-| `frontend/css/style.css` | 新增 `.page-current-input` / `.reader-page-input` 樣式（含隱藏 spinner） |
-| `frontend/lang/zh-TW.json` | 新增 `footer.page_jump_hint` |
-| `frontend/lang/zh-CN.json` | 同上 |
-| `frontend/lang/en.json` | 同上 |
-| `docs/07-reader.md` | 翻頁式導覽新增頁碼輸入、長條式進度指示器改為精準計算 |
-| `docs/06-frontend.md` | 分頁章節新增頁碼快速跳轉說明 |
+| `backend/covers.py` | 抽取 `_commit_cover_tmp()`、新增 `set_cover_bytes()` 並清理舊副檔名封面 |
+| `backend/main.py` | 抽取 `_finalize_custom_cover()` / `_apply_custom_cover_bytes()` / `_get_folder_image_list()`，新增 `POST /api/manga/{manga_id}/cover-from-page` |
+| `frontend/js/cover-picker.js` | 新增獨立內頁封面挑選模組（`window.CoverPicker`） |
+| `frontend/index.html`、`frontend/css/style.css`、`frontend/js/app.js` | 封面對話框整合內頁縮圖挑選與外部圖片並存、補齊 `_coverRev` 防快取與修復 `.modal-icon` 空參考 |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | 新增 `cover_picker.*` 三語翻譯鍵 |
+| `tests/test_cover_from_page.py` | 新增資料夾／壓縮檔內頁設封面與失敗回滾測試 |
+| `docs/02-backend-api.md`、`docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新 API、前端模組與版本歷史 |
 
 ---
 
-## v0.7.1-alpha — 改善了封面新增/更換的檔案選擇流程
+## v0.7.19-alpha — 前端版面與互動架構全面重構（單層融合頂欄、海報級封面牆、合併詳情頁、桌面緊湊對話框）
 
-**日期**：2026-08-16
+**日期**：2026-12-19
 
 ### 功能說明
 
-為漫畫新增或更換封面時，檔案對話框現在會直接開啟在該漫畫的資料夾（而非使用者預設位置）。無封面時選取圖片後立即套用並更新封面縮圖；更換封面時保留「預覽 → 確認」步驟，確認後才套用。
+繼 v0.7.18 完成配色與特效收斂後，本版從版面骨架與互動路徑著手消除拼裝感與多餘操作層級：
+
+- **單層融合式頂部導覽列**：桌面無邊框模式下將 `#custom-titlebar` 視窗三鍵與 `.pywebview-drag-region` 拖曳區整合進 `#app-header` 同一層（54px），消除雙層頂欄厚重感；右側改為無邊框 Ghost Icon，低頻維護工具（重新掃描、檢視日誌）收納進 `⋯` 更多選單；搜尋框整合清除鈕、`Ctrl F` 提示與篩選開關
+- **統一對齊基準線＋視圖微條（`#view-bar`）**：頂欄內層、展開的 A+ 篩選面板、已啟用篩選列、視圖微條與封面牆共用 `--container-max: 1640px`；封面牆上方新增視圖微條，提供美化**自訂排序選單**、升降冪按鈕與**三檔封面密度切換**（緊湊 148px / 標準 186px / 大封面 238px）
+- **海報級封面卡片**：移除厚重外盒，統一兩行標題高度讓每排對齊；格式角標移至封面左上角毛玻璃膠囊，右上角改為可一鍵切換收藏的毛玻璃書籤星號鈕（不吃亮色封面）；不加入多餘的 hover 播放按鈕
+- **合併 Lightbox 與 Preview → 單一雙欄漫畫詳情頁**：點擊封面卡片或隨機按鈕直接開啟統一詳情頁，整合閱讀模式、書籤、開啟資料夾、管理選單（更換封面／修改標題／刪除）、正式化標籤區（移除虛線預留框）、下一話推薦卡片與頁面縮圖總覽；原 `#lightbox` 精簡為純封面大圖賞析（僅在詳情頁點擊封面時開啟，`z-index: 1650`）
+- **統一線條圖示與桌面緊湊對話框**：分頁改為輕量浮動膠囊，全站分頁、閱讀器與關閉鈕改用 Lucide SVG（移除 `⏮ ◀ ▶ ⏭ ✕` 字元混搭）；設定／日誌／封面／改名／刪除／清快取／重置對話框全面改為左上標題＋右上關閉的緊湊桌面抬頭，設定頁主題改以六色色塊選擇器呈現
 
 ### 技術決策
 
-- HTML `<input type="file">` 無法設定初始目錄（瀏覽器安全限制），封面選擇流程改用後端 tkinter 原生對話框（與 `/api/select-folder` 相同模式）
-- 共用 `_ask_open_filename()` / `_manga_initialdir()`：以漫畫 `full_path` 作為 `initialdir`（壓縮檔/PDF 取其父目錄），對話框標題可經由 Query `title` 以 i18n 本地化
-- 將 `set_cover` 的套用邏輯抽出為共用 `_apply_custom_cover()`（格式/大小驗證 → CoverManager 儲存 → 縮圖重生成 → 更新中繼資料），`set-cover`、`pick-cover`、`apply-cover` 三端點共用
-- 無封面流程：`POST /api/pick-cover/{manga_id}` 選取即套用；更換封面流程：`POST /api/pick-cover-file/{manga_id}` 僅回傳路徑 + base64 預覽資料 → 前端預覽 → `POST /api/apply-cover/{manga_id}` 套用
-- 前端原生對話框不可用時（如 tkinter 缺失）退回原 HTML 檔案選擇流程
+- **獨立介面外殼模組（AGENTS.md J1 / J2 / J5 / G1）**：新建 `frontend/js/ui-shell.js`（IIFE，暴露 `window.UiShell`），集中管理頂欄更多選單、自訂排序選單、詳情管理選單、封面密度切換與設定頁主題色塊同步，避免繼續堆疊 `app.js`
+- **保留全部既有相容契約**：保留隱藏的 `#sort-select`、`#theme-select` 與所有 `filter-panel.js` / `tags.js` / `titlebar.js` / `logs.js` / `app-reset.js` / `motion.js` DOM 掛點；`next-episode.js` 改掛詳情頁 `#preview-next-episode` 推薦卡片並保留閱讀器底部橫幅
+- **ESC／右鍵優先順序同步調整**：純大圖 `#lightbox` 位於 `#manga-preview` 之上，按一次 ESC／右鍵先關大圖回到詳情頁，再按一次才關詳情頁；無開啟模態框時按 ESC 依序關閉 `UiShell` 彈出選單與篩選面板
+
+### 驗證
+
+- `node --check`（`ui-shell.js` / `next-episode.js` / `app.js`）全部通過
+- Python 腳本交叉比對三語 JSON 鍵值同步與所有 JS `getElementById`  literal ID 皆存在於 `index.html`（0 缺失）
+- `python -m pytest tests/ -q` 全部 103 個測試通過
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `backend/main.py` | 抽出 `_apply_custom_cover()` 共用邏輯與 `_ask_open_filename()` / `_manga_initialdir()` 對話框 helper、新增 `POST /api/pick-cover/{manga_id}`、`POST /api/pick-cover-file/{manga_id}`、`POST /api/apply-cover/{manga_id}` 端點 |
-| `frontend/js/app.js` | `triggerFileSelect()`：無封面走 pick-cover 直接套用、更換封面走 pick-cover-file + 預覽；`confirmCoverUpload()` 分流 apply-cover（路徑）與 set-cover（FormData）；抽出 `handleCoverApplySuccess()` 共用成功處理 |
-| `frontend/lang/zh-TW.json` | 更新 `modal.cover_add_desc`、新增 `modal.cover_pick_title` |
-| `frontend/lang/zh-CN.json` | 同上 |
-| `frontend/lang/en.json` | 同上 |
-| `docs/02-backend-api.md` | 新增 pick-cover / pick-cover-file / apply-cover 端點說明與 API 表格列 |
+| `frontend/js/ui-shell.js` | 新增獨立介面外殼模組（選單生命週期、封面密度、排序與主題色塊同步） |
+| `frontend/js/next-episode.js` | 詳情頁下一話改為 `#preview-next-episode` 推薦卡片並新增 `clearPreview()` |
+| `frontend/index.html` | 單層融合頂欄、視圖微條、統一雙欄詳情頁、純大圖燈箱、緊湊對話框與全 Lucide SVG |
+| `frontend/css/style.css` | 全面重構版面樣式與六大主題（含黑曜石與黑白漫畫高對比適配） |
+| `frontend/js/app.js` | 接入 `UiShell`、合併卡片點擊直達詳情頁、封面書籤一鍵切換、純大圖燈箱與優先順序調整 |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | 新增 10 組頂欄／視圖密度／詳情頁／設定分類三語翻譯鍵 |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 更新架構文檔、版本號與封存 v0.7.9 |
 
 ---
 
-## v0.7.0-alpha — 新增了掃描清單快取與啟動加速
+## v0.7.18-alpha — 重新調色全部主題、移除森林主題、新增「黑曜石效果」主題，並收斂封面牆的過度特效
 
-**日期**：2026-08-16
+**日期**：2026-12-19
 
 ### 功能說明
 
-解決 NAS/SMB 環境下「第二次啟動依然很慢」的問題。過去即使縮圖已快取，
-每次啟動仍會對整個漫畫庫執行完整重新掃描（每部漫畫約 10 次網路往返），
-400 部漫畫在 20ms RTT 下即約 80 秒。現在完整掃描結果會持久化到本機，
-第二次啟動僅需一次頂層列舉驗證，即可近乎即時恢復。
+前端畫面「土」的主因是預設配色沿用常見模板色票（深海軍藍 `#1a1a2e` ＋ 桃紅 `#e94560`）、hover 特效疊加過多、徽章彩虹化。本版只動視覺層（方案 A），不改版面結構：
 
-- **掃描清單快取（manifest）**：`user_config/scan_cache.json` 儲存漫畫中繼資料 + 頂層項目名稱
-- **快速恢復**：啟動時以單次 `os.scandir` 比對頂層名稱集合，一致即直接載入，跳過完整重掃
-- **增量掃描**：頂層有新增/刪除時不再全部重掃，只掃描新增的項目、剔除已刪除的項目，未變更的沿用快取（`scan_incremental()`）
-- **選擇資料夾同樣走三階段恢復**：切回舊庫時直接從快取恢復（秒開），無需完整重掃；`_restore_manga_list_for_root()` 為啟動與 select-folder 共用的三階段路徑（快取 → 增量 → 完整）
-- **縮圖惰性過期驗證**：封面 mtime 僅在縮圖被實際請求時比對，過期才重新生成
-- **掃描器單次列舉**：原本三次 `iterdir()` 收集頂層項目合併為一次 scandir（`collect_root_entries()`）
-- **自動標籤批次寫入**：`manga_tags.json` 從「每部漫畫寫一次」改為「整個掃描結束後一次」，且僅在有變更時寫入
-- 應用程式內重新命名/刪除漫畫會同步更新快取
-
-### 技術決策
-
-- 頂層名稱收集規則與掃描器共用 `collect_root_entries()`，避免過濾條件不一致造成每次啟動誤判為「已變更」
-- 頂層有增刪時自動走增量掃描（`scan_incremental()`），無需捨棄快取全部重掃；手動「重新掃描」仍為完整掃描
-- 外部直接修改資料夾內容（非頂層增刪）不被偵測，需手動「重新掃描」— 換取啟動速度的取捨
-- 漫畫中繼資料新增 `source_mtime` 欄位供惰性驗證使用
-
-### Bug 修復
-
-- **無封面卡片顯示 `_tt(...)` 字面文字**：`createMangaCard()` 的無封面佔位 HTML 在 i18n 批次替換時把 `_tt("card.click_add_cover", ...)` 誤嵌入 innerHTML 字串（陷阱 18 同類），導致無封面卡片顯示原始程式碼文字並因超長溢出被裁切、視覺歪斜。已改為字串拼接（`'+ _tt(...) +'`），Playwright 驗證文字恢復翻譯結果且無溢出（scrollWidth == clientWidth）
-
-### 修改檔案
-
-| 檔案 | 變更 |
-|------|------|
-| `backend/scan_cache.py` | **新檔案** — ScanCacheManager（讀寫/驗證/恢復/修剪） |
-| `backend/scanner.py` | `collect_root_entries()` 單次列舉、`source_mtime` 欄位、`_flush_auto_tags()` 批次寫入、`scan_incremental()` 增量掃描、`top_level_names` 屬性 |
-| `backend/tags.py` | 新增 `batch_set_manga_tags()` / `save_mappings()` |
-| `backend/main.py` | 啟動三階段恢復（快取 → 增量 → 完整）與 select-folder 共用 `_restore_manga_list_for_root()`、掃描後儲存 manifest、縮圖惰性過期驗證、rename/delete 同步快取 |
-| `frontend/js/app.js` | **Bug 修復** — 無封面卡片 `_tt()` 字面文字改為字串拼接 |
-| `tests/test_scan_cache.py` | **新檔案** — 10 個單元測試 |
-| `tests/test_scanner_incremental.py` | **新檔案** — 6 個增量掃描單元測試 |
-| `tests/test_restore_paths.py` | **新檔案** — 3 個三階段恢復路徑測試 |
-| `docs/03-scanner.md` | 掃描清單快取、批次寫入、掃描流程更新 |
-| `docs/10-config.md` | `scan_cache.json` 結構說明 |
-
-### 相關文檔
-
-- `docs/03-scanner.md` — 掃描清單快取機制與限制
-- `docs/10-config.md` — `scan_cache.json` 格式
-
----
-
-## v0.6.1-alpha — 新增了下一話推薦
-
-**日期**：2026-08-15
-
-### 功能說明
-
-在燈箱開啟漫畫資訊時，後端會依檔名解析系列與話數，從漫畫庫中找出
-「最可能為下一話」的項目；有明確推薦時燈箱會顯示「下一話」按鈕，
-點擊即可直接開啟該候選，適合追連載/續作的使用者。
-
-- 閱讀器**翻到最後一頁**時，底部也會浮現「下一話」推薦橫幅，點擊「開啟」直接進入候選（橫幅為初步呈現方式，後期可能改為其他提示形式；長條式為捲到底部時觸發，30px 容差）
-- 四階段管線：標題解析 → 精確系列匹配（N+1 優先）→ 模糊續作降級 → 評分
-- 支援阿拉伯/中文/全形/羅馬數字、`上/中/下`、`前編/後編`、合輯範圍（`1+2`、`1-3`、`Ⅰ-Ⅲ` 取最大值）
-- 副標題區塊（`~...~`，每話不同）不參與系列比對，不會阻斷序號匹配
-- 尾段格式詞（`全彩`、`フルカラー版` 等）與「+附加內容」（`＋聖女アフター特別収録`）剝離，不阻斷序號與系列比對
-- 方括號內順序關鍵字（`[前編]`、`【后編】`、`[第3話]`）保留為實質文字，其餘方括號（漢化組等）仍視為標籤剝離
-- 模糊降級路徑防護：候選序號未超前（`1~2 After → 2`）或候選已被當前標題涵蓋（後日談本 → 舊本）時拒絕，不誤推
-- 排除日期、年份、章節碼（`t27`、`第11回`）、日文漢字（「一宮」的「一」）等混淆數字
-- 找不到明確下一話時回傳 `null`（不誤推），評分低於 60 不推薦
+- **五個主題重新調色**：
+  - 深色（預設）：中性石墨灰 `#111113` ＋ 番茄紅 `#e5533a`，底色去除藍色偏，讓彩色封面成為主角
+  - 淺色：中性白 `#f7f7f8` ＋ 藍 `#3b5bdb`，邊框淡化
+  - 復古：米白紙 `#f3ede2` ＋ 赤陶 `#b5542c`，降低彩度
+  - 午夜藍：墨水藍 `#0b0f1a` ＋ 長春花藍 `#6878f0`，去除霓虹感
+  - 黑白漫畫：維持原樣
+- **移除森林主題**；舊設定檔中的 `forest` 會在載入時自動回退為 `dark` 並寫回設定
+- **新增「黑曜石效果」主題（`theme-obsidian`）**：近純黑底＋紫晶強調色，背景帶極淡的紫／青光暈；Header／Footer／篩選面板／模態框／預覽頁／右鍵選單／Toast 為霧面黑玻璃；卡片頂部有細高光，hover 時一道斜向反光掃過；主要按鈕為帶光澤的紫晶漸層
+- **收斂特效**：
+  - 封面卡片 hover 由「上浮 6px＋強調色邊框＋彩色光暈＋封面放大 1.08」改為「上浮 3px＋陰影加深」
+  - 所有主題的陰影改為中性黑，不再發出彩色光暈
+  - `.icon-btn` hover 不再放大、邊框改用次要文字色；`.btn-primary` hover 不再位移
+- **徽章去彩虹**：8 種標題特殊徽章統一為中性低調樣式，只有「全彩」「無修」帶當前主題的強調色；ZIP/PDF 格式徽章在淺色主題下也看得見
+- **深色系圖示柔化**：`filter: invert(1)` 純白 → `invert(0.78)` 淺灰，不再比文字更亮
 
 ### 技術決策
 
-- **純邏輯模組**：`backend/next_episode.py` 無 I/O、無 FastAPI 依賴，輸入輸出皆為標準型別，可直接以 pytest 測試
-- **首卷無序號 → 續集**：當前無序號時，同系列序號最小的候選視為下一話（Level 2，85 分）
-- **雙語標題**：`｜`/`_` 統一為分段符，匹配時任一分段命中即算；日文與中文翻譯標題不做跨語匹配（保守不誤推）
-- **錯誤隔離**：候選解析與推薦計算失敗僅 `_safe_print()` 並回傳 `found: false`，不讓端點 500
-- **測試框架**：首次導入 pytest（`tests/test_next_episode.py`，43 個測試）
+- **主題清單集中定義（J5）**：`app.js` 新增 `AVAILABLE_THEMES` / `DEFAULT_THEME` 常數，`applyTheme()` 以清單移除舊 class 並驗證輸入（J8），取代原本寫死的 class 字串
+- **徽章配色改用 `color-mix()`**：以主題的 `--text-primary` / `--accent` 調出半透明底，一組規則適配全部主題，刪除淺色／復古專用的 8 組覆寫（約 60 行）；pywebview 在 Windows 使用 WebView2（Chromium），支援 `color-mix()`
+- **黑曜石卡片不使用 `backdrop-filter`**：一頁 28 張卡片同時模糊會拖慢捲動，改用漸層底色模擬玻璃；反光動畫在 `prefers-reduced-motion` 時關閉
+- `.manga-card` 新增 `position: relative`，供黑曜石主題的 `::after` 反光層定位
+
+### 驗證
+
+- `node --check frontend/js/app.js` 通過；三語 JSON 以 `json.load` 驗證通過
+- `python -m pytest tests/ -q` 全部通過
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `backend/next_episode.py` | **新檔案** — 標題解析/匹配/評分純邏輯模組 |
-| `backend/main.py` | 新增 `GET /api/manga/{id}/next-episode` 端點 |
-| `frontend/index.html` | 燈箱新增 `#lightbox-next-episode` 按鈕、閱讀器新增 `#reader-next-banner` 橫幅、引入 next-episode.js |
-| `frontend/js/next-episode.js` | **新檔案** — 燈箱按鈕 + 閱讀器橫幅模組（IIFE + 依賴注入） |
-| `frontend/js/app.js` | `openLightbox()`/`updateReaderUI()`/`closeReader()` 接線、`bindEvents()` 初始化模組 |
-| `frontend/css/style.css` | 新增 `.reader-next-banner` 橫幅樣式 |
-| `icon/arrow-right.svg` | **新檔案** — 下一話按鈕圖示（Lucide arrow-right） |
-| `frontend/lang/zh-TW.json` | 新增 `lightbox.next_episode`、`reader.next_episode_banner`、`reader.next_episode_open` |
-| `frontend/lang/zh-CN.json` | 同上（簡體） |
-| `frontend/lang/en.json` | 同上（英文） |
-| `tests/test_next_episode.py` | **新檔案** — 43 個單元測試（解析 + 匹配 + 邊界 + 副標題/全彩/＋収録/序號倒退防護/方括號順序詞） |
-| `tests/conftest.py` | **新檔案** — 專案根目錄加入 sys.path |
-| `requirements.txt` | 新增 `pytest>=8.0` |
-
-### 相關文檔
-
-- `docs/02-backend-api.md` — next-episode 端點章節
-- `docs/06-frontend.md` — next-episode.js 模組與燈箱按鈕說明
-- `docs/07-reader.md` — 讀完最後一頁的下一話推薦橫幅
-- `docs/09-pitfalls.md` — 陷阱 20：檔名數字解析的誤判情境
-
----
-
-## v0.6.0-alpha — 新增了隨機排序
-
-**日期**：2026-08-15
-
-### 功能說明
-
-首頁排序下拉選單新增「隨機排序」選項，適合「不知道要看什麼」時隨機挑選。
-
-- 每次切換到「隨機排序」（或啟動時沿用此排序）都會產生**新的種子**，
-  因此每次打開隨機排序時，每部漫畫在首頁的出現順序都不同
-- 翻頁時沿用同一種子，順序穩定不重複、不遺漏（後端以種子驅動 shuffle，非每次請求重新隨機）
-- 隨機排序下「升冪/降冪」按鈕自動禁用（順序無方向之分）
-
-### 技術決策
-
-- **種子來源**：前端產生 31 位元整數種子並隨每個 `/api/manga` 請求以 `random_seed` 傳遞；
-  後端 `random.Random(seed).shuffle()` 產生**確定性**順序。種子不持久化到 `settings.json`
-  （僅持久化排序模式），確保每次開啟順序不同
-- **分頁穩定性**：隨機排序基於過濾後清單的穩定排列再切片分頁，同一種子下翻頁不會重複/遺漏
-- **避免污染全域清單**：`items = _manga_list` 為同一引用，shuffle 前必須 `list()` 複製，
-  防止原地打亂影響其他排序模式
-
-### 修改檔案
-
-| 檔案 | 變更 |
-|------|------|
-| `backend/main.py` | `/api/manga` 新增 `random_seed` Query；排序分支新增 `sort=random` |
-| `backend/settings.py` | `sort` 註解更新為含 `random` |
-| `frontend/index.html` | 排序下拉新增 `random` 選項 |
-| `frontend/js/app.js` | `state.randomSeed`、`newRandomSeed()`、`syncOrderToggle()`、`updateSort()`/`toggleOrder()`/`loadSettings()` 隨機分支 |
-| `frontend/css/style.css` | `.icon-btn:disabled` 樣式 |
-| `frontend/lang/zh-TW.json` | 新增 `header.sort_random_opt` |
-| `frontend/lang/zh-CN.json` | 同上（簡體） |
-| `frontend/lang/en.json` | 同上（英文） |
-
-### 相關文檔
-
-- `docs/02-backend-api.md` — `/api/manga` 參數表新增 `random_seed`
-- `docs/06-frontend.md` — 排序區塊新增隨機排序行為說明
-- `docs/10-config.md`、`docs/05-data-managers.md` — `sort` 合法值清單
-
----
-
-## v0.5.5-alpha — 新增了 PDF 漫畫閱讀支援
-
-**日期**：2026-08-13
-
-### 功能說明
-
-漫畫根目錄下的 `.pdf` 檔案現在會被掃描為一部漫畫，可在內建閱讀器
-（翻頁式 / 長條式 / 頁面縮圖 / 預覽頁）中直接閱讀。
-
-- 新增 `type: "pdf"` 漫畫類型，封面取自 PDF 第一頁
-- 每頁於後端記憶體中即時渲染為 PNG 圖片（不寫入硬碟），瀏覽器 HTTP 快取加速翻回頁
-- 閱讀器前端**零修改**（沿用既有圖片流程），僅卡片/燈箱/預覽頁新增 PDF 型別圖示與標籤
-
-### 技術決策
-
-- **PDF 渲染函式庫**：選用 `pypdfium2`（Apache-2.0 / BSD-3-Clause 授權），
-  因本專案可能閉源/開源公開散布，PyMuPDF 的 AGPL 授權有限制故不採用
-- **可選依賴模式**：與 rarfile 相同，未安裝 pypdfium2 時自動跳過 PDF 檔案，不影響核心功能
-- **渲染參數**：閱讀頁面最大寬度 1600px、倍率上限 2.0（`backend/pdf.py` 常數），
-  防止超大頁面吃爆記憶體
-
-### 修改檔案
-
-| 檔案 | 變更 |
-|------|------|
-| `backend/pdf.py` | **新檔案** — PDF 頁數取得與頁面渲染輔助（可選依賴 + 命名常數） |
-| `backend/scanner.py` | `PDF_EXTENSIONS`、`_scan_single_pdf()`、掃描流程收集 PDF |
-| `backend/main.py` | pages/page/thumb/thumbnail 端點新增 PDF 分支；rename 保留 `.pdf` 副檔名 |
-| `requirements.txt` | 新增 `pypdfium2>=4.30` |
-| `build_nuitka.py` | 打包 `pypdfium2` 套件與 pdfium 原生 DLL |
-| `frontend/js/app.js` | 卡片/燈箱/預覽頁/開啟按鈕的 PDF 型別分支 |
-| `frontend/lang/zh-TW.json` | 新增 `card.pdf`、`lightbox.open_pdf`、`toast.pdf_opened`、`label.pdf` |
-| `frontend/lang/zh-CN.json` | 同上（簡體） |
-| `frontend/lang/en.json` | 同上（英文） |
-| `icon/file-text.svg` | **新檔案** — PDF 型別圖示（Lucide file-text） |
-
-### 相關文檔
-
-- `docs/03-scanner.md` — PDF 支援章節
-- `docs/02-backend-api.md` — 頁面端點 PDF 行為
-- `docs/07-reader.md` — PDF 閱讀機制說明
-- `docs/09-pitfalls.md` — 陷阱 19：PDF 可選依賴與授權注意
-
----
-
-## v0.5.4-alpha — 底層性能優化：非同步啟動、快速封面偵測與前端輪詢
-
-**日期**：2026-07-11
-
-### 策略一：後端非同步生命周期（Async Lifespan）
-
-**問題**：啟動時同步阻塞 FastAPI 伺服器，SMB/NAS 讀取緩慢時觸發啟動逾時。
-
-**修復**：
-- 將啟動掃描移至 `asyncio.create_task()` 背景任務，伺服器毫秒級啟動
-- 新增 `_ScanState` 封裝類別（IDLE / RESTORING / SCANNING）
-- `_do_startup_scan_sync()` 透過 `loop.run_in_executor()` 在背景執行緒執行
-- `/api/status` 新增 `scan_state` 欄位
-- `/api/manga` 在 RESTORING 狀態回傳 `{ "status": "restoring", ... }`
-- `/api/select-folder` 與 `/api/rescan` 設置 SCANNING 狀態標記
-- 修正陷阱 #14：移除 `_clean_page_thumbs_cache()` 內重複的 `import shutil`
-
-### 策略二：掃描器快速封面偵測
-
-**問題**：無封面漫畫使用 `Path.glob()` 逐副檔名遍歷，SMB/NAS 上產生多次 RTT。
-
-**修復**：
-- `_find_cover()` 改用 `os.scandir()` 單次遍歷
-- early exit：最多檢查 60 個項目、收集 15 張圖片即停止
-- 使用 `with os.scandir()` 確保檔案控制代碼正確釋放
-
-### 策略三：前端狀態輪詢與載入提示
-
-**問題**：後端改為背景掃描後，前端需在資料就緒前顯示提示並自動重載。
-
-**修復**：
-- `#restore-indicator` 載入提示（spinner + 「正在從 NAS 載入漫畫庫，請稍候...」）
-- `loading.js` 新增 `showRestore()` / `hideRestore()`
-- `app.js` 新增 `startRestorePolling()` / `stopRestorePolling()`（1.5 秒間隔）
-- `loadManga()` 偵測 `status === "restoring"` 時自動啟動輪詢
-- `checkExistingScan()` 偵測 `scan_state === "restoring"` 時啟動輪詢
-- `selectAndScanFolder()` / `rescanFolder()` 中斷輪詢
-- `beforeunload` 釋放輪詢計時器
-
-### 其他修復
-- 啟動時視窗自動最大化（`maximized=True`）
-- 長條式閱讀器右上角顯示當前頁面檔名
-- 預覽頁換頁按鈕在淺色主題下改為主題色，解決不可見問題
-- 清除快取確認從瀏覽器 `confirm()` 改為自訂模態框
-- 右鍵選單新增「更換封面」快捷選項
-- 用戶設定檔整合至 `user_config/` 資料夾
-- 多語言支援（繁體中文 / 簡體中文 / English），自動偵測 OS locale
-- 設定面板新增語言選擇區塊
-
-### 修改檔案
-| 檔案 | 變更 |
-|------|------|
-| `backend/main.py` | `asyncio`、`_ScanState`、async lifespan、scan_state API、修正重複 import；settings PUT 新增 `lang` |
-| `backend/scanner.py` | `_find_cover()` 重構為 scandir + early exit |
-| `backend/settings.py` | 新增 `_detect_os_lang()`、`lang` 預設值；路徑改為 `user_config/` |
-| `backend/bookmarks.py` | 路徑改為 `user_config/` |
-| `backend/covers.py` | 路徑改為 `user_config/` |
-| `backend/tags.py` | 路徑改為 `user_config/` |
-| `frontend/index.html` | `#restore-indicator`、`#cache-clear-modal`、`#ctx-change-cover`、語言選擇器、`data-i18n`、`i18n.js` |
-| `frontend/js/i18n.js` | **新檔案** — 國際化模組（IIFE，`window.I18n`） |
-| `frontend/js/loading.js` | `showRestore()` / `hideRestore()` |
-| `frontend/js/app.js` | 恢復輪詢、cache-clear-modal、scroll mode 檔名顯示、ContextMenu onCoverChange、I18n 整合 |
-| `frontend/js/context-menu.js` | 新增 `_onCoverChange` / `_handleCoverChange` |
-| `frontend/lang/zh-TW.json` | **新檔案** — 繁體中文語言包 |
-| `frontend/lang/zh-CN.json` | **新檔案** — 簡體中文語言包 |
-| `frontend/lang/en.json` | **新檔案** — 英文語言包 |
-| `frontend/css/style.css` | 預覽頁換頁按鈕主題色修復 |
-| `icon/languages.svg` | **新檔案** — 語言選擇圖標 |
-| `run.py` | `maximized=True`；新增 `/lang` 靜態路由 |
-| `.gitignore` | 更新為 `user_config/` 目錄 |
-
-
----
-
-## 文檔維護 — 代碼審查與技術債追蹤
-
-**日期**：2026-07-09
-
-### 代碼審查結果（依 agent.md 審查清單）
-
-#### 已知技術債（優先處理）
-
-| 優先級 | 項目 | 檔案 | 規範 |
-|--------|------|------|------|
-| 🔴 | `generate_from_bytes()` 對小圖片使用 `thumbnail()`，與 `generate()` 行為不一致 | `thumbnail.py:150` | P2 |
-| 🔴 | `buildScrollStrip()` 每次建立新 Observer 不斷開舊的（記憶體洩漏） | `app.js:1697` | J3 |
-| 🔴 | `loadCacheStats()` 使用 `fetch()` 而非 `apiCall()`；未用 `DOM.cacheStatsText` | `app.js:1033,1037` | J2, J4 |
-| 🟡 | `app.js` 2718 行，超出 500 行限制 | `app.js` | J1 |
-| 🟡 | `save()` 方法靜默吞掉 OSError（`bookmarks.py`, `settings.py`, `covers.py`） | 3 個檔案 | P3 |
-| 🟡 | 7+ 端點重複漫畫查詢邏輯，`_find_manga()` 未全面採用 | `main.py` | P1 |
-| 🟡 | 多處直接存取 `tag_mgr._definitions` 私有成員 | `main.py`, `scanner.py` | P1 |
-| 🟡 | `import shutil` 在 `main.py` 中重複匯入 | `main.py:11,130` | P6 |
-| 🟢 | 魔術數字未定義為常數（zoom、scroll、timeout 等） | `app.js` 多處 | J5 |
-| 🟢 | 模組間通訊使用 `window._xxx` 全域回調橋接 | `app.js`, `tags.js` | G1 |
-
-#### 文檔修正
-
-| 修正項目 |
-|----------|
-| `09-pitfalls.md`：4 處 `CLAUDE.md` → `agent.md`；新增陷阱 #12~#16 |
-| `02-backend-api.md`：補上 `DELETE /api/manga/{id}` 和 `PUT /api/manga/{id}/rename`；修正標籤 API 回應格式（`tags` 非 `manual_tags`）；修正 `tag_ids` 參數名稱 |
-| `06-frontend.md`：新增 context-menu.js 模組文檔、重新命名/刪除對話框文檔；更新 Tags API 整合說明至當前實作 |
-| `agent.md`：修正 API 端點數量（17+ → 25+）；更新前端架構文檔說明 |
-| `README.md`：`CLAUDE.md` → `agent.md` |
-
----
-
-## v0.5.3-alpha — 右鍵選單、漫畫刪除與重新命名
-
-**日期**：2026-07-07
-
-### 新增功能
-
-#### 右鍵選單
-- 漫畫卡片右鍵點擊 → 彈出選單（修改標題、刪除漫畫）
-- 選單自動貼齊視窗邊界、點擊外部/ESC/捲動關閉
-
-#### 燈箱按鈕重組
-- 按鈕分割為兩行：閱讀 | 開啟資料夾 | 加入書籤 / 更換封面 | 修改標題 | 刪除漫畫
-- 圖示更換：閱讀 → `book-open.svg`、更換封面 → `square-plus.svg`
-- 刪除按鈕紅色固定色（`#ef4444`），不跟隨主題
-
-#### 漫畫刪除
-- `DELETE /api/manga/{id}` — 刪除資料夾/壓縮檔，清除書籤、標籤、自訂封面、縮圖快取
-- 前端 confirm 確認對話框
-
-#### 漫畫重新命名
-- `PUT /api/manga/{id}/rename` — 檔案系統重新命名 + 自動標籤重偵測 + 關聯資料遷移
-- 重新命名模態框：顯示當前名稱、輸入新名稱、Enter 提交
-- 書籤/標籤/自訂封面自動從舊 ID 遷移到新 ID
-
-### 修改檔案
-| 檔案 | 變更 |
-|------|------|
-| `backend/main.py` | `DELETE /api/manga/{id}` + `PUT /api/manga/{id}/rename` + `_migrate_manga_data` |
-| `frontend/js/context-menu.js` | 新增 — 右鍵選單模組（IIFE，`window.ContextMenu`） |
-| `frontend/js/app.js` | 卡片右鍵事件、燈箱按鈕處理、rename/delete 函式、ContextMenu 初始化 |
-| `frontend/index.html` | 右鍵選單 + 重新命名模態框 + 燈箱按鈕重組 + `context-menu.js` 腳本 |
-| `frontend/css/style.css` | 右鍵選單樣式、`.btn-danger` 紅色按鈕、`.lightbox-actions-secondary`、`.rename-input` |
-
-### 設計修正（同版本）
-- 修改標題模態框輸入欄與按鈕間距過近 → `.rename-input` 新增 `margin-bottom: 16px`
-- 刪除確認從瀏覽器 `confirm()` 改為自訂模態框（與修改標題/封面一致風格）
-- 重新命名/刪除模態框加入 ESC / 右鍵關閉邏輯
-
----
-## v0.5.2-alpha — 區域性 Loading 動畫與 Bug 修復
-
-**日期**：2026-07-07
-
-### Bug 修復
-| Bug | 原因 | 修復 |
-|-----|------|------|
-| 壓縮檔掃描自動標籤無效 | `_scan_single_archive` 僅呼叫 `_parse_auto_tags`（不寫入 json） | 改為 `_apply_auto_tags()`，與資料夾掃描邏輯一致 |
-
-### 新增功能：區域性 Loading 動畫
-| 載入位置 | 觸發場景 | 實作 |
-|----------|---------|------|
-| 封面牆網格 | 翻頁、排序、搜尋、標籤過濾 | `#grid-loading-overlay` spinner 覆蓋層 |
-| 閱讀器 | 翻頁載入圖片 | `#reader-loading-overlay` 黑底 spinner |
-| 燈箱 | 封面圖片載入 | `.lightbox-image-wrapper` spinner |
-| 預覽頁 | 取得頁面列表 | `.preview-pages-section` spinner |
-
-### 設計決策
-- 使用**靜態 DOM 元素**預先內嵌於 HTML，僅以 `display` 切換，避免重複建立/銷毀 DOM
-- 封面牆載入僅在網格已有內容時顯示（`state.mangaItems.length > 0 && grid 可見`）
-- 閱讀器改為 spinner 覆蓋層（`rgba(0,0,0,0.88)`），取代舊有僅調整透明度 \(0.3\) 的做法
-- 獨立 `loading.js` 模組（IIFE，`window.Loading`），符合 J1 規範
-
-### 修改檔案
-| 檔案 | 變更 |
-|------|------|
-| `frontend/js/loading.js` | 新增 — Loading 覆蓋層控制模組 |
-| `frontend/index.html` | 4 個 loading overlay 元素 + `<script src="loading.js">` |
-| `frontend/css/style.css` | 4 種 loading overlay 樣式 + `.lightbox-image-wrapper` |
-| `frontend/js/app.js` | `loadManga`/`openLightbox`/`openMangaPreview`/`loadReaderPage`/`closeReader`/`closeLightbox` 六處整合 |
-| `backend/scanner.py` | `_scan_single_archive` 修正 `_parse_auto_tags` → `_apply_auto_tags` |
-
----
-
-## v0.5.1-alpha — 標籤系統 UX 優化與 Bug 修復
-
-**日期**：2026-07-06
-
-### Bug 修復
-| Bug | 原因 | 修復 |
-|-----|------|------|
-| 啟動後漏斗按鈕無法互動，需先開啟設定 | 點擊事件僅在 `bindSettingsEvents()` 綁定 | 拆分 `_bindCoreEvents()`，`buildFilterPopup()` 惰性綁定 |
-
-### 設計優化
-- 標籤顏色跟隨主題 `var(--accent)`，移除顏色選擇器
-- 篩選 popup 整合進漏斗按鈕，支援多標籤複選 + 搜尋輸入框
-- popup 選中後就地更新 UI（不再大規模重建 DOM）
-- 設定區滾動條移至內部區塊，保留圓角
-- 預覽頁改為 combobox 輸入框 + 下拉選單
-- 刪除標籤無 confirm 對話框；管理區超過 4 行 auto-scroll
-
-### 新增功能
-- 自動標籤（`[...]`）變為真正可篩選標籤（`is_auto`，管理區隱藏，不匯出）
-- Header 多標籤過濾（`tag_ids` 逗號分隔，OR 邏輯）
-- 預覽頁點擊 badge → 導回首頁依該標籤過濾
-- 設定模態框加入滾動條
-
-### 修改檔案
-| 檔案 | 變更 |
-|------|------|
-| `backend/tags.py` | `is_auto` 欄位、`ensure_auto_definition()`、匯出排除 |
-| `backend/scanner.py` | `tag_manager` 參數、`_apply_auto_tags()` |
-| `backend/main.py` | `tag_ids` OR 過濾、Scanner 傳入 `tag_manager` |
-| `frontend/js/tags.js` | `_bindCoreEvents()` 惰性綁定、popup 就地更新+搜尋+排序、combobox、badge 導航 |
-| `frontend/js/app.js` | `tagFilter` 陣列、`_onTagNavigateToFilter`、auto-refresh filter |
-| `frontend/index.html` | popup/combobox/search 元素 |
-| `frontend/css/style.css` | popup/combobox 樣式、`var(--accent)` 標籤色、滾動區修正 |
-
----
-
-## v0.5.0-alpha — 標籤系統
-
-**日期**：2026-07-06
-
-### 新增功能
-- ✅ **自動標籤提取**：掃描漫畫時從資料夾／壓縮檔名稱中的 `[xxx]` 自動提取預設標籤
-- ✅ **標籤管理**：設定中新增「標籤管理」區塊，支援自訂標籤的新增／編輯／刪除／匯出／匯入
-- ✅ **漫畫標記**：預覽頁標籤區域正式啟用，可為漫畫標記自訂標籤，點擊標籤徽章移除
-- ✅ **標籤過濾**：Header 搜尋框旁新增漏斗圖示按鈕 + 下拉選單，依標籤過濾漫畫
-- ✅ **標籤持久化**：雙檔案架構 — `tag_definitions.json`（可匯出） + `manga_tags.json`（不可匯出）
-
-### 核心設計
-
-#### 雙檔案分離
-| 檔案 | 內容 | 可匯出 |
-|------|------|--------|
-| `tag_definitions.json` | `[{id, name, color}]` | 是 |
-| `manga_tags.json` | `{"manga_id": ["tag_id"]}` | 否 |
-
-#### 自動標籤提取
-掃描器從檔名中的 `[...]` 解析標籤（例如 `[黒本君] 作品名 [無修正]` → `["黒本君", "無修正"]`），黑名單過濾純數字與無意義標籤。
-
-#### 前端模組化（遵循 J1）
-`tags.js` → IIFE + `window.Tags` API：`initSettingsPanel()`, `renderMangaTags()`, `addTagToManga()` 等。
-
-### 新增 API（9 個端點）
-
-| 方法 | 端點 | 說明 |
-|------|------|------|
-| `GET` | `/api/manga/{id}/tags` | 漫畫標記標籤 + 自動標籤 |
-| `POST` | `/api/manga/{id}/tags` | 設定漫畫標記（覆蓋式） |
-| `GET` | `/api/tags/definitions` | 所有標籤定義 |
-| `POST` | `/api/tags/definition` | 新增標籤 |
-| `PUT` | `/api/tags/definition/{id}` | 修改標籤 |
-| `DELETE` | `/api/tags/definition/{id}` | 刪除標籤 |
-| `GET` | `/api/tags/export` | 匯出 JSON |
-| `POST` | `/api/tags/import` | 匯入 JSON |
-| `GET` | `/api/tags/manga-ids` | 有標記的漫畫 ID |
-
-### API 變更
-- `GET /api/manga` 新增 `tag_id` 查詢參數
-
-### 修改檔案
-| 檔案 | 變更 |
-|------|------|
-| `backend/tags.py` | **新檔案** — TagManager |
-| `backend/main.py` | `tag_mgr` 實例 + 9 個 API + tag_id 過濾 |
-| `backend/scanner.py` | `_parse_auto_tags()` + manga_info 新增 `auto_tags` |
-| `frontend/js/tags.js` | **新檔案** — 獨立標籤模組 |
-| `frontend/js/app.js` | state/DOM/事件：標籤過濾 + 預覽頁標籤 + 設定面板整合 |
-| `frontend/index.html` | 漏斗按鈕 + 標籤過濾下拉 + 預覽頁標籤區 + 設定標籤管理 + `tags.js` 引入 |
-| `frontend/css/style.css` | ~140 行標籤系統樣式 |
-
----
-
-## v0.4.1-alpha — 閱讀器退出流程優化、UI 圖標現代化與深色模式修復
-
-**日期**：2026-06-29
-
-### Bug 修復
-| Bug | 原因 | 修復方式 |
-|-----|------|----------|
-| 關閉閱讀器時跳出「找不到圖片」Toast 錯誤 | `closeReader()` 設定 `DOM.readerImage.src = ""` 觸發 `onerror` 回調 | 設定 `src` 前先清除 `DOM.readerImage.onerror = null` |
-| 深色／午夜藍模式下 SVG 圖標難以辨識 | SVG `currentColor` 在 `<img>` 標籤內無法可靠繼承 | 深色模式以 `filter: brightness(0) invert(1)` 強制白色渲染 |
-
-### 新增功能
-- ✅ 右鍵動作視為 ESC 鍵：依優先順序關閉閱讀器 → 預覽頁 → 燈箱 → 封面模態框 → 設定
-- ✅ 從預覽頁進入閱讀器後退出，自動返回預覽頁（ESC / 右鍵 / ✕ 按鈕）
-- ✅ UI 圖標現代化：替換 emoji 為 Lucide SVG 圖標（11 款），支援 5 種主題自動配色
-- ✅ 新增 `cache1.svg` 取代設定中快取區塊 emoji、`random.svg` 取代隨機按鈕 emoji
-- ✅ CSS 變數 `--icon-color` 控制圖標顏色，各主題獨立設定
-- ✅ `run.py` 新增 `/icon` 靜態路由掛載
-
-### SVG 圖標對照
-
-| SVG 圖標 | 取代的 emoji | 使用位置 |
-|----------|-------------|----------|
-| `folder.svg` | 📂 / 📁 | 更換目錄按鈕、空狀態、選擇資料夾按鈕、燈箱開啟按鈕 |
-| `search.svg` | 🔍 | 搜尋框圖示 |
-| `star.svg` | ⭐ / ☆ | 書籤過濾按鈕、燈箱書籤按鈕、卡片書籤指示器 |
-| `refresh-cw.svg` | 🔄 | 重新掃描按鈕 |
-| `settings.svg` | ⚙️ | 設定按鈕、設定模態框大圖標 |
-| `arrow-down.svg` | ⬆️⬇️ | 排序方向（asc 時 CSS rotate 180°） |
-| `palette.svg` | 🎨 | 設定中「主題色彩」標籤 |
-| `list.svg` | 📋 | 設定中「每頁顯示數量」標籤 |
-| `cache.svg` | 🗂 | 設定中「資源管理」分隔標籤 |
-| `cache1.svg` | 🖼 | 設定中「縮圖快取」標籤 |
-| `random.svg` | 🎲 | 隨機選擇漫畫按鈕 |
-
-### 核心設計決策
-
-#### 閱讀器返回預覽頁機制
-```javascript
-// openReader() 記錄來源漫畫
-state.readerSourceManga = manga;
-
-// closeReader() 檢查來源，若有則返回預覽頁
-if (sourceManga) {
-    setTimeout(() => openMangaPreview(sourceManga), 50);
-}
-```
-
-#### 右鍵 = ESC 的關閉順序
-與鍵盤 ESC 完全一致：閱讀器（有 break 中斷）→ 預覽頁（有 break）→ 燈箱/封面/設定（一次全關）。
-
-#### SVG 圖標樣式架構
-```
-.icon-svg         → 1.15em 通用圖標（`color: var(--icon-color)`）
-.icon-svg-sm      → 1em 小型圖標（搜尋框等）
-.icon-hero        → 4rem 大型圖標（空狀態、模態框）
-.icon-star-inactive → opacity: 0.35（書籤未啟動）
-.icon-svg.rotated → rotate(180deg)（排序方向）
-deep-theme filter  → brightness(0) invert(1)（強制白色）
-```
-
-#### --icon-color 主題值
-| 主題 | 值 | 對比度 |
-|------|-----|--------|
-| 深色（預設） | `#b0b8c8` | 淺灰藍，深色背景輔助 filter |
-| 淺色 | `#4a4a5a` | 對應 text-secondary |
-| 復古 | `#6b5d4a` | 對應 text-secondary |
-| 午夜藍 | `#7d8ca8` | 灰藍色，輔助 filter |
-| 森林 | `#9ab886` | 對應 text-secondary |
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `frontend/js/app.js` | `state` 新增 `readerSourceManga`；`closeReader()` 修復 onerror + 返回預覽頁邏輯；`openReader()` 記錄來源；`bindEvents()` 新增 `contextmenu` 事件；排序圖示改為 `classList.toggle("rotated")`；書籤過濾/燈箱書籤/卡片書籤改為 `innerHTML` SVG |
-| `frontend/index.html` | 11 處 emoji 替換為 `<img src="/icon/xxx.svg">` 圖標（Header、空狀態、燈箱、設定模態框） |
-| `frontend/css/style.css` | 新增 `.icon-svg` / `.icon-svg-sm` / `.icon-hero` 圖標類別；`.icon-star-inactive` / `.rotated` 狀態類別；`--icon-color` 變數到 5 個主題；深色/午夜藍模式 `filter` 強制白色渲染；`.icon-btn.active .icon-star-inactive` 書籤啟動規則 |
-| `run.py` | 新增 `/icon` 靜態路由掛載（`app.mount("/icon", ...)`） |
-
----
-
-## v0.4.0-alpha — 漫畫內容預覽頁
-
-**日期**：2026-06-19
-
-### 新增功能
-- ✅ 點擊燈箱「📖 閱讀」後新增中間預覽頁，不再直接進入閱讀器
-- ✅ 預覽頁上半部：封面大圖（240px）、標題、檔案資訊、🏷 標籤預留區
-- ✅ 預覽頁下半部：頁面縮圖網格（21 張/頁，7×3 對稱），點擊縮圖直接跳轉翻頁式到該頁
-- ✅ 縮圖網格支援分頁導覽（⏮ ◀ 頁碼 ▶ ⏭）
-- ✅ 兩種閱讀模式按鈕：📄 翻頁式閱讀、📜 長條式閱讀
-- ✅ 後端新增 `GET /api/manga/{id}/page/{index}/thumb` 頁面縮圖 API（200px 寬、JPEG 60% 品質）
-- ✅ 頁面縮圖快取於 `.thumb_cache/page_thumbs/`，每次應用啟動時自動清理
-- ✅ `openReader()` 重構為 `openReader(manga, options?)`，支援 `{ mode, pageIndex }` 可選參數
-- ✅ ESC 關閉順序更新：閱讀器 → 預覽頁 → 燈箱 → 封面模態框 → 設定
-- ✅ pywebview 改為 `private_mode=True` 解決 WebView2 持久快取導致舊版 JS 被載入的問題
-- ✅ `clean_orphans()` 擴充清理 page_thumbs 孤立檔案
-- ✅ 快取統計 (`/api/cache/stats`) 與清除 (`/api/cache/clear`) 納入 page_thumbs 目錄
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `backend/thumbnail.py` | 新增 `PAGE_THUMB_WIDTH` / `PAGE_THUMB_QUALITY` 常數；新增 `page_thumb_dir` property；新增 `get_page_thumb_cache_path()` / `generate_page_thumb()` / `generate_page_thumb_from_bytes()` 三個方法；擴充 `clean_orphans()` 清理 page_thumbs |
-| `backend/main.py` | 新增 `_clean_page_thumbs_cache()` 啟動清理函式；`_do_startup_scan()` 開頭呼叫清理；新增 `GET /api/manga/{id}/page/{index}/thumb` 端點（支援實體資料夾與壓縮檔）；`cache_stats()` 統計納入 page_thumbs 子目錄 |
-| `run.py` | `webview.start()` 改為 `private_mode=True` 解決快取問題 |
-| `frontend/index.html` | 新增 `#manga-preview` 模態框：封面圖、標題、標籤預留區、模式按鈕、縮圖網格、分頁控制 |
-| `frontend/css/style.css` | 新增 ~130 行樣式：`.manga-preview`、`.preview-header`、`.preview-cover`、`.preview-info`、`.preview-tags-area`、`.preview-mode-actions`、`.preview-pages-grid`、`.preview-page-thumb`、`.preview-pages-pagination` 等 |
-| `frontend/js/app.js` | State 新增 `previewManga` / `previewPages` / `previewThumbPage` / `PREVIEW_THUMBS_PER_PAGE`；DOM 新增 14 個預覽頁元素參考；新增 `openMangaPreview()` / `closeMangaPreview()` / `renderPreviewThumbnails()` / `navigatePreviewThumbs()`；重構 `openReader(manga, options)` 支援可選參數；燈箱「閱讀」按鈕改呼叫 `openMangaPreview()`；ESC 鍵加入 preview 層級；新增預覽頁事件綁定 |
-
-### 核心設計決策
-
-#### 頁面縮圖獨立快取與自動清理
-- 頁面縮圖使用獨立快取目錄 `.thumb_cache/page_thumbs/`
-- 檔案命名格式 `{manga_id}_{page_index}.jpg`
-- 每次啟動時自動清除（`_clean_page_thumbs_cache()`），避免累積大量垃圾檔案
-- 封面縮圖不受影響（保留在 `.thumb_cache/`）
-
-#### 頁面縮圖 API 參數
-- 寬度：200px（封面縮圖 400px 的一半）
-- JPEG 品質：60%（封面縮圖 75%）
-- 瀏覽器快取：24 小時
-
-#### openReader 參數化重構
-```javascript
-// 舊簽名
-async function openReader(manga)
-// 新簽名
-async function openReader(manga, options = {})
-// options.mode: "page"（預設）| "scroll"
-// options.pageIndex: 0（預設，0-based）
-```
-
-#### 使用者流程變更
-```
-舊：點擊封面 → 燈箱 → 點擊「閱讀」→ 直接進入翻頁式閱讀器
-新：點擊封面 → 燈箱 → 點擊「閱讀」→ 預覽頁 → 翻頁式/長條式
-```
-
-### 已知限制
-- **頁面縮圖僅供預覽**：200px 寬度不足以閱讀文字，僅供辨識頁面內容
-- **壓縮檔頁面縮圖效能**：大型壓縮檔首次生成縮圖時需逐頁解壓
-- **標籤功能**：預覽頁已預留 `preview-tags-area` 區塊，顯示「🏷 標籤功能開發中」佔位文字
-
----
-
-## v0.3.0-alpha — 長條式閱讀縮放重構
-
-**日期**：2026-06-12
-
-### 動機
-
-v0.1.4-alpha / v1.2 的長條式縮放使用 CSS `transform: scale()` + `transformOrigin` + `paddingBottom`/`paddingRight` 實現，存在根本性問題：
-- `transform: scale()` 不影響佈局尺寸
-- 用 padding 延伸 scrollable 區域需要精確測量自然高度/寬度
-- `transformOrigin` 與 flex 容器的 `align-items` 互相干擾
-- 拖曳時螢幕像素需除以縮放倍率才能正確換算
-
-### 重構方案
-
-**從 `transform: scale()` 切換為設定 wrapper 實際寬度**：
-
-| 舊方案 | 新方案 |
-|--------|--------|
-| `transform: scale()` 在 strip 上 | `.reader-strip-wrapper` 設定 `width: viewportWidth × zoom` |
-| `paddingBottom` / `paddingRight` 延伸 scroll | 原生 `overflow-x: auto` + `overflow-y: auto` |
-| `transformOrigin` 控制縮放錨點 | 調整 `scrollLeft` / `scrollTop` 補償 |
-| 拖曳需除以縮放倍率換算 | 直接對應 viewport scroll 位置 |
-
-### 核心設計決策
-1. **Wrapper 控制佈局**：圖片 `width: 100%` 填滿 wrapper，瀏覽器原生計算 scrollWidth/scrollHeight
-2. **對齊模式動態切換**：>100% flex-start，≤100% center
-3. **縮放錨點策略**：≥100% 滑鼠指向式，<100% 畫面中心式
-4. **強制佈局重算**：`void vp.offsetWidth` 確保 scrollWidth 反映新尺寸
-5. **延遲載入圖片自動套用縮放**：`img.onload` 回調中檢查當前縮放狀態
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `frontend/css/style.css` | `.reader-viewport.scroll-mode`：`overflow-x: hidden` → `overflow-x: auto` |
-| `frontend/js/app.js` | 重寫 `applyScrollZoom()`；簡化 `handleReaderWheel()`；移除 `readerStripNaturalHeight` 等棄用狀態 |
-
-### 已棄用的程式碼
-| 棄用項目 | 原因 |
-|----------|------|
-| `state.readerStripNaturalHeight` / `readerStripNaturalWidth` | 不再需要測量自然尺寸 |
-| `DOM.readerStrip.style.transform` | 不再使用 CSS transform |
-| `DOM.readerStrip.style.transformOrigin` | 不再需要 |
-| `DOM.readerStrip.style.paddingBottom` / `paddingRight` | 原生 overflow 取代 |
-| `applyScrollZoom(originXPct)` 舊簽名 | 改為 `applyScrollZoom(newZoom, anchorX, anchorY)` |
-| `readerDragStart` 中 `zoom <= 1.01 return` | 長條拖曳不再限於縮放狀態 |
-
----
-
-## v0.2.1-alpha — 更換漫畫目錄按鈕 + apiCall 修復
-
-**日期**：2026-06-11
-
-### 新增功能
-- ✅ Header 左側（Logo 旁邊）新增「📂 更換目錄」按鈕
-- ✅ 更換目錄後自動掃描新資料夾，無需重啟
-- ✅ 若取消選擇或 API 回應異常，自動恢復為原來的漫畫清單
-- ✅ 新增鍵盤快捷鍵 `Ctrl+Shift+O` 直接開啟目錄選擇對話框
-
-### Bug 修復
-| Bug | 原因 | 修復方式 |
-|-----|------|----------|
-| `apiCall()` 對所有請求自動附加 `Content-Type: application/json` | 觸發不必要的 CORS preflight | 只對攜帶 body 的請求設定 Content-Type |
-| `selectAndScanFolder()` API 異常時 UI 卡在空白 | null 未處理 | 非成功路徑一律恢復先前 UI 狀態 |
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `frontend/index.html` | 將更換目錄按鈕移至 `.header-left` 區塊 |
-| `frontend/css/style.css` | 新增 `.header-change-folder-btn` 樣式 |
-| `frontend/js/app.js` | `apiCall()` 改為僅在攜帶 body 時設定 Content-Type；`selectAndScanFolder()` 增加 null guard |
-
----
-
-## v0.2.0-alpha — 壓縮檔漫畫支援
-
-**日期**：2026-06-11
-
-### 新增功能
-- ✅ 直接讀取壓縮檔（ZIP/CBZ、RAR/CBR）：不需解壓到硬碟，完整在記憶體中操作
-- ✅ 掃描器自動偵測 `.zip`, `.cbz`, `.rar`, `.cbr` 檔案
-- ✅ 兩段式封面偵測機制（`get_cover_filename()`）
-- ✅ 縮圖直接從記憶體生成（`generate_from_bytes()`）
-- ✅ 內建閱讀器完整支援壓縮檔
-- ✅ 系統開啟功能：壓縮檔使用 `os.startfile()` 以預設程式開啟
-- ✅ 前端卡片顯示壓縮檔格式徽章
-
-### 核心設計決策
-
-#### 記憶體操作（嚴禁解壓到硬碟）
-```python
-cover_bytes = zf.read(cover_name)
-self.thumbnail_mgr.generate_from_bytes(cover_bytes, manga_id)
-```
-
-#### 兩段式封面偵測
-1. **階段一**：Regex 比對 cover.* / 01.* / vol.01.* 等常見封面命名
-2. **階段二**：natsort 自然排序所有圖片，取第一張作為封面
-
-#### 漫畫類型欄位（`type`）
-中繼資料新增 `type` 欄位，值為 `"folder"` 或 `"archive"`。
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `requirements.txt` | 新增 `rarfile>=4.1`、`natsort>=8.4.0` |
-| `backend/scanner.py` | 新增 `get_cover_filename()`、`ARCHIVE_EXTENSIONS`、`_scan_single_archive()` |
-| `backend/thumbnail.py` | 新增 `generate_from_bytes()` |
-| `backend/main.py` | 新增 `_get_archive_image_list()`、`_read_archive_file_bytes()` |
-| `frontend/js/app.js` | `openLightbox()` / `openMangaFolder()` 區分資料夾/壓縮檔；新增格式徽章 |
-| `frontend/css/style.css` | 新增 `.card-archive-badge` 樣式 |
-
-### 已知限制
-- **RAR/CBR**：需要作業系統安裝 `unrar` 命令列工具
-- **壓縮檔內建閱讀器效能**：大型壓縮檔（100+ 頁）每次翻頁需解壓單一檔案
-- **不支援 7z/CB7**：目前未實作 py7zr 支援
-- **壓縮檔內檔案大小**：`get_manga_pages` 回傳的 `size_bytes` 對壓縮檔固定為 0
-
----
-
-## v0.1.4-alpha — 長條式閱讀模式
-
-**日期**：2026-06-10
-
-### 新增功能
-- ✅ 閱讀器新增兩種閱讀模式：翻頁式 (📄) 與 長條式 (📜)
-- ✅ 長條模式：所有頁面垂直排列，Alt+滾輪縮放圖片、滾輪/捲軸/鍵盤瀏覽
-- ✅ 延遲載入（Intersection Observer）
-- ✅ 進度指示器
-- ✅ 雙擊重設縮放
-- ✅ 翻頁模式不受影響
-
-### 操作對照表
-| 操作 | 翻頁模式 | 長條模式 |
-|------|----------|----------|
-| 滾輪 | 縮放（滑鼠指向式） | 自然捲動（Alt+滾輪縮放） |
-| ← → | 翻頁 | 上下捲動 300px |
-| Home / End | 第一頁 / 最後頁 | 捲到頂 / 捲到底 |
-| 點擊左/右側 | 翻頁 | 無作用 |
-| 拖曳 | 放大時平移圖片 | 任意倍率皆可拖曳 |
-| 雙擊圖片 | 重設縮放 | 重設縮放 |
-| ESC | 關閉閱讀器 | 關閉閱讀器 |
-
----
-
-## v0.1.3-alpha — 內建漫畫閱讀器
-
-**日期**：2026-06-09
-
-### 新增功能
-- ✅ 燈箱新增「📖 閱讀」按鈕
-- ✅ 全新全螢幕漫畫閱讀器（翻頁式）
-- ✅ 圖片自動適應視窗大小（object-fit: contain）
-- ✅ 懸浮左右箭頭按鈕、底部分頁控制列
-- ✅ 點擊翻頁（左側 30% / 右側 30%）
-- ✅ 鍵盤快捷鍵：← → Home End ESC
-- ✅ 後端新增 `GET /api/manga/{id}/pages` 與 `GET /api/manga/{id}/page/{index}`
-
----
-
-## v0.1.2-alpha — 每頁顯示數量與資源管理
-
-**日期**：2026-06-08
-
-### 新增功能
-- ✅ 每頁顯示數量下拉選單（12 / 20 / 28 / 40 / 60 / 100）
-- ✅ 縮圖快取統計與清除功能
-- ✅ 後端新增 `POST /api/cache/clear` 與 `GET /api/cache/stats`
-- ✅ 前端 `state.perPage` 從硬編碼改為動態變數
-
-### Bug 修復
-| Bug | 原因 | 修復方式 |
-|-----|------|----------|
-| 每頁顯示數量選單無效 | `state.loading` 卡在 `true` | `updatePerPage()` 呼叫前重設 `state.loading = false` |
-| 快取統計顯示「計算中…」 | `apiCall()` 對 GET 附加 Content-Type | `loadCacheStats()` 改用直接 `fetch()` |
-
-### 防禦性重構
-- 設定相關 DOM 操作改用 `document.getElementById()`
-- 所有 DOM 操作加入 null guard
-- `updatePerPage()` 同步化
-- `beforeunload` 補上 `per_page`
-
----
-
-## v0.1.1-alpha — 設置按鈕與模態框
-
-**日期**：2026-06-07
-
-### 新增功能
-- ✅ Header 新增「⚙️ 設置」按鈕
-- ✅ 設定模態框（ESC 關閉、點擊背景關閉、「完成」關閉）
-- ✅ 主題設定移至模態框內
-- ✅ 預留 `.settings-sections` 容器供後續擴充
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `frontend/index.html` | 新增設置按鈕與模態框 HTML |
-| `frontend/css/style.css` | 新增設定模態框相關樣式 |
-| `frontend/js/app.js` | 新增 `openSettingsModal()` / `closeSettingsModal()` |
-
----
-
-## v0.1.0-alpha — 項目改名與 Logo 整合
-
-**日期**：2026-06-08
-
-### 變更內容
-- ✅ 項目正式命名為 **SC-Viewer**（原 MangaView）
-- ✅ 所有前後端檔案中的「MangaView」文字替換為「SC-Viewer」
-- ✅ 整合 Logo：`logo/sclogo.png` 顯示於 Header 標題左側與瀏覽器 favicon
-- ✅ `run.py` 新增 `/logo` 靜態資源掛載
-- ✅ 桌面視窗標題改為「SC-Viewer - 本機漫畫管理工具」
-
-### 修改檔案
-| 檔案 | 變更內容 |
-|------|----------|
-| `run.py` | MangaView → SC-Viewer；新增 `/logo` StaticFiles 掛載 |
-| `frontend/index.html` | `<title>` 與 `<h1>` 改為 SC-Viewer；新增 favicon 與 Logo |
-| `frontend/css/style.css` | 新增 `.app-logo` 樣式 |
-| `frontend/js/app.js` | 註解與 console.log 改為 SC-Viewer |
-| `backend/*.py`（全部 8 檔） | Docstring 與 FastAPI title 改為 SC-Viewer |
-| `README.md` | MangaView → SC-Viewer |
-
----
-
-## v0.0.0-alpha — 初始版本
-
-**日期**：2026-06
-
-### 完成狀態
-- ✅ 所有核心功能正常運作
-- ✅ 30 部漫畫測試通過（掃描 0.2 秒、全部生成縮圖）
-- ✅ cp950 編碼問題已全面解決（safe_print）
-- ✅ MD5 ID 系統穩定（無路徑過長問題）
-- ✅ 自訂封面上傳與持久化功能完整
-- ✅ 無已知 bug
-
-### 初始功能集
-- 漫畫目錄掃描與封面提取
-- 5 主題切換
-- 封面牆瀏覽（CSS Grid + 延遲載入）
-- 搜尋、排序、分頁
-- 書籤管理
-- 燈箱預覽
-- 自訂封面上傳
-- 設定持久化
+| `frontend/css/style.css` | 五主題重新調色、移除 `theme-forest`、新增 `theme-obsidian` 變數與末尾「黑曜石主題特效」區段、卡片／按鈕 hover 收斂、徽章統一配色、深色系圖示濾鏡柔化 |
+| `frontend/js/app.js` | 新增 `AVAILABLE_THEMES` / `DEFAULT_THEME`；`applyTheme()` 未知主題回退 |
+| `frontend/index.html` | 主題選單移除森林、新增黑曜石效果；`style.css` 版本號 `v=2.4` |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | `settings.theme_forest` → `settings.theme_obsidian` |
+| `backend/settings.py`、`README.md` | 主題清單註解／說明更新 |
+| `tests/test_app_reset.py` | 測試用主題值 `forest` → `obsidian` |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md` | 更新主題表、圖示配色、徽章配色說明；封存 v0.7.5～v0.7.8 |
+
+> 更早的版本（v0.7.17-alpha 以前）請見 [`changelog-archive.md`](changelog-archive.md)。

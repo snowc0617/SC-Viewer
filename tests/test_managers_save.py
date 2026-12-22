@@ -1,5 +1,5 @@
 """
-資料管理器儲存失敗處理測試（agent.md P3）
+資料管理器儲存失敗處理測試（AGENTS.md P3）
 ==========================================
 `save()` 必須回傳 boolean，且呼叫方（API 端點）能依此回應錯誤；
 寫入失敗時記憶體狀態必須回滾，不得與磁碟內容不一致。
@@ -53,7 +53,7 @@ def test_settings_save_returns_false_when_open_fails(settings_mgr, monkeypatch):
     monkeypatch.setattr(builtins, "open", _failing_open(settings_mod.SETTINGS_FILE))
 
     assert settings_mgr.save() is False
-    assert settings_mgr.set("theme", "mono") is False
+    assert settings_mgr.set("theme", "prism") is False
     assert settings_mgr.set_bulk({"sort": "random"}) is False
 
 

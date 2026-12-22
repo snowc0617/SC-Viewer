@@ -1,4 +1,4 @@
-﻿# 設定檔與快取結構
+# 設定檔與快取結構
 
 > SC-Viewer 的所有持久化檔案位置與結構說明。
 
@@ -81,6 +81,27 @@
 
 ---
 
+## 日誌（`user_config/logs/`，v0.7.11）
+
+```
+user_config/logs/
+├── app.log          # 目前日誌（UTF-8）
+├── app.log.1        # 輪替備份（最多 3 份）
+├── app.log.2
+└── app.log.3
+```
+
+- 格式：`%Y-%m-%d %H:%M:%S [LEVEL] 訊息`
+- 輪替：單檔 2MB、保留 3 份備份（`RotatingFileHandler`）
+- 寫入來源：所有 `backend` 的 `_safe_print()`、`uvicorn.error`（伺服器啟動／綁定失敗／ASGI 錯誤）與未捕獲例外（`sys.excepthook` / `threading.excepthook`）；`run.py` 與 FastAPI lifespan 會呼叫
+  `setup_logging()`（冪等）
+- 等級：預設 INFO，可用環境變數 `SCVIEWER_LOG_LEVEL=DEBUG` 調整
+- 檢視：前端工具列「日誌」按鈕（每 2 秒自動更新，可重新整理／清除）
+- 清除：`DELETE /api/logs` 同時刪除 `app.log.1` ~ `.3`
+- 日誌系統未初始化（例如單元測試直接呼叫模組）時，`_safe_print()` 仍走安全終端機輸出
+
+---
+
 ## 快取目錄（`.thumb_cache/`）
 
 ```
@@ -91,7 +112,7 @@
 ├── custom_covers/                # 使用者上傳的自訂封面原圖
 │   ├── abc123def456.jpg          # 命名：{manga_id}.{ext}
 │   └── ...
-└── page_thumbs/                  # 頁面預覽縮圖（每次啟動自動清除）
+└── page_thumbs/                  # 頁面預覽縮圖（跨重啟保留，200MB LRU 淘汰，v0.7.24）
     ├── abc123def456_0.jpg        # 命名：{manga_id}_{page_index}.jpg
     ├── abc123def456_1.jpg        # 200px 寬，JPEG 60%
     └── ...
@@ -105,13 +126,21 @@
 
 ### 頁面縮圖
 - 生成時機：使用者瀏覽預覽頁時即時生成
-- 清理：`_clean_page_thumbs_cache()` 在每次應用啟動時**全部清除**
-- 原因：避免累積大量檔案（每部漫畫可能有數十至數百頁）
+- 清理：`_clean_page_thumbs_cache()` 在啟動時以 `prune_page_thumbs()` 檢查容量，超過 200MB 時依 LRU 淘汰最舊檔案至 150MB（未超標則保留供二次秒開，並以來源 `mtime` 驗證避免過期）
+- 手動清除：設定頁「清除快取」或「重置」可隨時清空全部頁面縮圖
 
 ### 快取清除行為（`/api/cache/clear`）
 1. 刪除 `.thumb_cache/*.jpg`（封面縮圖）
 2. 刪除 `page_thumbs/` 目錄內所有檔案
 3. **保留** `custom_covers/` 目錄及其內容
+
+### 完整重置行為（`/api/app/reset`，v0.7.16）
+在設定對話框「資源管理 → 重置所有本地資料」觸發，將應用程式回復至初始狀態：
+1. 刪除 `.thumb_cache/` 內所有封面縮圖、`page_thumbs/` 與 `custom_covers/` 圖片
+2. 將 `user_config/settings.json` 重設為預設值（`root_folder` 歸為 `null`）
+3. 清空 `bookmarks.json`、`custom_covers.json`、`tag_definitions.json`、`manga_tags.json`、`scan_cache.json`
+4. 清除 `user_config/logs/` 日誌與輪替備份
+5. **絕不觸碰**使用者的漫畫原始資料夾、壓縮檔或 PDF 檔案
 
 ---
 

@@ -31,6 +31,7 @@
 | `get_cover_path(manga_id)` | 取得自訂封面路徑 |
 | `set_cover(manga_id, source_path) -> Path \| None` | 設定自訂封面（複製圖片 + 記錄）；對應表寫入失敗時回滾並回傳 `None` |
 | `remove_cover(manga_id) -> bool` | 移除自訂封面（移除記錄 + 刪除圖片）；寫入失敗時保留記錄與圖片 |
+| `reset() -> bool` | 清空所有自訂封面對應表並刪除 `custom_covers/` 內圖片；寫入失敗回滾並保留原圖 |
 
 ### set_cover 流程（v0.7.6）
 ```
@@ -79,6 +80,7 @@ remove_cover(manga_id)
 | `remove(manga_id) -> bool` | 移除書籤；寫入失敗回滾並回傳 `False` |
 | `toggle(manga_id) -> bool \| None` | 切換書籤狀態（回傳切換後狀態；寫入失敗回傳 `None` 且狀態已回滾） |
 | `get_all()` | 取得所有書籤 ID 集合（回傳副本） |
+| `reset() -> bool` | 清空所有書籤並寫回磁碟；寫入失敗回滾並回傳 `False` |
 
 ---
 
@@ -119,6 +121,7 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 | `set(key, value) -> bool` | 設定並存檔；回傳儲存是否成功 |
 | `set_bulk(updates) -> bool` | 批次更新並存檔；回傳儲存是否成功 |
 | `get_all()` | 取得完整設定字典（回傳副本） |
+| `reset() -> bool` | 重設為 `DEFAULT_SETTINGS` 並寫回磁碟；寫入失敗回滾並回傳 `False` |
 
 ---
 
@@ -158,6 +161,7 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 | `set_manga_tags(manga_id, tag_ids)` | 設定指定漫畫的標籤 ID 列表 |
 | `add_manga_tag(manga_id, tag_id)` | 為漫畫新增單一標籤 |
 | `remove_manga_tag(manga_id, tag_id)` | 從漫畫移除單一標籤 |
+| `reset() -> bool` | 清空所有標籤定義與漫畫標記對應並寫回磁碟；任一寫入失敗回滾並回傳 `False` |
 
 ### 設計要點
 

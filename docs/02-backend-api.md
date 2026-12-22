@@ -11,6 +11,8 @@ bookmark_mgr = BookmarkManager()
 cover_mgr = CoverManager()
 tag_mgr = TagManager()
 thumbnail_mgr = ThumbnailManager()
+scan_cache_mgr = ScanCacheManager()
+page_cache_mgr = PageListCache()  # 頁面清單 LRU 快取（v0.7.23）
 
 _manga_list: list[dict] = []      # 當前掃描結果
 _current_root: Optional[str] = None  # 當前根目錄
@@ -53,6 +55,8 @@ app.add_middleware(CORSMiddleware,
 | 方法 | 端點 | 說明 |
 |------|------|------|
 | GET | /api/status | 回傳伺服器狀態 |
+| GET | /api/logs | 取得最近的應用程式日誌（v0.7.11） |
+| DELETE | /api/logs | 清除應用程式日誌與輪替備份（v0.7.11） |
 | POST | /api/select-folder | 選取漫畫根目錄 |
 | POST | /api/rescan | 重新掃描漫畫目錄 |
 | GET | /api/manga | 取得漫畫清單（支援分頁、搜尋、排序、書籤過濾、標籤過濾 tag_id） |
@@ -64,6 +68,7 @@ app.add_middleware(CORSMiddleware,
 | POST | /api/pick-cover/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），選取後直接套用 |
 | POST | /api/pick-cover-file/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），僅回傳路徑 + base64 預覽，不套用 |
 | POST | /api/apply-cover/{manga_id} | 套用 pick-cover-file 選取的圖片路徑為封面（預覽確認後呼叫） |
+| POST | /api/manga/{manga_id}/cover-from-page | 直接將漫畫第 `page_index` 頁設為自訂封面（支援資料夾／壓縮檔／PDF，v0.7.20） |
 | POST | /api/bookmark/{manga_id} | 切換書籤狀態 |
 | GET | /api/bookmarks | 取得書籤 ID 列表 |
 | GET | /api/settings | 取得設定 |
@@ -71,11 +76,12 @@ app.add_middleware(CORSMiddleware,
 | GET | /api/manga/{id}/pages | 取得漫畫頁面清單 |
 | GET | /api/manga/{id}/page/{index} | 取得頁面原始圖片 |
 | GET | /api/manga/{id}/page/{index}/thumb | 取得頁面縮圖 |
-| POST | /api/cache/clear | 清除快取 |
+| POST | /api/cache/clear | 清除縮圖快取（保留自訂封面） |
 | GET | /api/cache/stats | 快取統計 |
+| POST | /api/app/reset | 重置所有本地暫存與個人化資料（回到初始狀態，不刪除使用者漫畫） |
 | GET | /api/manga/{id}/tags | 取得漫畫標記標籤與自動標籤 |
 | POST | /api/manga/{id}/tags | 設定漫畫標記標籤（覆蓋式） |
-| GET | /api/tags/definitions | 取得所有標籤定義 |
+| GET | /api/tags/definitions | 取得所有標籤定義（附帶各標籤目前漫畫數 `count`） |
 | POST | /api/tags/definition | 新增標籤定義 |
 | PUT | /api/tags/definition/{id} | 修改標籤定義 |
 | DELETE | /api/tags/definition/{id} | 刪除標籤定義 |
@@ -88,16 +94,63 @@ app.add_middleware(CORSMiddleware,
 ### 狀態檢查
 
 **`GET /api/status`**
-回傳伺服器狀態（目錄就緒、漫畫數量、掃描狀態、快取路徑）
+回傳伺服器狀態（目錄就緒、漫畫數量、掃描狀態、掃描進度、快取路徑）
 
 ```json
 {
     "ready": true, "root_folder": "/path", "manga_count": 30,
-    "scan_state": "idle", "thumb_cache": "..."
+    "scan_state": "idle",
+    "scan_progress": { "current": 0, "total": 0, "percent": 0, "name": "", "phase": "" },
+    "thumb_cache": "..."
 }
 ```
 
 `scan_state`（v1.5.4）：`idle` | `restoring` | `scanning`
+
+`scan_progress`（v0.7.10）：
+
+| 欄位 | 說明 |
+|------|------|
+| `current` | 已完成掃描的項目數 |
+| `total` | 本次掃描的項目總數（0 = 尚未列舉完成，前端顯示不確定動畫） |
+| `percent` | `current / total` 的百分比（0-100，`total=0` 時為 0） |
+| `name` | 目前正在掃描的漫畫名稱（`scan()` 在每個項目開始前回報） |
+| `phase` | 掃描來源：`startup` / `select` / `rescan` |
+
+掃描期間 `scan_state` 為 `scanning`（手動重新掃描／選擇目錄）或 `restoring`
+（啟動背景恢復）。`select-folder` 與 `rescan` 的實際掃描在執行緒中執行，
+因此掃描期間仍可正常查詢 `scan_progress`。回到 `idle` 時所有進度欄位重設為 0／空字串。
+
+---
+
+### 應用程式日誌（v0.7.11）
+
+**`GET /api/logs`**
+
+| 參數 | 類型 | 預設 | 說明 |
+|------|------|------|------|
+| `lines` | int | 200 | 最多回傳行數（1-1000） |
+
+```json
+{
+  "lines": ["2026-12-05 22:00:00 [INFO] [scan] found ..."],
+  "count": 1,
+  "truncated": false,
+  "log_file": "C:/.../user_config/logs/app.log"
+}
+```
+
+- 只讀取檔案尾端最多 512KB（`TAIL_READ_BYTES`），避免日誌變大拖慢 API
+- `truncated`: 是否因行數上限或 512KB 讀取上限而截斷
+- 日誌檔為 UTF-8；內容由 `_safe_print()` 寫入，格式 `時間 [等級] 訊息`
+
+**`DELETE /api/logs`**
+
+清除目前日誌檔內容並刪除 `app.log.1` ~ `app.log.3` 輪替備份。
+
+- 成功 → `{ "cleared": true }`
+- 無法截斷（權限／磁碟滿）→ 500
+- 清除後下一次 `GET /api/logs` 回傳空陣列
 
 ---
 
@@ -117,6 +170,7 @@ app.add_middleware(CORSMiddleware,
 
 - 需要先選過目錄，否則 400 錯誤
 - 回傳 `{ "manga_list": [...], "total": N }`
+- 掃描在執行緒中執行（`_scan_root_full`），期間可輪詢 `GET /api/status` 取得 `scan_progress`
 
 ---
 
@@ -133,7 +187,10 @@ app.add_middleware(CORSMiddleware,
 | `order` | str | "asc" | 排序方向：asc / desc（sort=random 時忽略） |
 | `random_seed` | int | null | 隨機排序種子（sort=random 時使用）。相同種子產生相同順序，翻頁穩定；前端在切換到隨機排序時產生新種子。省略時每次請求順序皆不同（不建議，翻頁會重複/遺漏） |
 | `bookmarked_only` | bool | false | 僅顯示已書籤漫畫 |
-| `tag_ids` | str | "" | 依標籤過濾（逗號分隔多個 tag_id，OR 邏輯：符合任一個即納入） |
+| `tag_ids` | str | "" | 依標籤過濾（逗號分隔多個 tag_id） |
+| `tag_mode` | str | "or" | 多標籤比對模式：`or`（符合任一，預設）或 `and`（符合全部） |
+| `file_type` | str | "" | 檔案類型過濾：`folder`（資料夾）、`archive`（壓縮檔）、`pdf`（PDF）；空字串為全部 |
+| `no_cover_only` | bool | false | 僅顯示無封面漫畫 |
 
 回傳：
 ```json
@@ -146,7 +203,7 @@ app.add_middleware(CORSMiddleware,
 }
 ```
 
-處理順序：搜尋過濾 → 書籤過濾 → 標籤過濾 → 排序 → 分頁 → 附加書籤狀態
+處理順序：搜尋過濾 → 書籤過濾 → 標籤過濾 → 檔案類型過濾 → 無封面過濾 → 排序 → 分頁 → 附加書籤狀態
 
 **v1.5.4**：當掃描狀態為 `restoring` 時回傳：
 ```json
@@ -160,6 +217,7 @@ app.add_middleware(CORSMiddleware,
 **`GET /api/thumbnail/{manga_id}`**
 回傳漫畫封面的 JPEG 縮圖（400px 寬）。
 
+- 同步 `def` 端點，交由 FastAPI 執行緒池多核並行（不阻塞事件迴圈），並以單鍵鎖 + 原子寫入防併發競爭（v0.7.23）
 - 快取不存在時會嘗試重新生成（支援實體資料夾、壓縮檔與 PDF）
 - 快取存在但封面來源 mtime 比掃描時記錄的 `source_mtime` 新 → 惰性重新生成（v0.7.0）
 - 回應標頭：`Cache-Control: public, max-age=86400`
@@ -235,6 +293,12 @@ app.add_middleware(CORSMiddleware,
 **`POST /api/apply-cover/{manga_id}`**
 將 `pick-cover-file` 選取的圖片路徑套用為自訂封面（前端完成預覽確認後呼叫）。JSON body：`{ "path": "..." }`，回應同 set-cover payload。
 
+**`POST /api/manga/{manga_id}/cover-from-page`**（v0.7.20）
+直接將指定漫畫的第 `page_index` 頁（0-based，由前端內頁封面挑選器選出）設為自訂封面。
+- JSON body：`{ "page_index": 0 }`（`ge=0`）
+- 支援實體資料夾、ZIP/CBZ/RAR/CBR 壓縮檔（記憶體讀取不解壓至硬碟）與 PDF（記憶體渲染 PNG）
+- 回應同 `set-cover` payload；頁碼超界或漫畫不存在回 404，寫入失敗回 500 並回滾
+
 ---
 
 ### 書籤
@@ -264,12 +328,12 @@ v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 ### 漫畫頁面
 
 **`GET /api/manga/{id}/pages`**
-回傳漫畫內所有圖片頁面清單。
+回傳漫畫內所有圖片頁面清單（同步 `def`，透過 `PageListCache` 預熱並快取頁面清單，以 `(st_mtime_ns, st_size)` 自動失效，絕不常駐檔案句柄）。
 
 支援實體資料夾、壓縮檔與 PDF：
-- 資料夾 → `sorted(iterdir())` 依檔名排序
-- 壓縮檔 → `_get_archive_image_list()` 從記憶體讀取 + natsort 排序
-- PDF → 渲染頁面清單（`filename` 為 `page_0001.png` 形式，無實際檔案）
+- 資料夾 → 單次 `os.scandir()` 收集檔名與大小並依檔名排序（快取命中時僅 1 次 `stat`）
+- 壓縮檔 → `PageListCache.get_archive_images()` 記憶體讀取 + natsort 排序（讀取後立即關閉壓縮檔）
+- PDF → `PageListCache.get_pdf_page_count()` 讀取頁數（`filename` 為 `page_0001.png` 形式，無實際檔案）
 
 回傳：
 ```json
@@ -284,12 +348,12 @@ v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 ⚠ 壓縮檔與 PDF 的 `size_bytes` 固定為 0（無法精確取得解壓後/渲染後大小）
 
 **`GET /api/manga/{id}/page/{index}`**
-回傳指定頁面的原始圖片檔案。
+回傳指定頁面的原始圖片檔案（同步 `def` + `PageListCache`）。
 
 - page_index 從 0 開始
 - 資料夾 → `FileResponse`
 - 壓縮檔 → `Response(content=bytes)` 從記憶體讀取，不解壓到硬碟
-- PDF → `Response(content=bytes)` 於記憶體渲染頁面為 PNG（`image/png`）
+- PDF → `Response(content=bytes)` 於記憶體渲染頁面為 PNG（`image/png`，由 `_PDF_LOCK` 保護執行緒安全）
 - 回應標頭：`Cache-Control: public, max-age=3600`
 
 ---
@@ -300,9 +364,10 @@ v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 回傳頁面預覽縮圖（200px 寬 JPEG，60% 品質）。
 
 - 快取於 `.thumb_cache/page_thumbs/`
-- 若快取不存在則即時生成
+- 若快取不存在則即時生成；快取命中時免取鎖直接回傳 `FileResponse`
+- 同步 `def` 多核並行 + `PageListCache` 避免重複列舉／開檔 + `acquire_cache_lock()` 單鍵防重複計算 + `worker_slot()` 併發節流（v0.7.23）
 - 回應標頭：`Cache-Control: public, max-age=86400`
-- 支援實體資料夾、壓縮檔與 PDF（PDF 先以小尺寸渲染再生成縮圖）
+- 支援實體資料夾、壓縮檔與 PDF（PDF 經 `render_pdf_page_thumb_pil()` 直接傳 PIL Image 轉存 JPEG，略過 PNG 編解碼）
 
 ---
 
@@ -316,6 +381,18 @@ v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 **`GET /api/cache/stats`**
 回傳快取統計：`{ "file_count": N, "total_size": "X MB" }`
 統計範圍包含 `page_thumbs` 子目錄。
+
+**`POST /api/app/reset`**（v0.7.16）
+清除所有本地暫存與個人化資料，讓應用程式回到初始狀態（**絕對不會刪除或修改使用者的漫畫檔案與資料夾**）：
+- 重設 `settings.json`（含主題、語言、排序、每頁數量、`root_folder: null`）
+- 清空 `bookmarks.json`、`custom_covers.json`、`tag_definitions.json`、`manga_tags.json`、`scan_cache.json`
+- 清除 `.thumb_cache/` 內的封面縮圖、頁面縮圖與 `custom_covers/` 自訂封面圖片
+- 清除應用程式日誌（`user_config/logs/`）與後端記憶體漫畫清單
+
+回傳：`{ "success": true, "removed_cache_files": N, "freed_size": "X MB", "settings": { ...DEFAULT_SETTINGS } }`
+
+- 掃描進行中呼叫 → `409 Conflict`
+- 任一設定檔寫入失敗 → `500`（對應管理器記憶體狀態已回滾）
 
 ---
 

@@ -4,7 +4,7 @@
  * 標籤管理（新增/編輯/刪除/匯出/匯入）、Header 多標籤過濾 popup、
  * 預覽頁 combobox 標籤選擇。
  *
- * 設計原則（遵循 agent.md J1）：
+ * 設計原則（遵循 AGENTS.md J1）：
  * - IIFE 封裝，暴露 window.Tags API
  * - 標籤顏色跟隨主題（使用 CSS var(--accent)）
  */
@@ -21,7 +21,6 @@
     }
 
     var _definitions = [];
-    var _selectedTagIds = [];   // Header 過濾選中的 tag_id 陣列
 
     // ---- DOM 參考（延遲初始化） ----
     var _dom = {};
@@ -34,11 +33,6 @@
             _dom.btnTagsExport      = document.getElementById("btn-tags-export");
             _dom.btnTagsImport      = document.getElementById("btn-tags-import");
             _dom.tagsImportInput    = document.getElementById("tags-import-input");
-
-            _dom.tagFilterWrapper   = document.getElementById("tag-filter-wrapper");
-            _dom.btnTagFilter       = document.getElementById("btn-tag-filter");
-            _dom.tagFilterPopup     = document.getElementById("tag-filter-popup");
-            _dom.tagFilterCount     = document.getElementById("tag-filter-count");
 
             _dom.previewTagsList    = document.getElementById("preview-tags-list");
             _dom.previewTagsCombo   = document.getElementById("preview-tags-combo");
@@ -58,6 +52,32 @@
         if (typeof showToast === "function") showToast(msg, type);
     }
 
+    /**
+     * 顯示浮層（v0.7.13）
+     * 先取消殘留的退場狀態，避免快速重開時元素卡在透明
+     * @param {HTMLElement} el - popup／dropdown 元素
+     */
+    function _showPopup(el) {
+        if (!el) return;
+        if (window.Motion) Motion.abort(el);
+        el.classList.add("show");
+    }
+
+    /**
+     * 隱藏浮層（v0.7.13）
+     * 先播退場動效，動畫結束後才移除 .show（display:none）
+     * @param {HTMLElement} el - popup／dropdown 元素
+     */
+    function _hidePopup(el) {
+        if (!el) return;
+        var cleanup = function () { el.classList.remove("show"); };
+        if (window.Motion) {
+            Motion.exit(el, cleanup, Motion.EXIT_POPUP_MS);
+        } else {
+            cleanup();
+        }
+    }
+
     // ==================================================================
     // 標籤定義載入
     // ==================================================================
@@ -66,6 +86,9 @@
             var data = await _api("/tags/definitions");
             _definitions = (data && data.tags) ? data.tags : [];
         } catch (e) { _definitions = []; }
+        if (window.FilterPanel && typeof window.FilterPanel.setDefinitions === "function") {
+            window.FilterPanel.setDefinitions(_definitions);
+        }
         return _definitions;
     }
 
@@ -105,10 +128,9 @@
     }
 
     function _navigateToFilter(tagId) {
-        _selectedTagIds = [tagId];
-        _applyFilterState();
-        buildFilterPopup();
-        _notifyFilterChanged();
+        if (window.FilterPanel && typeof window.FilterPanel.selectSingleTag === "function") {
+            window.FilterPanel.selectSingleTag(tagId);
+        }
         if (typeof window._onTagNavigateToFilter === "function") {
             window._onTagNavigateToFilter();
         }
@@ -228,7 +250,7 @@
             _refreshPreviewTags(mangaId);
             if (_dom.previewTagsCombo) {
                 _dom.previewTagsCombo.value = "";
-                _dom.previewTagsDropdown.classList.remove("show");
+                _hidePopup(_dom.previewTagsDropdown);
             }
         } catch (e) { /* ignore */ }
     }
@@ -237,177 +259,31 @@
         _ensureDom();
         if (_dom.previewTagsDropdown) {
             _filterComboOptions();
-            _dom.previewTagsDropdown.classList.add("show");
+            _showPopup(_dom.previewTagsDropdown);
         }
     }
 
     function closeComboDropdown() {
         _ensureDom();
-        if (_dom.previewTagsDropdown) _dom.previewTagsDropdown.classList.remove("show");
+        _hidePopup(_dom.previewTagsDropdown);
     }
 
     // ==================================================================
-    // Header 多標籤過濾 Popup
+    // 篩選面板相容代理（篩選 UI 已獨立拆分至 filter-panel.js）
     // ==================================================================
-    async function buildFilterPopup() {
+    function buildFilterPopup() {
         _ensureDom();
-        _bindCoreEvents();  // 確保漏斗按鈕點擊、popup 關閉等事件已綁定
-        if (!_dom.tagFilterPopup || !_dom.tagFilterWrapper) return;
-
-        _dom.tagFilterPopup.innerHTML = "";
-        if (_definitions.length === 0) {
-            _dom.tagFilterWrapper.style.display = "none";
-            return;
-        }
-        _dom.tagFilterWrapper.style.display = "";
-
-        // 搜尋框
-        var searchEl = _dom.tagFilterPopup.querySelector(".tag-filter-popup-search");
-        if (!searchEl) {
-            var s = document.createElement("input");
-            s.type = "text";
-            s.className = "tag-filter-popup-search";
-            s.placeholder = _tt("tags.search_placeholder", null, "搜尋標籤…");
-            s.autocomplete = "off";
-            s.addEventListener("input", function () { _filterPopupItems(); });
-            _dom.tagFilterPopup.appendChild(s);
-        }
-
-        // 排序：已選排上方
-        var sorted = _definitions.slice().sort(function (a, b) {
-            var aSel = _selectedTagIds.indexOf(a.id) >= 0 ? 0 : 1;
-            var bSel = _selectedTagIds.indexOf(b.id) >= 0 ? 0 : 1;
-            return aSel - bSel || a.name.localeCompare(b.name);
-        });
-
-        _dom.tagFilterPopup._allItems = sorted;
-
-        var listContainer = _dom.tagFilterPopup.querySelector("._popup-list");
-        if (listContainer) listContainer.remove();
-        listContainer = document.createElement("div");
-        listContainer.className = "_popup-list";
-        _dom.tagFilterPopup.appendChild(listContainer);
-
-        sorted.forEach(function (tag) {
-            var item = document.createElement("div");
-            item.className = "tag-filter-popup-item";
-            item.setAttribute("data-tag-id", tag.id);
-            if (_selectedTagIds.indexOf(tag.id) >= 0) item.classList.add("selected");
-
-            var check = document.createElement("span");
-            check.className = "tag-filter-popup-check";
-            if (_selectedTagIds.indexOf(tag.id) >= 0) check.textContent = "\u2713";
-            item.appendChild(check);
-
-            var label = document.createElement("span");
-            label.textContent = tag.name;
-            item.appendChild(label);
-
-            item.addEventListener("click", function () {
-                _toggleFilterTag(tag.id, item);
-            });
-            listContainer.appendChild(item);
-        });
-
-        // 清除按鈕
-        var clear = _dom.tagFilterPopup.querySelector(".tag-filter-popup-clear");
-        if (!clear) {
-            clear = document.createElement("div");
-            clear.className = "tag-filter-popup-clear";
-            clear.textContent = _tt("tags.clear_filter", null, "清除篩選");
-            _dom.tagFilterPopup.appendChild(clear);
-        }
-        clear.onclick = function () {
-            _selectedTagIds = [];
-            _applyFilterState();
-            buildFilterPopup();
-        };
-
-        _applyFilterState();
-    }
-
-    function _filterPopupItems() {
-        _ensureDom();
-        var searchEl = _dom.tagFilterPopup && _dom.tagFilterPopup.querySelector(".tag-filter-popup-search");
-        var kw = searchEl ? (searchEl.value || "").toLowerCase() : "";
-        var items = _dom.tagFilterPopup.querySelectorAll(".tag-filter-popup-item");
-        items.forEach(function (item) {
-            var label = item.querySelector("span:last-child");
-            if (!label) return;
-            if (!kw || label.textContent.toLowerCase().indexOf(kw) >= 0) {
-                item.style.display = "";
-            } else {
-                item.style.display = "none";
-            }
-        });
-    }
-
-    function _toggleFilterTag(tagId, itemEl) {
-        var idx = _selectedTagIds.indexOf(tagId);
-        if (idx >= 0) {
-            _selectedTagIds.splice(idx, 1);
-        } else {
-            _selectedTagIds.push(tagId);
-        }
-        // 就地更新 UI（不重建整個 popup）
-        if (itemEl) {
-            var isSel = _selectedTagIds.indexOf(tagId) >= 0;
-            if (isSel) itemEl.classList.add("selected");
-            else itemEl.classList.remove("selected");
-            var chk = itemEl.querySelector(".tag-filter-popup-check");
-            if (chk) chk.textContent = isSel ? "\u2713" : "";
-        }
-        _applyFilterState();
-        _notifyFilterChanged();
-    }
-
-    function _applyFilterState() {
-        _ensureDom();
-        if (_dom.btnTagFilter) {
-            var img = _dom.btnTagFilter.querySelector("img");
-            if (_selectedTagIds.length > 0) {
-                _dom.btnTagFilter.classList.add("active-tag");
-                if (img) img.classList.remove("icon-star-inactive");
-            } else {
-                _dom.btnTagFilter.classList.remove("active-tag");
-                if (img) img.classList.add("icon-star-inactive");
-            }
-        }
-        if (_dom.tagFilterCount) {
-            if (_selectedTagIds.length > 0) {
-                _dom.tagFilterCount.textContent = _selectedTagIds.length;
-                _dom.tagFilterCount.classList.add("show");
-            } else {
-                _dom.tagFilterCount.classList.remove("show");
-            }
-        }
-    }
-
-    function toggleFilterPopup() {
-        _ensureDom();
-        if (!_dom.tagFilterPopup) return;
-        var isOpen = _dom.tagFilterPopup.classList.contains("show");
-        if (isOpen) {
-            _dom.tagFilterPopup.classList.remove("show");
-        } else {
-            buildFilterPopup();
-            _dom.tagFilterPopup.classList.add("show");
-        }
-    }
-
-    function closeFilterPopup() {
-        _ensureDom();
-        if (_dom.tagFilterPopup) _dom.tagFilterPopup.classList.remove("show");
-    }
-
-    function _notifyFilterChanged() {
-        if (typeof window._onTagFilterChanged === "function") {
-            window._onTagFilterChanged();
+        _bindCoreEvents();
+        if (window.FilterPanel && typeof window.FilterPanel.setDefinitions === "function") {
+            window.FilterPanel.setDefinitions(_definitions);
         }
     }
 
     function getSelectedTagIds() {
-        return _selectedTagIds.slice();
+        if (window.FilterPanel && typeof window.FilterPanel.getState === "function") {
+            return window.FilterPanel.getState().tagIds;
+        }
+        return [];
     }
 
     // ==================================================================
@@ -541,19 +417,10 @@
     // ==================================================================
     function _bindCoreEvents() {
         _ensureDom();
-        // Header 過濾漏斗按鈕 — 點擊切換 popup
-        if (_dom.btnTagFilter && !_dom.btnTagFilter._bound) {
-            _dom.btnTagFilter._bound = true;
-            _dom.btnTagFilter.addEventListener("click", function (e) { e.stopPropagation(); toggleFilterPopup(); });
-        }
-
-        // 點擊 popup 外部區域關閉
+        // 點擊預覽頁下拉外部區域關閉
         if (!_dom._globalClickBound) {
             _dom._globalClickBound = true;
             document.addEventListener("click", function (e) {
-                if (_dom.tagFilterPopup && _dom.tagFilterPopup.classList.contains("show")) {
-                    if (!_dom.tagFilterWrapper.contains(e.target)) closeFilterPopup();
-                }
                 if (_dom.previewTagsDropdown && _dom.previewTagsDropdown.classList.contains("show")) {
                     if (!_dom.previewTagsAddRowEl) _dom.previewTagsAddRowEl = document.getElementById("preview-tags-add-row");
                     if (_dom.previewTagsAddRowEl && !_dom.previewTagsAddRowEl.contains(e.target)) closeComboDropdown();

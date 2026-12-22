@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
+.pytest_cache/
 dist/
 build/
 *.egg
@@ -46,6 +47,8 @@ user_config/
 # dotenv
 .env
 
-# Claude Code (local settings only)
-.claude/settings.local.json
-.claude/worktrees/
+# Claude Code
+.claude/
+
+# Frontend concept previews (local design drafts)
+frontend/concept-*.html

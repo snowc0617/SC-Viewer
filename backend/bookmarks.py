@@ -96,3 +96,15 @@ class BookmarkManager:
     def get_all(self) -> set[str]:
         """取得所有已書籤的漫畫 ID"""
         return self._bookmarks.copy()
+
+    def reset(self) -> bool:
+        """
+        清空所有書籤並寫回磁碟。
+        寫入失敗時回滾記憶體狀態並回傳 False。
+        """
+        previous = self._bookmarks.copy()
+        self._bookmarks = set()
+        if self.save():
+            return True
+        self._bookmarks = previous
+        return False

@@ -12,6 +12,8 @@ import os
 import random
 import shutil
 import sys
+import threading
+import traceback
 import zipfile
 from pathlib import Path
 from typing import Optional
@@ -21,19 +23,20 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # 確保 backend 目錄在 sys.path 中（供直接執行此檔時使用）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backend import logging_setup
 from backend.bookmarks import BookmarkManager
 from backend.covers import CoverManager
 from backend.next_episode import find_next_episode
+from backend.page_cache import PageListCache
 from backend.pdf import (
-    get_pdf_page_count,
     render_pdf_cover_png,
     render_pdf_page_png,
-    render_pdf_page_thumb_png,
+    render_pdf_page_thumb_pil,
 )
 from backend.scan_cache import ScanCacheManager
 from backend.scanner import MangaScanner
@@ -42,20 +45,13 @@ from backend.tags import TagManager
 from backend.thumbnail import ThumbnailManager
 from backend.utils import safe_print as _safe_print
 
-# 嘗試匯入 RAR 與 natsort（用於壓縮檔內頁面讀取）
+# 嘗試匯入 RAR（用於壓縮檔內頁面位元組讀取）
 try:
     import rarfile as _rarfile
     _RARFILE_AVAILABLE = True
 except ImportError:
     _rarfile = None  # type: ignore
     _RARFILE_AVAILABLE = False
-
-try:
-    import natsort as _natsort
-    _NATSORT_AVAILABLE = True
-except ImportError:
-    _natsort = None  # type: ignore
-    _NATSORT_AVAILABLE = False
 
 # ------------------------------------------------------------------
 # 全域管理器實例（單一使用者，無需複雜的並行控制）
@@ -66,6 +62,7 @@ cover_mgr = CoverManager()
 tag_mgr = TagManager()
 thumbnail_mgr = ThumbnailManager()
 scan_cache_mgr = ScanCacheManager()
+page_cache_mgr = PageListCache()
 
 # 當前掃描結果（記憶體中的漫畫清單）
 _manga_list: list[dict] = []
@@ -80,21 +77,76 @@ _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 # 掃描狀態封裝（遵守 G1：不隨意新增模組層級變數）
 # ------------------------------------------------------------------
 class _ScanState:
-    """封裝掃描狀態標記，供前端與 API 端點查詢當前階段"""
+    """封裝掃描狀態標記與進度，供前端與 API 端點查詢當前階段"""
+
     IDLE = "idle"
     RESTORING = "restoring"
     SCANNING = "scanning"
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._value: str = _ScanState.IDLE
+        # 掃描進度：current = 已完成項目數，total = 本次掃描項目總數
+        self._current: int = 0
+        self._total: int = 0
+        self._current_name: str = ""
+        self._phase: str = ""
 
     @property
     def value(self) -> str:
-        return self._value
+        with self._lock:
+            return self._value
 
     @value.setter
     def value(self, v: str) -> None:
-        self._value = v
+        with self._lock:
+            self._value = v
+            if v == _ScanState.IDLE:
+                self._reset_progress_locked()
+
+    def begin(self, phase: str = "") -> None:
+        """開始新的掃描週期：清除上一輪殘留的進度並記錄階段"""
+        with self._lock:
+            self._reset_progress_locked()
+            self._phase = phase
+
+    def update(self, current: int, total: int, name: str = "") -> None:
+        """更新掃描進度（供掃描器的 progress_callback 呼叫）"""
+        with self._lock:
+            self._current = max(0, int(current))
+            self._total = max(0, int(total))
+            self._current_name = name or ""
+
+    def snapshot(self) -> dict:
+        """回傳可安全序列化為 JSON 的進度快照"""
+        with self._lock:
+            # idle 時一律回報空進度，避免任何殘留值外洩給前端
+            if self._value == _ScanState.IDLE:
+                return {
+                    "current": 0,
+                    "total": 0,
+                    "percent": 0,
+                    "name": "",
+                    "phase": "",
+                }
+
+            total = self._total
+            current = self._current
+            percent = int(round(current / total * 100)) if total > 0 else 0
+            return {
+                "current": current,
+                "total": total,
+                "percent": max(0, min(100, percent)),
+                "name": self._current_name,
+                "phase": self._phase,
+            }
+
+    def _reset_progress_locked(self) -> None:
+        """清除進度欄位（呼叫端必須已持有 lock）"""
+        self._current = 0
+        self._total = 0
+        self._current_name = ""
+        self._phase = ""
 
 
 _scan_state = _ScanState()
@@ -106,33 +158,10 @@ _scan_state = _ScanState()
 
 def _get_archive_image_list(archive_path: Path) -> list[str]:
     """
-    讀取壓縮檔內所有圖片檔案的檔名，並以自然排序後回傳。
-    僅回傳純檔名清單（以 os.path.basename 去除路徑前綴），
-    用於比對時不受壓縮檔內部目錄結構影響。
-
-    :param archive_path: 壓縮檔路徑
-    :return: 排序後的圖片檔名清單
+    透過 PageListCache 取得壓縮檔內自然排序後的圖片成員名稱清單（以 mtime + size 自動失效）。
+    不在記憶體中常駐開啟壓縮檔句柄，避免 Windows 檔案鎖定。
     """
-    ext = archive_path.suffix.lower()
-    file_list: list[str] = []
-
-    if ext in (".zip", ".cbz"):
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            file_list = zf.namelist()
-    elif ext in (".rar", ".cbr") and _RARFILE_AVAILABLE and _rarfile is not None:
-        with _rarfile.RarFile(archive_path, "r") as rf:
-            file_list = rf.namelist()
-    else:
-        return []
-
-    # 過濾圖片檔案
-    imgs = [f for f in file_list if Path(f).suffix.lower() in _IMG_EXTS]
-
-    # 自然排序
-    if _NATSORT_AVAILABLE and _natsort is not None:
-        return _natsort.natsorted(imgs)  # type: ignore[no-any-return]
-    else:
-        return sorted(imgs, key=lambda f: Path(f).name.lower())
+    return page_cache_mgr.get_archive_images(archive_path)
 
 
 def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[bytes]:
@@ -162,33 +191,15 @@ def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[byte
 # 應用生命週期：啟動時自動恢復上次的漫畫掃描
 # ==================================================================
 def _clean_page_thumbs_cache():
-    """清除所有頁面預覽縮圖快取（每次啟動時自動清理）"""
-    page_thumb_dir = thumbnail_mgr.page_thumb_dir
-    if not page_thumb_dir.is_dir():
-        return
-
-    removed = 0
-    freed = 0
-    for f in page_thumb_dir.iterdir():
-        if f.is_file():
-            try:
-                freed += f.stat().st_size
-                f.unlink()
-                removed += 1
-            except OSError:
-                pass
-        elif f.is_dir():
-            try:
-                size = sum(sf.stat().st_size for sf in f.rglob("*") if sf.is_file())
-                freed += size
-                shutil.rmtree(f)
-                removed += 1
-            except OSError:
-                pass
-
+    """
+    依容量上限執行頁面預覽縮圖的 LRU 淘汰（啟動時於背景執行緒呼叫）。
+    未超過高水位（200MB）時保留既有縮圖，使重啟後看過的漫畫可秒開預覽；
+    超過時依 mtime 淘汰最舊檔案至低水位（150MB）。
+    """
+    removed, freed = thumbnail_mgr.prune_page_thumbs()
     if removed > 0:
         size_str = f"{freed / (1024 * 1024):.1f} MB" if freed >= 1024 * 1024 else f"{freed / 1024:.1f} KB"
-        _safe_print(f"[startup] cleaned {removed} page thumb cache files, freed {size_str}")
+        _safe_print(f"[startup] pruned {removed} page thumb cache files (LRU), freed {size_str}")
 
 
 def _refresh_scan_cache():
@@ -271,9 +282,26 @@ def _refresh_stale_thumbnail(manga: dict) -> None:
 
     _safe_print(f"[thumb] source updated, regenerating thumbnail: {manga['id']}")
     try:
-        _regenerate_thumbnail(manga)
+        with thumbnail_mgr.acquire_cache_lock(cache_path):
+            # 取鎖後再次確認，避免多執行緒重複生成同一張封面
+            if manga.get("source_mtime") is not None and current_mtime <= manga["source_mtime"]:
+                return
+            with thumbnail_mgr.worker_slot():
+                _regenerate_thumbnail(manga)
     except Exception as e:
         _safe_print(f"[thumb] regenerate failed {manga['id']}: {e}")
+
+
+def _scan_root_full(root: str) -> list[dict]:
+    """
+    對指定根目錄執行完整掃描並同步更新掃描清單快取。
+    獨立為同步函式，供啟動恢復與 API 端點透過執行緒呼叫（避免阻塞事件迴圈）。
+    """
+    scanner = MangaScanner(root, thumbnail_mgr, cover_mgr, tag_manager=tag_mgr)
+    mlist = scanner.scan(progress_callback=_scan_state.update)
+    scan_cache_mgr.store(root, scanner.top_level_names, mlist)
+    _safe_print(f"[scan] full scan done: {len(mlist)} manga")
+    return mlist
 
 
 def _restore_manga_list_for_root(root: str) -> list[dict]:
@@ -298,7 +326,9 @@ def _restore_manga_list_for_root(root: str) -> list[dict]:
         try:
             scanner = MangaScanner(root_path, thumbnail_mgr, cover_mgr, tag_manager=tag_mgr)
             mlist = scanner.scan_incremental(
-                cached_entry["manga_list"], cached_entry.get("top_level", [])
+                cached_entry["manga_list"],
+                cached_entry.get("top_level", []),
+                progress_callback=_scan_state.update,
             )
             scan_cache_mgr.store(root_path, scanner.top_level_names, mlist)
             _safe_print(f"[scan] incremental scan done: {len(mlist)} manga")
@@ -307,11 +337,7 @@ def _restore_manga_list_for_root(root: str) -> list[dict]:
             _safe_print(f"[scan] incremental scan failed, fallback to full scan: {e}")
 
     # --- 階段 3：完整重新掃描 ---
-    scanner = MangaScanner(root_path, thumbnail_mgr, cover_mgr, tag_manager=tag_mgr)
-    mlist = scanner.scan()
-    scan_cache_mgr.store(root_path, scanner.top_level_names, mlist)
-    _safe_print(f"[scan] full scan done: {len(mlist)} manga")
-    return mlist
+    return _scan_root_full(root_path)
 
 
 def _do_startup_scan_sync():
@@ -332,14 +358,13 @@ def _do_startup_scan_sync():
         return
 
     _current_root = str(root_path.resolve())
+    _scan_state.begin("startup")
 
     try:
         _manga_list = _restore_manga_list_for_root(_current_root)
         _safe_print(f"[startup] restored {len(_manga_list)} manga")
     except Exception as e:
-        _safe_print(f"[startup] restore failed: {e}")
-        import traceback
-        traceback.print_exc()
+        _safe_print(f"[startup] restore failed: {e}\n{traceback.format_exc()}")
         _current_root = str(root_path.resolve())
         _manga_list = []
 
@@ -360,7 +385,12 @@ async def _background_startup_scan():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """FastAPI 生命週期管理：背景非同步恢復掃描，不阻塞伺服器啟動"""
+    """FastAPI 生命週期管理：初始化日誌，背景非同步恢復掃描，不阻塞伺服器啟動"""
+    file_ok = logging_setup.setup_logging()
+    _safe_print(
+        f"[啟動] SC-Viewer 後端啟動，日誌檔：{logging_setup.get_log_file_path()}"
+        f"（{'已啟用' if file_ok else '無法寫入，僅終端機輸出'}）"
+    )
     asyncio.create_task(_background_startup_scan())
     yield
 
@@ -394,6 +424,7 @@ async def get_status():
     - 是否已選擇漫畫目錄
     - 漫畫總數
     - 掃描狀態（idle / restoring / scanning）
+    - 掃描進度（目前項目數、總數、百分比、目前漫畫名稱）
     - 縮圖快取路徑
     """
     return {
@@ -401,8 +432,50 @@ async def get_status():
         "root_folder": _current_root,
         "manga_count": len(_manga_list),
         "scan_state": _scan_state.value,
+        "scan_progress": _scan_state.snapshot(),
         "thumb_cache": str(thumbnail_mgr.cache_dir),
     }
+
+
+# ------------------------------------------------------------------
+# 應用程式日誌
+# ------------------------------------------------------------------
+@app.get("/api/logs")
+async def get_logs(
+    lines: int = Query(200, ge=1, le=1000, description="回傳最近的日誌行數（1-1000）")
+):
+    """
+    回傳最近的應用程式日誌（純文字行，UTF-8）。
+
+    :param lines: 最多回傳的行數
+    :return: {lines: [...], count, truncated, log_file}
+    """
+    try:
+        entries, truncated = logging_setup.read_log_tail(lines)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"讀取日誌失敗：{e}")
+
+    return {
+        "lines": entries,
+        "count": len(entries),
+        "truncated": truncated,
+        "log_file": str(logging_setup.LOG_FILE),
+    }
+
+
+@app.delete("/api/logs")
+async def clear_logs():
+    """
+    清除目前的應用程式日誌與輪替備份。
+
+    :return: {cleared: True}
+    """
+    if not logging_setup.clear_log():
+        raise HTTPException(
+            status_code=500,
+            detail="清除日誌失敗，請確認 user_config/logs/ 的寫入權限與磁碟空間",
+        )
+    return {"cleared": True}
 
 
 # ------------------------------------------------------------------
@@ -448,6 +521,7 @@ async def select_folder():
 
     # 執行掃描
     _scan_state.value = _ScanState.SCANNING
+    _scan_state.begin("select")
     folder_path = Path(folder).resolve()
     if not folder_path.is_dir():
         _scan_state.value = _ScanState.IDLE
@@ -455,8 +529,13 @@ async def select_folder():
     _current_root = str(folder_path)
 
     try:
-        # 三階段恢復：快取有效 → 直接恢復；否則增量/完整掃描
-        _manga_list = _restore_manga_list_for_root(_current_root)
+        # 三階段恢復：快取有效 → 直接恢復；否則增量/完整掃描。
+        # 掃描可能耗時數十秒（NAS），放到執行緒執行，讓 /api/status 能即時回報進度。
+        loop = asyncio.get_running_loop()
+        _manga_list = await loop.run_in_executor(
+            None, _restore_manga_list_for_root, _current_root
+        )
+        page_cache_mgr.clear()
 
         # 儲存根目錄設定（失敗僅警告：本次瀏覽仍可用，但下次啟動不會自動載入）
         settings_saved = settings_mgr.set("root_folder", _current_root)
@@ -486,10 +565,12 @@ async def rescan():
         raise HTTPException(status_code=400, detail="尚未選擇漫畫目錄")
 
     _scan_state.value = _ScanState.SCANNING
+    _scan_state.begin("rescan")
     try:
-        scanner = MangaScanner(_current_root, thumbnail_mgr, cover_mgr, tag_manager=tag_mgr)
-        _manga_list = scanner.scan()
-        scan_cache_mgr.store(_current_root, scanner.top_level_names, _manga_list)
+        # 完整掃描放到執行緒執行，讓 /api/status 能即時回報目前掃描到的漫畫
+        loop = asyncio.get_running_loop()
+        _manga_list = await loop.run_in_executor(None, _scan_root_full, _current_root)
+        page_cache_mgr.clear()
 
         return {
             "manga_list": _manga_list,
@@ -512,6 +593,9 @@ async def list_manga(
     random_seed: Optional[int] = Query(None, description="隨機排序種子（sort=random 時使用，相同種子產生相同順序；省略時每次請求順序皆不同）"),
     bookmarked_only: bool = Query(False, description="僅顯示已加入書籤的漫畫"),
     tag_ids: str = Query("", description="僅顯示帶有指定標籤的漫畫（逗號分隔多個 tag_id）"),
+    tag_mode: str = Query("or", description="多標籤比對模式：or（符合任一）或 and（符合全部）"),
+    file_type: str = Query("", description="檔案類型過濾：folder, archive, pdf"),
+    no_cover_only: bool = Query(False, description="僅顯示無封面的漫畫"),
 ):
     """
     回傳經過搜尋、排序、分頁處理後的漫畫清單。
@@ -550,10 +634,27 @@ async def list_manga(
         bookmarked_ids = bookmark_mgr.get_all()
         items = [m for m in items if m["id"] in bookmarked_ids]
 
-    # --- 步驟 2.5：套用標籤過濾（OR 邏輯：符合任一個標籤即納入）---
+    # --- 步驟 2.5：套用標籤過濾（支援 or / and 模式）---
     if tag_ids.strip():
-        wanted = set(tag_ids.split(","))
-        items = [m for m in items if wanted & set(tag_mgr.get_manga_tags(m["id"]))]
+        wanted = {tid.strip() for tid in tag_ids.split(",") if tid.strip()}
+        if wanted:
+            if tag_mode.lower() == "and":
+                items = [m for m in items if wanted.issubset(set(tag_mgr.get_manga_tags(m["id"])))]
+            else:
+                items = [m for m in items if wanted & set(tag_mgr.get_manga_tags(m["id"]))]
+
+    # --- 步驟 2.6：套用檔案類型過濾 ---
+    ft = file_type.strip().lower()
+    if ft == "folder":
+        items = [m for m in items if not m.get("is_archive") and not m.get("is_pdf")]
+    elif ft == "archive":
+        items = [m for m in items if m.get("is_archive")]
+    elif ft == "pdf":
+        items = [m for m in items if m.get("is_pdf")]
+
+    # --- 步驟 2.7：套用無封面過濾 ---
+    if no_cover_only:
+        items = [m for m in items if not m.get("has_cover")]
 
     # --- 步驟 3：套用排序 ---
     reverse = order.lower() == "desc"
@@ -597,11 +698,14 @@ async def list_manga(
 # 取得縮圖（僅提供壓縮後的快取縮圖）
 # ------------------------------------------------------------------
 @app.get("/api/thumbnail/{manga_id}")
-async def get_thumbnail(manga_id: str):
+def get_thumbnail(manga_id: str):
     """
     回傳指定漫畫的縮圖（JPEG 格式）。
     前端嚴禁直接請求原始圖片，所有縮圖均由此端點提供，
     確保只回傳經過 Pillow 壓縮的快取版本。
+
+    使用同步 def 由 FastAPI 執行緒池並行處理，避免阻塞 asyncio 事件迴圈；
+    搭配單鍵鎖與原子寫入防止多執行緒競爭。
 
     若快取不存在，會嘗試重新生成：
     - 實體資料夾 → 從 cover_path 重新生成
@@ -614,18 +718,21 @@ async def get_thumbnail(manga_id: str):
 
     if cache_path.exists():
         # 惰性驗證：來源檔案更新後重新生成縮圖（掃描清單快取恢復的資料同樣適用）
-        manga = next((m for m in _manga_list if m["id"] == manga_id), None)
+        manga = _find_manga(manga_id)
         if manga is not None:
             _refresh_stale_thumbnail(manga)
             cache_path = thumbnail_mgr.get_cache_path(manga_id)
 
     if not cache_path.exists():
         # 嘗試重新生成（漫畫可能仍在清單中但快取被刪除）
-        manga = next((m for m in _manga_list if m["id"] == manga_id), None)
+        manga = _find_manga(manga_id)
         if manga:
-            new_cache_path = _regenerate_thumbnail(manga)
-            if new_cache_path is not None:
-                cache_path = new_cache_path
+            with thumbnail_mgr.acquire_cache_lock(cache_path):
+                if not cache_path.exists():
+                    with thumbnail_mgr.worker_slot():
+                        new_cache_path = _regenerate_thumbnail(manga)
+                        if new_cache_path is not None:
+                            cache_path = new_cache_path
 
     if not cache_path.exists():
         raise HTTPException(status_code=404, detail="縮圖不存在")
@@ -768,7 +875,7 @@ _COVER_MIME = {
 
 def _get_manga_or_404(manga_id: str) -> dict:
     """依 ID 查詢記憶體中的漫畫，找不到時拋出 404。"""
-    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
+    manga = _find_manga(manga_id)
     if not manga:
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
     return manga
@@ -818,6 +925,29 @@ def _ask_open_filename(title: str, initialdir: str) -> str:
         )
 
 
+def _finalize_custom_cover(manga: dict, manga_id: str, saved_path: Path) -> dict:
+    """
+    自訂封面共用收尾（P1）：刪除舊封面縮圖 → 重新生成縮圖 → 更新記憶體中繼資料。
+    """
+    old_cache = thumbnail_mgr.get_cache_path(manga_id)
+    if old_cache.exists():
+        old_cache.unlink()
+
+    thumbnail_mgr.generate(saved_path, manga_id)
+
+    manga["cover_path"] = str(saved_path)
+    manga["has_cover"] = True
+    manga["is_custom_cover"] = True
+
+    _safe_print(f"[API] set custom cover for: {manga['name']}")
+    return {
+        "success": True,
+        "manga_id": manga_id,
+        "cover_path": str(saved_path),
+        "message": "封面已設定完成",
+    }
+
+
 def _apply_custom_cover(manga_id: str, source_path: Path) -> dict:
     """
     將來源圖片套用為指定漫畫的自訂封面：
@@ -828,10 +958,8 @@ def _apply_custom_cover(manga_id: str, source_path: Path) -> dict:
     :return: 成功後的回應 payload（與 set-cover 一致）
     :raises HTTPException: 漫畫不存在 / 格式不支援 / 套用失敗
     """
-    # 驗證漫畫存在
     manga = _get_manga_or_404(manga_id)
 
-    # 驗證檔案類型、存在性與大小
     ext = source_path.suffix.lower()
     if ext not in _IMG_EXTS:
         raise HTTPException(
@@ -844,34 +972,45 @@ def _apply_custom_cover(manga_id: str, source_path: Path) -> dict:
         raise HTTPException(status_code=400, detail="圖片檔案過大，請選擇小於 20MB 的圖片")
 
     try:
-        # 使用 CoverManager 儲存自訂封面
         saved_path = cover_mgr.set_cover(manga_id, source_path)
         if saved_path is None:
             raise HTTPException(
                 status_code=500,
                 detail="封面對應表寫入失敗，請確認 user_config/ 的寫入權限與磁碟空間",
             )
+        return _finalize_custom_cover(manga, manga_id, saved_path)
 
-        # 刪除舊的縮圖快取（強制重新生成）
-        old_cache = thumbnail_mgr.get_cache_path(manga_id)
-        if old_cache.exists():
-            old_cache.unlink()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"設定封面失敗：{e}")
 
-        # 從自訂封面生成新的縮圖
-        thumbnail_mgr.generate(saved_path, manga_id)
 
-        # 更新記憶體中的漫畫資料
-        manga["cover_path"] = str(saved_path)
-        manga["has_cover"] = True
-        manga["is_custom_cover"] = True
+def _apply_custom_cover_bytes(manga_id: str, image_bytes: bytes, ext: str) -> dict:
+    """
+    將記憶體中的圖片位元組套用為指定漫畫的自訂封面（供壓縮檔／PDF 內頁選取使用，
+    絕不將壓縮檔解壓至硬碟）。
+    """
+    manga = _get_manga_or_404(manga_id)
+    norm_ext = (ext or "").lower()
+    if norm_ext not in _IMG_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支援的圖片格式：{norm_ext}，請使用 JPG/PNG/WebP/BMP/GIF",
+        )
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="圖片內容為空")
+    if len(image_bytes) > _MAX_COVER_BYTES:
+        raise HTTPException(status_code=400, detail="圖片檔案過大，請選擇小於 20MB 的圖片")
 
-        _safe_print(f"[API] set custom cover for: {manga['name']}")
-        return {
-            "success": True,
-            "manga_id": manga_id,
-            "cover_path": str(saved_path),
-            "message": "封面已設定完成",
-        }
+    try:
+        saved_path = cover_mgr.set_cover_bytes(manga_id, image_bytes, norm_ext)
+        if saved_path is None:
+            raise HTTPException(
+                status_code=500,
+                detail="封面對應表寫入失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+            )
+        return _finalize_custom_cover(manga, manga_id, saved_path)
 
     except HTTPException:
         raise
@@ -974,6 +1113,17 @@ class _CoverPathRequest(BaseModel):
     path: str
 
 
+class _CoverFromPageRequest(BaseModel):
+    """直接從漫畫內頁挑選封面的頁碼請求（0-based）。"""
+
+    page_index: int = Field(..., ge=0, description="頁面索引（從 0 開始）")
+
+
+def _get_folder_image_list(folder_path: Path) -> list[Path]:
+    """取得實體資料夾內所有圖片檔案清單（透過 PageListCache 快取，排序與 pages / page API 一致）。"""
+    return [folder_path / name for name, _ in page_cache_mgr.get_folder_images(folder_path)]
+
+
 @app.post("/api/apply-cover/{manga_id}")
 async def apply_cover(manga_id: str, req: _CoverPathRequest):
     """
@@ -981,6 +1131,50 @@ async def apply_cover(manga_id: str, req: _CoverPathRequest):
     （前端完成預覽確認後呼叫）。
     """
     return _apply_custom_cover(manga_id, Path(req.path))
+
+
+@app.post("/api/manga/{manga_id}/cover-from-page")
+def set_cover_from_page(manga_id: str, req: _CoverFromPageRequest):
+    """
+    將指定漫畫的第 page_index 頁（0-based）直接設為該漫畫的自訂封面。
+    同時支援實體資料夾、壓縮檔（ZIP/CBZ/RAR/CBR，於記憶體讀取不解壓）與 PDF。
+    """
+    manga = _get_manga_or_404(manga_id)
+    page_index = req.page_index
+
+    if manga.get("type") == "archive":
+        archive_path = Path(manga["full_path"])
+        if not archive_path.is_file():
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
+        img_names = _get_archive_image_list(archive_path)
+        if page_index >= len(img_names):
+            raise HTTPException(status_code=404, detail="頁碼超出範圍")
+        target_file = img_names[page_index]
+        data = _read_archive_file_bytes(archive_path, target_file)
+        if data is None:
+            raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
+        ext = Path(target_file).suffix.lower()
+        return _apply_custom_cover_bytes(manga_id, data, ext)
+
+    if manga.get("type") == "pdf":
+        pdf_path = Path(manga["full_path"])
+        if not pdf_path.is_file():
+            raise HTTPException(status_code=404, detail="PDF 已不存在")
+        total = page_cache_mgr.get_pdf_page_count(pdf_path)
+        if page_index >= total:
+            raise HTTPException(status_code=404, detail="頁碼超出範圍")
+        data = render_pdf_page_png(pdf_path, page_index)
+        if data is None:
+            raise HTTPException(status_code=500, detail="無法渲染 PDF 頁面")
+        return _apply_custom_cover_bytes(manga_id, data, ".png")
+
+    folder_path = Path(manga["full_path"])
+    if not folder_path.is_dir():
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+    images = _get_folder_image_list(folder_path)
+    if page_index >= len(images):
+        raise HTTPException(status_code=404, detail="頁碼超出範圍")
+    return _apply_custom_cover(manga_id, images[page_index])
 
 
 # ------------------------------------------------------------------
@@ -1047,17 +1241,15 @@ async def update_settings(updates: dict):
 # 漫畫閱讀器 — 取得漫畫資料夾內的所有圖片頁面
 # ------------------------------------------------------------------
 @app.get("/api/manga/{manga_id}/pages")
-async def get_manga_pages(manga_id: str):
+def get_manga_pages(manga_id: str):
     """
     回傳指定漫畫內所有圖片檔案的資訊，供前端閱讀器依序顯示每一頁。
     支援實體資料夾、壓縮檔（ZIP/CBZ/RAR/CBR）與 PDF（渲染為頁面清單）。
+    使用同步 def + PageListCache 避免阻塞事件迴圈，並為後續 21 頁預覽縮圖預熱清單快取。
     """
-    # 尋找對應漫畫
-    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
-    if not manga:
-        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
+    manga = _get_manga_or_404(manga_id)
 
-    # --- 壓縮檔：從記憶體讀取檔案清單 ---
+    # --- 壓縮檔：從快取／記憶體讀取檔案清單 ---
     if manga.get("type") == "archive":
         archive_path = Path(manga["full_path"])
         if not archive_path.is_file():
@@ -1079,13 +1271,13 @@ async def get_manga_pages(manga_id: str):
             ],
         }
 
-    # --- PDF 檔：從記憶體渲染頁面清單 ---
+    # --- PDF 檔：從快取／記憶體讀取頁數清單 ---
     if manga.get("type") == "pdf":
         pdf_path = Path(manga["full_path"])
         if not pdf_path.is_file():
             raise HTTPException(status_code=404, detail="PDF 已不存在")
 
-        total = get_pdf_page_count(pdf_path)
+        total = page_cache_mgr.get_pdf_page_count(pdf_path)
         if total <= 0:
             raise HTTPException(status_code=500, detail="無法讀取 PDF 頁數")
 
@@ -1103,19 +1295,12 @@ async def get_manga_pages(manga_id: str):
             ],
         }
 
-    # --- 實體資料夾 ---
+    # --- 實體資料夾（單次 scandir 並快取檔名與大小）---
     folder_path = Path(manga["full_path"])
     if not folder_path.is_dir():
         raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
 
-    # 收集所有圖片檔案（依檔名字母排序）
-    images = sorted(
-        [
-            f for f in folder_path.iterdir()
-            if f.is_file() and f.suffix.lower() in _IMG_EXTS
-        ],
-        key=lambda f: f.name.lower(),
-    )
+    images = page_cache_mgr.get_folder_images(folder_path)
 
     return {
         "manga_id": manga_id,
@@ -1124,16 +1309,16 @@ async def get_manga_pages(manga_id: str):
         "pages": [
             {
                 "index": i,
-                "filename": img.name,
-                "size_bytes": img.stat().st_size,
+                "filename": name,
+                "size_bytes": size_bytes,
             }
-            for i, img in enumerate(images)
+            for i, (name, size_bytes) in enumerate(images)
         ],
     }
 
 
 @app.get("/api/manga/{manga_id}/page/{page_index}")
-async def get_manga_page(manga_id: str, page_index: int):
+def get_manga_page(manga_id: str, page_index: int):
     """
     回傳漫畫的指定頁面圖片（原始檔案）。
     page_index 從 0 開始，對應 get_manga_pages 回傳的 index。
@@ -1143,20 +1328,7 @@ async def get_manga_page(manga_id: str, page_index: int):
     - 壓縮檔 → 從記憶體讀取後以 Response(bytes) 回傳（不解壓到硬碟）
     - PDF → 於記憶體渲染頁面後以 Response(bytes) 回傳
     """
-    # 尋找對應漫畫
-    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
-    if not manga:
-        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
-
-    # 根據副檔名決定 MIME 類型
-    mime_map = {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".webp": "image/webp",
-        ".bmp": "image/bmp",
-        ".gif": "image/gif",
-    }
+    manga = _get_manga_or_404(manga_id)
 
     # --- 壓縮檔：從記憶體讀取 ---
     if manga.get("type") == "archive":
@@ -1176,7 +1348,7 @@ async def get_manga_page(manga_id: str, page_index: int):
             raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
 
         ext = Path(target_file).suffix.lower()
-        media_type = mime_map.get(ext, "image/jpeg")
+        media_type = _COVER_MIME.get(ext, "image/jpeg")
 
         return Response(
             content=data,
@@ -1194,7 +1366,7 @@ async def get_manga_page(manga_id: str, page_index: int):
         if not pdf_path.is_file():
             raise HTTPException(status_code=404, detail="PDF 已不存在")
 
-        total = get_pdf_page_count(pdf_path)
+        total = page_cache_mgr.get_pdf_page_count(pdf_path)
         if page_index < 0 or page_index >= total:
             raise HTTPException(status_code=404, detail="頁碼超出範圍")
 
@@ -1217,21 +1389,18 @@ async def get_manga_page(manga_id: str, page_index: int):
     if not folder_path.is_dir():
         raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
 
-    # 重新排序取得目標檔案
-    images = sorted(
-        [
-            f for f in folder_path.iterdir()
-            if f.is_file() and f.suffix.lower() in _IMG_EXTS
-        ],
-        key=lambda f: f.name.lower(),
-    )
+    images = page_cache_mgr.get_folder_images(folder_path)
 
     if page_index < 0 or page_index >= len(images):
         raise HTTPException(status_code=404, detail="頁碼超出範圍")
 
-    img_path = images[page_index]
+    img_name = images[page_index][0]
+    img_path = folder_path / img_name
+    if not img_path.is_file():
+        raise HTTPException(status_code=404, detail="圖片檔案已不存在")
+
     ext = img_path.suffix.lower()
-    media_type = mime_map.get(ext, "image/jpeg")
+    media_type = _COVER_MIME.get(ext, "image/jpeg")
 
     return FileResponse(
         path=str(img_path),
@@ -1244,109 +1413,10 @@ async def get_manga_page(manga_id: str, page_index: int):
     )
 
 
-# ------------------------------------------------------------------
-# 頁面預覽縮圖
-# ------------------------------------------------------------------
-@app.get("/api/manga/{manga_id}/page/{page_index}/thumb")
-async def get_manga_page_thumb(manga_id: str, page_index: int):
-    """
-    回傳漫畫指定頁面的預覽縮圖（200px 寬 JPEG）。
-    縮圖會快取在 .thumb_cache/page_thumbs/ 目錄中，
-    若快取不存在則即時生成。
-
-    支援實體資料夾、壓縮檔與 PDF。
-    """
-    # 檢查快取
-    cache_path = thumbnail_mgr.get_page_thumb_cache_path(manga_id, page_index)
-    if cache_path.exists():
-        return FileResponse(
-            path=str(cache_path),
-            media_type="image/jpeg",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "X-Page-Index": str(page_index),
-            },
-        )
-
-    # 尋找對應漫畫
-    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
-    if not manga:
-        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
-
-    # --- 壓縮檔：從記憶體讀取並生成縮圖 ---
-    if manga.get("type") == "archive":
-        archive_path = Path(manga["full_path"])
-        if not archive_path.is_file():
-            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
-
-        img_names = _get_archive_image_list(archive_path)
-        if page_index < 0 or page_index >= len(img_names):
-            raise HTTPException(status_code=404, detail="頁碼超出範圍")
-
-        data = _read_archive_file_bytes(archive_path, img_names[page_index])
-        if data is None:
-            raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
-
-        result = thumbnail_mgr.generate_page_thumb_from_bytes(data, manga_id, page_index)
-        if result is None:
-            raise HTTPException(status_code=500, detail="無法生成頁面縮圖")
-
-        return FileResponse(
-            path=str(result),
-            media_type="image/jpeg",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "X-Page-Index": str(page_index),
-            },
-        )
-
-    # --- PDF 檔：小尺寸渲染後生成縮圖 ---
-    if manga.get("type") == "pdf":
-        pdf_path = Path(manga["full_path"])
-        if not pdf_path.is_file():
-            raise HTTPException(status_code=404, detail="PDF 已不存在")
-
-        total = get_pdf_page_count(pdf_path)
-        if page_index < 0 or page_index >= total:
-            raise HTTPException(status_code=404, detail="頁碼超出範圍")
-
-        data = render_pdf_page_thumb_png(pdf_path, page_index)
-        if data is None:
-            raise HTTPException(status_code=500, detail="無法渲染 PDF 頁面")
-
-        result = thumbnail_mgr.generate_page_thumb_from_bytes(data, manga_id, page_index)
-        if result is None:
-            raise HTTPException(status_code=500, detail="無法生成頁面縮圖")
-
-        return FileResponse(
-            path=str(result),
-            media_type="image/jpeg",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "X-Page-Index": str(page_index),
-            },
-        )
-
-    # --- 實體資料夾 ---
-    folder_path = Path(manga["full_path"])
-    if not folder_path.is_dir():
-        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
-
-    images = sorted(
-        [f for f in folder_path.iterdir()
-         if f.is_file() and f.suffix.lower() in _IMG_EXTS],
-        key=lambda f: f.name.lower(),
-    )
-
-    if page_index < 0 or page_index >= len(images):
-        raise HTTPException(status_code=404, detail="頁碼超出範圍")
-
-    result = thumbnail_mgr.generate_page_thumb(images[page_index], manga_id, page_index)
-    if result is None:
-        raise HTTPException(status_code=500, detail="無法生成頁面縮圖")
-
+def _page_thumb_response(cache_path: Path, page_index: int) -> FileResponse:
+    """建立頁面預覽縮圖的標準 FileResponse（P1 共用）"""
     return FileResponse(
-        path=str(result),
+        path=str(cache_path),
         media_type="image/jpeg",
         headers={
             "Cache-Control": "public, max-age=86400",
@@ -1356,8 +1426,189 @@ async def get_manga_page_thumb(manga_id: str, page_index: int):
 
 
 # ------------------------------------------------------------------
-# 快取管理
+# 頁面預覽縮圖
 # ------------------------------------------------------------------
+@app.get("/api/manga/{manga_id}/page/{page_index}/thumb")
+def get_manga_page_thumb(manga_id: str, page_index: int):
+    """
+    回傳漫畫指定頁面的預覽縮圖（200px 寬 JPEG）。
+    縮圖會跨重啟持久化快取於 .thumb_cache/page_thumbs/ 目錄（200MB LRU 上限），
+    命中前會以來源檔案／資料夾的 mtime 驗證新鮮度，避免外部修改後顯示過期舊圖。
+
+    效能與並行設計：
+    - 使用同步 def 交由 FastAPI 執行緒池多核並行，不阻塞 asyncio 事件迴圈
+    - 頁面清單走 PageListCache（以 mtime 驗證），避免 21 頁預覽重複列舉／開檔
+    - 同縮圖以 acquire_cache_lock() 防重複計算，寫入採原子替換，並以 worker_slot() 節流
+
+    支援實體資料夾、壓縮檔與 PDF。
+    """
+    manga = _get_manga_or_404(manga_id)
+    manga_type = manga.get("type")
+    cache_path = thumbnail_mgr.get_page_thumb_cache_path(manga_id, page_index)
+
+    if manga_type == "archive":
+        archive_path = Path(manga["full_path"])
+        try:
+            source_mtime = archive_path.stat().st_mtime
+        except OSError:
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
+        if not archive_path.is_file():
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
+
+        # 快速路徑：快取存在且比來源壓縮檔新 → 節流觸摸 LRU 時間戳後直接回傳
+        if thumbnail_mgr.is_page_thumb_fresh(manga_id, page_index, source_mtime):
+            thumbnail_mgr.touch_page_thumb(cache_path)
+            return _page_thumb_response(cache_path, page_index)
+
+        img_names = _get_archive_image_list(archive_path)
+        if page_index < 0 or page_index >= len(img_names):
+            raise HTTPException(status_code=404, detail="頁碼超出範圍")
+        target_member = img_names[page_index]
+
+        with thumbnail_mgr.acquire_cache_lock(cache_path):
+            if thumbnail_mgr.is_page_thumb_fresh(manga_id, page_index, source_mtime):
+                thumbnail_mgr.touch_page_thumb(cache_path)
+                return _page_thumb_response(cache_path, page_index)
+            with thumbnail_mgr.worker_slot():
+                data = _read_archive_file_bytes(archive_path, target_member)
+                if data is None:
+                    raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
+                result = thumbnail_mgr.generate_page_thumb_from_bytes(data, manga_id, page_index)
+                if result is None:
+                    raise HTTPException(status_code=500, detail="無法生成頁面縮圖")
+                return _page_thumb_response(result, page_index)
+
+    if manga_type == "pdf":
+        pdf_path = Path(manga["full_path"])
+        try:
+            source_mtime = pdf_path.stat().st_mtime
+        except OSError:
+            raise HTTPException(status_code=404, detail="PDF 已不存在")
+        if not pdf_path.is_file():
+            raise HTTPException(status_code=404, detail="PDF 已不存在")
+
+        if thumbnail_mgr.is_page_thumb_fresh(manga_id, page_index, source_mtime):
+            thumbnail_mgr.touch_page_thumb(cache_path)
+            return _page_thumb_response(cache_path, page_index)
+
+        total = page_cache_mgr.get_pdf_page_count(pdf_path)
+        if page_index < 0 or page_index >= total:
+            raise HTTPException(status_code=404, detail="頁碼超出範圍")
+
+        with thumbnail_mgr.acquire_cache_lock(cache_path):
+            if thumbnail_mgr.is_page_thumb_fresh(manga_id, page_index, source_mtime):
+                thumbnail_mgr.touch_page_thumb(cache_path)
+                return _page_thumb_response(cache_path, page_index)
+            with thumbnail_mgr.worker_slot():
+                pil_img = render_pdf_page_thumb_pil(pdf_path, page_index)
+                if pil_img is None:
+                    raise HTTPException(status_code=500, detail="無法渲染 PDF 頁面")
+                try:
+                    result = thumbnail_mgr.generate_page_thumb_from_pil(pil_img, manga_id, page_index)
+                finally:
+                    pil_img.close()
+                if result is None:
+                    raise HTTPException(status_code=500, detail="無法生成頁面縮圖")
+                return _page_thumb_response(result, page_index)
+
+    # --- 實體資料夾 ---
+    folder_path = Path(manga["full_path"])
+    try:
+        folder_mtime = folder_path.stat().st_mtime
+    except OSError:
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+    if not folder_path.is_dir():
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+
+    images = page_cache_mgr.get_folder_images(folder_path)
+    if page_index < 0 or page_index >= len(images):
+        raise HTTPException(status_code=404, detail="頁碼超出範圍")
+
+    img_path = folder_path / images[page_index][0]
+    try:
+        img_mtime = img_path.stat().st_mtime
+    except OSError:
+        raise HTTPException(status_code=404, detail="圖片檔案已不存在")
+    if not img_path.is_file():
+        raise HTTPException(status_code=404, detail="圖片檔案已不存在")
+
+    # 同時取資料夾（增刪頁／頁碼位移）與該圖片（原地覆蓋）兩者較新時間驗證
+    source_mtime = max(folder_mtime, img_mtime)
+    if thumbnail_mgr.is_page_thumb_fresh(manga_id, page_index, source_mtime):
+        thumbnail_mgr.touch_page_thumb(cache_path)
+        return _page_thumb_response(cache_path, page_index)
+
+    with thumbnail_mgr.acquire_cache_lock(cache_path):
+        if thumbnail_mgr.is_page_thumb_fresh(manga_id, page_index, source_mtime):
+            thumbnail_mgr.touch_page_thumb(cache_path)
+            return _page_thumb_response(cache_path, page_index)
+        with thumbnail_mgr.worker_slot():
+            result = thumbnail_mgr.generate_page_thumb(img_path, manga_id, page_index)
+            if result is None:
+                raise HTTPException(status_code=500, detail="無法生成頁面縮圖")
+            return _page_thumb_response(result, page_index)
+
+
+# ------------------------------------------------------------------
+# 快取管理與應用程式重置
+# ------------------------------------------------------------------
+def _format_bytes(num_bytes: int) -> str:
+    """將位元組數格式化為人類可讀的字串（bytes / KB / MB）"""
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    if num_bytes >= 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes} bytes"
+
+
+def _clear_thumb_cache(include_custom_covers: bool = False) -> tuple[int, int]:
+    """
+    清除縮圖快取目錄內的檔案與子目錄。
+    :param include_custom_covers: 是否一併清除 custom_covers 目錄內的檔案（預設保留）
+    :return: (removed_count, freed_bytes)
+    """
+    cache_dir = thumbnail_mgr.cache_dir
+    removed_count = 0
+    freed_bytes = 0
+
+    if not cache_dir.exists():
+        return removed_count, freed_bytes
+
+    for item in cache_dir.iterdir():
+        if item.name == "custom_covers":
+            if not include_custom_covers:
+                continue
+            if item.is_dir():
+                for sub in item.iterdir():
+                    try:
+                        if sub.is_file():
+                            freed_bytes += sub.stat().st_size
+                            sub.unlink()
+                            removed_count += 1
+                        elif sub.is_dir():
+                            size = sum(f.stat().st_size for f in sub.rglob("*") if f.is_file())
+                            freed_bytes += size
+                            shutil.rmtree(sub)
+                            removed_count += 1
+                    except OSError as e:
+                        _safe_print(f"[cache] failed to remove {sub}: {e}")
+            continue
+        try:
+            if item.is_file():
+                freed_bytes += item.stat().st_size
+                item.unlink()
+                removed_count += 1
+            elif item.is_dir():
+                size = sum(f.stat().st_size for f in item.rglob("*") if f.is_file())
+                freed_bytes += size
+                shutil.rmtree(item)
+                removed_count += 1
+        except OSError as e:
+            _safe_print(f"[cache] failed to remove {item}: {e}")
+
+    return removed_count, freed_bytes
+
+
 @app.post("/api/cache/clear")
 async def clear_cache():
     """
@@ -1365,38 +1616,8 @@ async def clear_cache():
     下次瀏覽時會自動重新生成縮圖。
     保留 custom_covers 目錄中的自訂封面圖片。
     """
-    import shutil
-
-    cache_dir = thumbnail_mgr.cache_dir
-    removed_count = 0
-    freed_bytes = 0
-
-    if cache_dir.exists():
-        for item in cache_dir.iterdir():
-            # 保留自訂封面目錄
-            if item.name == "custom_covers":
-                continue
-            try:
-                if item.is_file():
-                    freed_bytes += item.stat().st_size
-                    item.unlink()
-                    removed_count += 1
-                elif item.is_dir():
-                    # 移除子目錄及其內容（custom_covers 除外）
-                    size = sum(f.stat().st_size for f in item.rglob("*") if f.is_file())
-                    freed_bytes += size
-                    shutil.rmtree(item)
-                    removed_count += 1
-            except OSError as e:
-                _safe_print(f"[cache] failed to remove {item}: {e}")
-
-    # 格式化釋放的空間
-    if freed_bytes >= 1024 * 1024:
-        size_str = f"{freed_bytes / (1024 * 1024):.1f} MB"
-    elif freed_bytes >= 1024:
-        size_str = f"{freed_bytes / 1024:.1f} KB"
-    else:
-        size_str = f"{freed_bytes} bytes"
+    removed_count, freed_bytes = _clear_thumb_cache(include_custom_covers=False)
+    size_str = _format_bytes(freed_bytes)
 
     _safe_print(f"[cache] cleared {removed_count} files, freed {size_str}")
 
@@ -1431,16 +1652,89 @@ async def cache_stats():
                         file_count += 1
                         total_size += f.stat().st_size
 
-    if total_size >= 1024 * 1024:
-        size_str = f"{total_size / (1024 * 1024):.1f} MB"
-    elif total_size >= 1024:
-        size_str = f"{total_size / 1024:.1f} KB"
-    else:
-        size_str = f"{total_size} bytes"
-
     return {
         "file_count": file_count,
-        "total_size": size_str,
+        "total_size": _format_bytes(total_size),
+    }
+
+
+@app.post("/api/app/reset")
+async def reset_app():
+    """
+    重置所有本地暫存與個人化資料，讓應用程式回到初始狀態：
+    - 清除縮圖快取（封面縮圖、頁面縮圖）與自訂封面圖片
+    - 重設個人化設定（主題、排序、每頁數量、語言、漫畫根目錄記憶）
+    - 清空書籤、自訂封面記錄、標籤定義與漫畫標記對應、掃描快取、應用程式日誌
+    - 清空記憶體中的漫畫清單與目前根目錄
+
+    絕對不會刪除或修改使用者的任何漫畫資料夾、壓縮檔或 PDF 檔案。
+    """
+    global _manga_list, _current_root
+
+    if _scan_state.value != _ScanState.IDLE:
+        raise HTTPException(
+            status_code=409,
+            detail="目前正在掃描漫畫目錄，請等待掃描完成後再進行重置",
+        )
+
+    # 先統計 custom_covers 檔案大小（實際刪檔交由 cover_mgr.reset()，寫入失敗可安全回滾）
+    custom_covers_dir = thumbnail_mgr.cache_dir / "custom_covers"
+    custom_cover_files = 0
+    custom_cover_bytes = 0
+    if custom_covers_dir.is_dir():
+        for f in custom_covers_dir.rglob("*"):
+            if f.is_file():
+                try:
+                    custom_cover_files += 1
+                    custom_cover_bytes += f.stat().st_size
+                except OSError:
+                    pass
+
+    # 步驟 1：重置各資料管理器（錯誤隔離，記錄失敗項目）
+    failed: list[str] = []
+    reset_steps = [
+        ("settings", settings_mgr.reset),
+        ("bookmarks", bookmark_mgr.reset),
+        ("covers", cover_mgr.reset),
+        ("tags", tag_mgr.reset),
+        ("scan_cache", scan_cache_mgr.reset),
+    ]
+    for name, fn in reset_steps:
+        try:
+            if not fn():
+                failed.append(name)
+        except Exception as e:
+            _safe_print(f"[reset] {name} failed: {e}")
+            failed.append(name)
+
+    if failed:
+        raise HTTPException(
+            status_code=500,
+            detail=f"部分本地資料重置失敗（{', '.join(failed)}），請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+
+    # 步驟 2：清除其餘縮圖快取（封面縮圖與頁面縮圖）
+    removed_count, freed_bytes = _clear_thumb_cache(include_custom_covers=False)
+    removed_count += custom_cover_files
+    freed_bytes += custom_cover_bytes
+
+    # 步驟 3：清除應用程式日誌（不影響主流程）
+    if not logging_setup.clear_log():
+        _safe_print("[reset] warning: failed to clear application logs")
+
+    # 步驟 4：清空記憶體狀態（不觸碰任何使用者漫畫檔案）
+    _manga_list = []
+    _current_root = None
+    page_cache_mgr.clear()
+
+    size_str = _format_bytes(freed_bytes)
+    _safe_print(f"[reset] completed: removed {removed_count} cache files, freed {size_str}")
+
+    return {
+        "success": True,
+        "removed_cache_files": removed_count,
+        "freed_size": size_str,
+        "settings": settings_mgr.get_all(),
     }
 
 
@@ -1495,8 +1789,17 @@ async def set_manga_tags(manga_id: str, tag_ids: list[str]):
 
 @app.get("/api/tags/definitions")
 async def get_tag_definitions():
-    """回傳所有使用者自訂的標籤定義"""
-    return {"tags": tag_mgr.get_all_definitions()}
+    """回傳所有標籤定義，並附帶目前漫畫庫中各標籤的漫畫數量"""
+    counts: dict[str, int] = {}
+    for m in _manga_list:
+        for tid in tag_mgr.get_manga_tags(m["id"]):
+            counts[tid] = counts.get(tid, 0) + 1
+
+    enriched = [
+        {**tag, "count": counts.get(tag["id"], 0)}
+        for tag in tag_mgr.get_all_definitions()
+    ]
+    return {"tags": enriched}
 
 
 @app.post("/api/tags/definition")
@@ -1593,9 +1896,9 @@ async def get_manga_ids_with_tags():
 # ==================================================================
 
 def _find_manga(manga_id: str) -> Optional[dict]:
-    """在 _manga_list 中依 ID 尋找漫畫"""
-    global _manga_list
-    for m in _manga_list:
+    """在 _manga_list 中依 ID 尋找漫畫（取當下清單快照，避免背景掃描或刪除替換時競爭）"""
+    snapshot = _manga_list
+    for m in snapshot:
         if m["id"] == manga_id:
             return m
     return None
@@ -1652,6 +1955,7 @@ async def delete_manga(manga_id: str):
 
     # 3. 從記憶體清單中移除
     _manga_list = [m for m in _manga_list if m["id"] != manga_id]
+    page_cache_mgr.invalidate(full_path)
     _refresh_scan_cache()
 
     _safe_print(f"[delete] 已刪除漫畫：{manga_name}")
@@ -1726,6 +2030,8 @@ async def rename_manga(manga_id: str, body: dict):
     manga["auto_tags"] = auto_tags
 
     _migrate_manga_data(old_id, new_id)
+    page_cache_mgr.invalidate(full_path)
+    page_cache_mgr.invalidate(new_path)
     _refresh_scan_cache()
 
     _safe_print(f"[rename] 已重新命名漫畫：{manga.get('name','')} → {new_name}")
