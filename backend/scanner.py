@@ -25,6 +25,7 @@ import io
 import os
 import re
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -75,6 +76,11 @@ PDF_EXTENSIONS = {".pdf"}
 
 # 圖片副檔名（用於過濾壓縮檔內的圖片檔案）
 _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+
+# 冷掃描併發執行緒上限：保守取 4 以兼顧 SSD 多核提速與 HDD/NAS 避免磁頭劇烈尋道
+SCAN_MAX_WORKERS = min(4, max(1, os.cpu_count() or 4))
+# 項目數達到此門檻才啟用執行緒池，極小目錄走同步路徑免除建池開銷
+_SCAN_PARALLEL_THRESHOLD = 3
 
 
 # ------------------------------------------------------------------
@@ -210,68 +216,61 @@ class MangaScanner:
         return manga_id
 
     # ------------------------------------------------------------------
-    # 在資料夾中尋找封面圖片（fast path，使用 scandir + early exit）
+    # 單次 os.scandir() 同時尋找封面圖片與計算圖片總數（取代 1 次 scandir + 8 次 glob）
     # ------------------------------------------------------------------
-    # 快速掃描上限，減少 SMB/NAS 網路往返延遲
-    _COVER_SCAN_MAX_ENTRIES = 60
-    _COVER_SCAN_MAX_IMAGES = 15
-
-    def _find_cover(self, folder: Path) -> Optional[Path]:
+    @staticmethod
+    def _inspect_folder_images(folder: Path) -> tuple[Optional[Path], int]:
         """
-        使用 os.scandir() 單次遍歷搭配 early exit 尋找封面圖片。
-        收集到足夠圖片後即停止遍歷，避免在大型目錄或 SMB/NAS 上
-        產生大量不必要的網路往返延遲（RTT）。
+        以單次 os.scandir() 同時完成「封面偵測」與「圖片總數統計」，
+        將原本每部資料夾漫畫 9 次目錄列舉（1 次 scandir + 8 次 glob）降至 1 次。
 
         :param folder: 漫畫資料夾路徑
-        :return: 封面圖片路徑，找不到則回傳 None
+        :return: (封面圖片路徑或 None, 圖片檔案總數)
         """
-        image_entries: list[os.DirEntry] = []
+        cover_candidates: list[tuple[str, str]] = []  # (name, full_path)
+        image_count = 0
 
         try:
             with os.scandir(folder) as entries:
-                for i, entry in enumerate(entries):
-                    if i >= self._COVER_SCAN_MAX_ENTRIES:
-                        break
-                    if not entry.is_file():
+                for entry in entries:
+                    try:
+                        if not entry.is_file():
+                            continue
+                    except OSError:
                         continue
                     ext = os.path.splitext(entry.name)[1].lower()
-                    if ext not in _IMG_EXTS:
-                        continue
-                    image_entries.append(entry)
-                    if len(image_entries) >= self._COVER_SCAN_MAX_IMAGES:
-                        break
+                    if ext in ALLOWED_EXTENSIONS:
+                        image_count += 1
+                    if ext in _IMG_EXTS:
+                        cover_candidates.append((entry.name, entry.path))
         except OSError as e:
             _safe_print(f"[scan] scandir error {folder}: {e}")
-            return None
+            return None, 0
 
-        if not image_entries:
-            return None
+        if not cover_candidates:
+            return None, image_count
 
-        # 使用自然排序確保圖片順序一致性
-        if _NATSORT_AVAILABLE and natsort is not None:
-            image_entries = natsort.natsorted(image_entries, key=lambda e: e.name)
-        else:
-            image_entries.sort(key=lambda e: e.name.lower())
-
-        # 使用通用兩段式封面偵測
-        file_names = [e.name for e in image_entries]
+        file_names = [name for name, _ in cover_candidates]
         best_name = get_cover_filename(file_names)
-
         if best_name:
-            for entry in image_entries:
-                if entry.name == best_name:
-                    return Path(entry.path)
+            for name, path in cover_candidates:
+                if name == best_name:
+                    return Path(path), image_count
 
-        # 最終 fallback：取排序後第一張圖片
-        return Path(image_entries[0].path)
+        return Path(cover_candidates[0][1]), image_count
+
+    def _find_cover(self, folder: Path) -> Optional[Path]:
+        """在資料夾中尋找封面圖片（委派給單次 scandir 的 _inspect_folder_images）"""
+        cover_path, _ = self._inspect_folder_images(folder)
+        return cover_path
 
     # ------------------------------------------------------------------
-    # 自動標籤處理 — 解析並建立標籤定義 + 對應
+    # 自動標籤處理 — 解析並建立標籤定義 + 對應（批次寫盤）
     # ------------------------------------------------------------------
     def _apply_auto_tags(self, manga_id: str, name: str) -> tuple[list[str], list[str]]:
         """
-        從漫畫名稱解析自動標籤，建立標籤定義（若不存在），
-        並將標記對應累積到批次緩衝區（由 scan() 結束時一次寫入磁碟）。
+        從漫畫名稱解析自動標籤，建立標籤定義（僅更新記憶體，掃描結束由
+        _flush_auto_tags 一次寫盤），並將標記對應累積到批次緩衝區。
 
         :return: (自動標籤文字清單, 合併後的標籤 ID 清單)
         """
@@ -279,9 +278,14 @@ class MangaScanner:
         if not tags:
             return [], []
 
+        ensure_fn = getattr(
+            self.tag_mgr,
+            "batch_ensure_auto_definition",
+            self.tag_mgr.ensure_auto_definition,
+        )
         tag_ids = []
         for tag_name in tags:
-            tid = self.tag_mgr.ensure_auto_definition(tag_name)
+            tid = ensure_fn(tag_name)
             if tid and tid not in tag_ids:
                 tag_ids.append(tid)
         # 合併現有標記（保留使用者手動設定的標籤）
@@ -295,10 +299,14 @@ class MangaScanner:
 
     def _flush_auto_tags(self) -> None:
         """
-        將批次累積的自動標籤標記一次寫入磁碟。
-        僅在標記有實際變更時才寫入 manga_tags.json，
-        避免每次掃描都對每部漫畫觸發一次 JSON 檔案寫入。
+        將批次累積的自動標籤定義與標記對應各一次寫入磁碟。
+        先落盤 tag_definitions.json（失敗會自動回滾無效定義），再落盤 manga_tags.json，
+        確保不會寫出懸空的標籤 ID，且僅在有實際變更時才觸發磁碟 I/O。
         """
+        if hasattr(self.tag_mgr, "save_definitions"):
+            if not self.tag_mgr.save_definitions():
+                _safe_print("[scan] batch save tag definitions failed")
+
         if not self._pending_tag_updates:
             return
 
@@ -314,66 +322,51 @@ class MangaScanner:
             _safe_print("[scan] batch save manga tags failed")
 
     # ------------------------------------------------------------------
-    # 計算資料夾中的圖片數量（原方法）
+    # 計算資料夾中的圖片數量（單次 scandir）
     # ------------------------------------------------------------------
     @staticmethod
     def _count_images(folder: Path) -> int:
-        """計算資料夾中所有圖片檔的數量"""
-        count = 0
-        for ext in ALLOWED_EXTENSIONS:
-            try:
-                count += len(list(folder.glob(f"*{ext}")))
-            except OSError:
-                pass
+        """計算資料夾中所有圖片檔的數量（單次 scandir）"""
+        _, count = MangaScanner._inspect_folder_images(folder)
         return count
 
     # ------------------------------------------------------------------
-    # 掃描單一資料夾（封裝為獨立方法，讓個別錯誤不影響整體掃描）
+    # 掃描單一資料夾（Map-Reduce：_prepare_* 純 I/O 可並行，_commit_* 主執行緒寫入）
     # ------------------------------------------------------------------
-    def _scan_single_folder(self, folder: Path, valid_ids: set) -> None:
+    def _prepare_folder_item(self, folder: Path) -> dict:
         """
-        掃描單一漫畫資料夾，提取封面、生成縮圖、建立中繼資料。
-        此方法內部的任何例外都會被 scan() 捕獲，
-        確保一個資料夾出錯不會導致整個掃描失敗。
+        Worker 安全：掃描單一資料夾、生成封面縮圖並組裝中繼資料（不修改任何共享狀態）。
         """
-        # 產生漫畫 ID
         relative = folder.relative_to(self.root)
         manga_id = self.make_id(relative)
-        valid_ids.add(manga_id)
 
-        # --- 尋找封面圖片 ---
-        cover_path = self._find_cover(folder)
+        # 單次 scandir 同時找封面與計數
+        cover_path, image_count = self._inspect_folder_images(folder)
         has_cover = True
 
         if cover_path is None:
-            # 資料夾內無圖片，檢查是否有使用者自訂封面
             custom_cover = self.cover_mgr.get_cover_path(manga_id)
             if custom_cover:
                 cover_path = custom_cover
                 has_cover = True
-                # 使用 ASCII-safe 輸出避免編碼問題
                 try:
                     _safe_print(f"[scan] using custom cover: {folder.name}")
                 except UnicodeEncodeError:
                     pass
             else:
-                # 完全沒有封面，仍納入清單
                 has_cover = False
                 try:
                     _safe_print(f"[scan] no cover: {folder.name}")
                 except UnicodeEncodeError:
                     pass
 
-        # --- 生成縮圖（僅當有封面時）---
         source_mtime: Optional[float] = None
         if cover_path and cover_path.exists():
             source_mtime = cover_path.stat().st_mtime
             if not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
                 self.thumbnail_mgr.generate(cover_path, manga_id)
 
-        # --- 建立漫畫中繼資料 ---
-        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, folder.name)
-        manga_info = {
+        return {
             "id": manga_id,
             "name": folder.name,
             "relative_path": str(relative).replace("\\", "/"),
@@ -384,51 +377,59 @@ class MangaScanner:
                 cover_path is not None
                 and self.cover_mgr.has_custom_cover(manga_id)
             ),
-            "file_count": self._count_images(folder),
+            "file_count": image_count,
             "date_modified": datetime.fromtimestamp(
                 folder.stat().st_mtime, tz=timezone.utc
             ).isoformat(),
             "type": "folder",
-            "auto_tags": parsed_auto_tags,
+            "auto_tags": [],
             "source_mtime": source_mtime,
         }
+
+    def _commit_prepared_item(self, manga_info: Optional[dict], valid_ids: set) -> None:
+        """
+        在主掃描執行緒依序提交單筆掃描結果：登錄 valid_ids、套用自動標籤、加入 _manga_list。
+        """
+        if manga_info is None:
+            return
+        manga_id = manga_info["id"]
+        valid_ids.add(manga_id)
+        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, manga_info["name"])
+        manga_info["auto_tags"] = parsed_auto_tags
         self._manga_list.append(manga_info)
+
+    def _scan_single_folder(self, folder: Path, valid_ids: set) -> None:
+        """
+        掃描單一漫畫資料夾，提取封面、生成縮圖、建立中繼資料。
+        此方法內部的任何例外都會被 scan() 捕獲，
+        確保一個資料夾出錯不會導致整個掃描失敗。
+        """
+        manga_info = self._prepare_folder_item(folder)
+        self._commit_prepared_item(manga_info, valid_ids)
 
     # ------------------------------------------------------------------
     # 掃描單一壓縮檔（ZIP/CBZ/RAR/CBR）
     # ------------------------------------------------------------------
-    def _scan_single_archive(self, archive_path: Path, valid_ids: set) -> None:
+    def _prepare_archive_item(self, archive_path: Path) -> Optional[dict]:
         """
-        掃描單一漫畫壓縮檔。
-        核心要求：絕不解壓到實體硬碟，所有操作在記憶體中完成。
-
-        流程：
-        1. 讀取壓縮檔內檔案清單
-        2. 使用 get_cover_filename() 找出封面
-        3. 從記憶體讀取封面 → 直接生成縮圖快取
-        4. 計算內部圖片數量
+        Worker 安全：掃描單一漫畫壓縮檔（絕不解壓到硬碟，不修改任何共享狀態）。
         """
         ext = archive_path.suffix.lower()
 
-        # 檢查 RAR 支援
         if ext in _RAR_EXTENSIONS and not _RARFILE_AVAILABLE:
             _safe_print(f"[scan] skipping RAR (unrar not installed): {archive_path.name}")
-            return
+            return None
 
-        # 產生漫畫 ID
         relative = archive_path.relative_to(self.root)
         manga_id = self.make_id(relative)
-        valid_ids.add(manga_id)
 
         has_cover = True
         image_count = 0
 
         try:
-            # 檔案的修改時間只需 stat 一次，供縮圖快取驗證與中繼資料共用
-            source_mtime = archive_path.stat().st_mtime
+            source_mtime: Optional[float] = archive_path.stat().st_mtime
 
             if ext in (".zip", ".cbz"):
-                # --- ZIP / CBZ 處理 ---
                 with zipfile.ZipFile(archive_path, "r") as zf:
                     file_list = zf.namelist()
                     cover_name = get_cover_filename(file_list)
@@ -446,7 +447,6 @@ class MangaScanner:
                         _safe_print(f"[scan] no cover in archive: {archive_path.name}")
 
             elif ext in _RAR_EXTENSIONS and _RARFILE_AVAILABLE and rarfile is not None:
-                # --- RAR / CBR 處理 ---
                 with rarfile.RarFile(archive_path, "r") as rf:
                     file_list = rf.namelist()
                     cover_name = get_cover_filename(file_list)
@@ -465,11 +465,9 @@ class MangaScanner:
 
         except Exception as e:
             _safe_print(f"[scan] archive read error {archive_path.name}: {e}")
-            # 即使讀取失敗，仍納入清單（讓使用者知道該檔案存在）
             has_cover = False
             source_mtime = None
 
-        # --- 檢查是否有自訂封面 ---
         cover_path = None
         if not has_cover:
             custom_cover = self.cover_mgr.get_cover_path(manga_id)
@@ -478,11 +476,9 @@ class MangaScanner:
                 has_cover = True
                 _safe_print(f"[scan] using custom cover for archive: {archive_path.name}")
 
-        # --- 建立漫畫中繼資料 ---
-        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, archive_path.stem)
-        manga_info = {
+        return {
             "id": manga_id,
-            "name": archive_path.stem,  # 檔名不含副檔名
+            "name": archive_path.stem,
             "relative_path": str(relative).replace("\\", "/"),
             "full_path": str(archive_path),
             "cover_path": str(cover_path) if cover_path else None,
@@ -497,35 +493,37 @@ class MangaScanner:
                 tz=timezone.utc,
             ).isoformat(),
             "type": "archive",
-            "auto_tags": parsed_auto_tags,
+            "auto_tags": [],
             "source_mtime": source_mtime,
         }
-        self._manga_list.append(manga_info)
+
+    def _scan_single_archive(self, archive_path: Path, valid_ids: set) -> None:
+        """
+        掃描單一漫畫壓縮檔。
+        核心要求：絕不解壓到實體硬碟，所有操作在記憶體中完成。
+        """
+        manga_info = self._prepare_archive_item(archive_path)
+        self._commit_prepared_item(manga_info, valid_ids)
 
     # ------------------------------------------------------------------
     # 掃描單一 PDF 檔
     # ------------------------------------------------------------------
-    def _scan_single_pdf(self, pdf_path: Path, valid_ids: set) -> None:
+    def _prepare_pdf_item(self, pdf_path: Path) -> Optional[dict]:
         """
-        掃描單一 PDF 漫畫檔。
-        封面取自第一頁（記憶體渲染），檔案數量為 PDF 頁數。
-
-        需要 pypdfium2 支援；未安裝時由 scan() 直接跳過。
+        Worker 安全：掃描單一 PDF 漫畫檔（記憶體渲染封面，不修改任何共享狀態）。
         """
         if not _PDF_AVAILABLE:
             _safe_print(f"[scan] skipping PDF (pypdfium2 not installed): {pdf_path.name}")
-            return
+            return None
 
-        # 產生漫畫 ID
         relative = pdf_path.relative_to(self.root)
         manga_id = self.make_id(relative)
-        valid_ids.add(manga_id)
 
         has_cover = True
         page_count = 0
 
         try:
-            source_mtime = pdf_path.stat().st_mtime
+            source_mtime: Optional[float] = pdf_path.stat().st_mtime
             page_count = get_pdf_page_count(pdf_path)
 
             if page_count > 0 and not self.thumbnail_mgr.is_cached(manga_id, source_mtime):
@@ -539,11 +537,9 @@ class MangaScanner:
                 _safe_print(f"[scan] no pages in pdf: {pdf_path.name}")
         except Exception as e:
             _safe_print(f"[scan] pdf read error {pdf_path.name}: {e}")
-            # 即使讀取失敗，仍納入清單（讓使用者知道該檔案存在）
             has_cover = False
             source_mtime = None
 
-        # --- 檢查是否有自訂封面 ---
         cover_path = None
         if not has_cover:
             custom_cover = self.cover_mgr.get_cover_path(manga_id)
@@ -552,11 +548,9 @@ class MangaScanner:
                 has_cover = True
                 _safe_print(f"[scan] using custom cover for pdf: {pdf_path.name}")
 
-        # --- 建立漫畫中繼資料 ---
-        parsed_auto_tags, _ = self._apply_auto_tags(manga_id, pdf_path.stem)
-        manga_info = {
+        return {
             "id": manga_id,
-            "name": pdf_path.stem,  # 檔名不含副檔名
+            "name": pdf_path.stem,
             "relative_path": str(relative).replace("\\", "/"),
             "full_path": str(pdf_path),
             "cover_path": str(cover_path) if cover_path else None,
@@ -571,10 +565,17 @@ class MangaScanner:
                 tz=timezone.utc,
             ).isoformat(),
             "type": "pdf",
-            "auto_tags": parsed_auto_tags,
+            "auto_tags": [],
             "source_mtime": source_mtime,
         }
-        self._manga_list.append(manga_info)
+
+    def _scan_single_pdf(self, pdf_path: Path, valid_ids: set) -> None:
+        """
+        掃描單一 PDF 漫畫檔。
+        封面取自第一頁（記憶體渲染），檔案數量為 PDF 頁數。
+        """
+        manga_info = self._prepare_pdf_item(pdf_path)
+        self._commit_prepared_item(manga_info, valid_ids)
 
     # ------------------------------------------------------------------
     # 收集根目錄頂層項目（單次 scandir 遍歷）
@@ -620,6 +621,101 @@ class MangaScanner:
         return subdirs, archives, pdfs
 
     # ------------------------------------------------------------------
+    # 共用掃描排程（Map-Reduce 多執行緒 + 順序還原，供 scan / scan_incremental 共用）
+    # ------------------------------------------------------------------
+    def _has_custom_scan_hooks(self) -> bool:
+        """檢查 _scan_single_* 是否被測試 monkeypatch 或子類覆寫"""
+        cls = type(self)
+        return (
+            cls._scan_single_folder is not _DEFAULT_SCAN_SINGLE_FOLDER
+            or cls._scan_single_archive is not _DEFAULT_SCAN_SINGLE_ARCHIVE
+            or cls._scan_single_pdf is not _DEFAULT_SCAN_SINGLE_PDF
+            or "_scan_single_folder" in self.__dict__
+            or "_scan_single_archive" in self.__dict__
+            or "_scan_single_pdf" in self.__dict__
+        )
+
+    def _run_scan_tasks(
+        self,
+        subdirs: list[Path],
+        archives: list[Path],
+        pdfs: list[Path],
+        valid_ids: set[str],
+        progress_callback=None,
+    ) -> None:
+        """
+        執行一批掃描任務（資料夾 + 壓縮檔 + PDF）：
+        - 項目數 < _SCAN_PARALLEL_THRESHOLD 或被測試覆寫 hook 時走同步路徑
+        - 否則使用 ThreadPoolExecutor(max_workers=SCAN_MAX_WORKERS) 並行執行純 I/O 與縮圖生成，
+          全部完成後於主執行緒依原順序組裝 _manga_list 與自動標籤（零鎖競爭、順序確定）。
+        """
+        tasks: list[tuple[str, Path]] = (
+            [("folder", p) for p in subdirs]
+            + [("archive", p) for p in archives]
+            + [("pdf", p) for p in pdfs]
+        )
+        total = len(tasks)
+
+        # 開始掃描前先回報總數，讓前端能顯示 0 / total 的進度（total 可能為 0）
+        if progress_callback:
+            progress_callback(0, total, "")
+
+        if total == 0:
+            return
+
+        use_parallel = (
+            total >= _SCAN_PARALLEL_THRESHOLD
+            and SCAN_MAX_WORKERS > 1
+            and not self._has_custom_scan_hooks()
+        )
+
+        if not use_parallel:
+            handlers = {
+                "folder": self._scan_single_folder,
+                "archive": self._scan_single_archive,
+                "pdf": self._scan_single_pdf,
+            }
+            for idx, (kind, path) in enumerate(tasks):
+                if progress_callback:
+                    progress_callback(idx, total, path.name)
+                try:
+                    handlers[kind](path, valid_ids)
+                except Exception as e:
+                    _safe_print(f"[scan] skipped bad {kind} {path.name}: {e}")
+        else:
+            prep_handlers = {
+                "folder": self._prepare_folder_item,
+                "archive": self._prepare_archive_item,
+                "pdf": self._prepare_pdf_item,
+            }
+            prepared: list[Optional[dict]] = [None] * total
+            max_workers = min(SCAN_MAX_WORKERS, total)
+
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_map = {
+                    executor.submit(prep_handlers[kind], path): (idx, kind, path)
+                    for idx, (kind, path) in enumerate(tasks)
+                }
+                completed = 0
+                for future in as_completed(future_map):
+                    idx, kind, path = future_map[future]
+                    try:
+                        prepared[idx] = future.result()
+                    except Exception as e:
+                        _safe_print(f"[scan] skipped bad {kind} {path.name}: {e}")
+                    if progress_callback:
+                        progress_callback(completed, total, path.name)
+                    completed += 1
+
+            # 依原始輸入順序在單一主執行緒提交（保證清單順序確定且 TagManager 零競爭）
+            for item in prepared:
+                self._commit_prepared_item(item, valid_ids)
+
+        # 所有項目完成 → 回報 100%
+        if progress_callback:
+            progress_callback(total, total, "")
+
+    # ------------------------------------------------------------------
     # 執行掃描
     # ------------------------------------------------------------------
     def scan(self, progress_callback=None) -> list[dict]:
@@ -628,7 +724,8 @@ class MangaScanner:
         注意：沒有圖片的資料夾不會被跳過，
         使用者可以透過前端為它們手動設定封面。
 
-        :param progress_callback: 可選的進度回呼函式 (current, total)
+        :param progress_callback: 可選的進度回呼函式 (current, total, name)，
+            current 為已完成項目數，name 為目前正在掃描的漫畫名稱
         :return: 漫畫中繼資料清單
         """
         if not self.root.exists() or not self.root.is_dir():
@@ -640,46 +737,15 @@ class MangaScanner:
         # 記錄頂層項目名稱（供 scan_cache 驗證使用）
         self._top_level_names = [p.name for p in (subdirs + archives + pdfs)]
 
-        total = len(subdirs) + len(archives) + len(pdfs)
         _safe_print(f"[scan] found {len(subdirs)} dirs + {len(archives)} archives + {len(pdfs)} pdfs in: {self.root}")
 
         self._manga_list = []
         self._pending_tag_updates = {}
         valid_ids: set[str] = set()
 
-        # 掃描實體資料夾
-        for idx, folder in enumerate(subdirs):
-            try:
-                self._scan_single_folder(folder, valid_ids)
-            except Exception as e:
-                _safe_print(f"[scan] skipped bad folder {folder.name}: {e}")
+        self._run_scan_tasks(subdirs, archives, pdfs, valid_ids, progress_callback)
 
-            if progress_callback:
-                progress_callback(idx + 1, total)
-
-        # 掃描壓縮檔
-        offset = len(subdirs)
-        for idx, archive in enumerate(archives):
-            try:
-                self._scan_single_archive(archive, valid_ids)
-            except Exception as e:
-                _safe_print(f"[scan] skipped bad archive {archive.name}: {e}")
-
-            if progress_callback:
-                progress_callback(offset + idx + 1, total)
-
-        # 掃描 PDF 檔
-        offset = len(subdirs) + len(archives)
-        for idx, pdf in enumerate(pdfs):
-            try:
-                self._scan_single_pdf(pdf, valid_ids)
-            except Exception as e:
-                _safe_print(f"[scan] skipped bad pdf {pdf.name}: {e}")
-
-            if progress_callback:
-                progress_callback(offset + idx + 1, total)
-
-        # 批次寫入自動標籤標記（僅在掃描結束時寫入一次）
+        # 批次寫入自動標籤定義與標記（僅在掃描結束時各寫入一次）
         try:
             self._flush_auto_tags()
         except Exception as e:
@@ -705,7 +771,9 @@ class MangaScanner:
     # ------------------------------------------------------------------
     # 增量掃描（頂層有增刪時，只掃描變更的項目）
     # ------------------------------------------------------------------
-    def scan_incremental(self, previous: list[dict], previous_top_level: list[str]) -> list[dict]:
+    def scan_incremental(
+        self, previous: list[dict], previous_top_level: list[str], progress_callback=None
+    ) -> list[dict]:
         """
         以先前快取的漫畫清單為基礎做增量掃描：
         - 頂層被移除的項目 → 直接從清單剔除
@@ -714,6 +782,8 @@ class MangaScanner:
 
         :param previous: 先前掃描的漫畫清單（來自 scan_cache）
         :param previous_top_level: 先前掃描時的頂層項目名稱
+        :param progress_callback: 可選的進度回呼函式 (current, total, name)，
+            只計算本次新增/需要掃描的項目
         :return: 更新後的漫畫清單
         """
         subdirs, archives, pdfs = self.collect_root_entries(self.root)
@@ -744,25 +814,9 @@ class MangaScanner:
         self._pending_tag_updates = {}
         valid_ids: set[str] = {m["id"] for m in kept}
 
-        for folder in new_subdirs:
-            try:
-                self._scan_single_folder(folder, valid_ids)
-            except Exception as e:
-                _safe_print(f"[scan] skipped bad folder {folder.name}: {e}")
+        self._run_scan_tasks(new_subdirs, new_archives, new_pdfs, valid_ids, progress_callback)
 
-        for archive in new_archives:
-            try:
-                self._scan_single_archive(archive, valid_ids)
-            except Exception as e:
-                _safe_print(f"[scan] skipped bad archive {archive.name}: {e}")
-
-        for pdf in new_pdfs:
-            try:
-                self._scan_single_pdf(pdf, valid_ids)
-            except Exception as e:
-                _safe_print(f"[scan] skipped bad pdf {pdf.name}: {e}")
-
-        # 批次寫入自動標籤標記（僅寫一次）
+        # 批次寫入自動標籤定義與標記（僅各寫一次）
         try:
             self._flush_auto_tags()
         except Exception as e:
@@ -772,3 +826,9 @@ class MangaScanner:
         self.thumbnail_mgr.clean_orphans(valid_ids)
 
         return self._manga_list
+
+
+# 記錄原始單項掃描函式參考，供 _has_custom_scan_hooks() 偵測測試 monkeypatch
+_DEFAULT_SCAN_SINGLE_FOLDER = MangaScanner._scan_single_folder
+_DEFAULT_SCAN_SINGLE_ARCHIVE = MangaScanner._scan_single_archive
+_DEFAULT_SCAN_SINGLE_PDF = MangaScanner._scan_single_pdf

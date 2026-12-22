@@ -1,39 +1,42 @@
 /**
- * 下一話推薦模組（v0.6.1）
- * =========================
+ * 下一話推薦模組（v0.6.1；v0.7.19 整合進統一漫畫詳情頁）
+ * =====================================================
  * 提供兩處「下一話」入口：
- * 1. 燈箱按鈕：`check(manga)` — 開啟燈箱時查詢 /api/manga/{id}/next-episode，
- *    有明確推薦才顯示 #lightbox-next-episode 按鈕（title 為候選名稱）。
+ * 1. 詳情頁推薦卡片：`check(manga)` — 開啟漫畫詳情頁時查詢 /api/manga/{id}/next-episode，
+ *    有明確推薦才顯示 #preview-next-episode 卡片並呈現候選名稱。
  * 2. 閱讀器底部橫幅：`onReaderPageChange(manga, current, total)` — 翻到最後一頁時
- *    顯示 #reader-next-banner。⚠ 此橫幅呈現方式為初步實作，後期可能改為
- *    其他提示形式（如 Toast），修改範圍僅限本模組與 index.html 的橫幅區塊。
+ *    顯示 #reader-next-banner。
  *
  * 依賴注入（J1 規範：不依賴 app.js 全域符號）：
- *   NextEpisode.init({ apiCall, tt, closeLightbox, openMangaPreview, closeReader })
+ *   NextEpisode.init({ apiCall, tt, openMangaPreview, closeReader })
  */
 (function () {
     "use strict";
 
-    const LIGHTBOX_BUTTON_ID = "lightbox-next-episode";
+    const PREVIEW_CARD_ID = "preview-next-episode";
+    const PREVIEW_CARD_TITLE_ID = "preview-next-episode-title";
     const READER_BANNER_ID = "reader-next-banner";
     const READER_BANNER_TEXT_ID = "reader-next-banner-text";
     const READER_BANNER_OPEN_ID = "reader-next-banner-open";
     const OPEN_DELAY_MS = 150;
 
     let deps = null;
-    let button = null;
+    let card = null;
+    let cardTitle = null;
     let nextManga = null;
+    let checkSeq = 0;
     let banner = null;
     let bannerText = null;
     let readerNextManga = null;
     let readerCheckedMangaId = null;
 
-    /** 初始化：快取 DOM 參考並綁定點擊事件（燈箱按鈕 + 閱讀器橫幅） */
+    /** 初始化：快取 DOM 參考並綁定點擊事件（詳情頁卡片 + 閱讀器橫幅） */
     function init(dependencies) {
         deps = dependencies || null;
-        button = document.getElementById(LIGHTBOX_BUTTON_ID);
-        if (button) {
-            button.addEventListener("click", onButtonClick);
+        card = document.getElementById(PREVIEW_CARD_ID);
+        cardTitle = document.getElementById(PREVIEW_CARD_TITLE_ID);
+        if (card) {
+            card.addEventListener("click", onCardClick);
         }
         banner = document.getElementById(READER_BANNER_ID);
         bannerText = document.getElementById(READER_BANNER_TEXT_ID);
@@ -43,30 +46,40 @@
         }
     }
 
-    /** 燈箱開啟時呼叫：查詢並顯示/隱藏「下一話」按鈕 */
+    /** 詳情頁開啟時呼叫：查詢並顯示/隱藏「下一話」推薦卡片 */
     function check(manga) {
-        if (!button) return;
-        button.style.display = "none";
+        if (!card) return;
+        card.style.display = "none";
+        if (cardTitle) cardTitle.textContent = "";
         nextManga = null;
+        const seq = ++checkSeq;
         if (!deps || !manga || !manga.id) return;
 
         deps.apiCall(`/manga/${encodeURIComponent(manga.id)}/next-episode`)
             .then(function (data) {
+                if (seq !== checkSeq) return;
                 if (!data || !data.found || !data.next) return;
                 nextManga = data.next;
-                button.style.display = "";
-                button.title = nextManga.name;
+                if (cardTitle) cardTitle.textContent = nextManga.name;
+                card.title = nextManga.name;
+                card.style.display = "flex";
             })
-            .catch(function () { /* 推薦失敗時僅隱藏按鈕，不干擾使用者 */ });
+            .catch(function () { /* 推薦失敗時僅隱藏卡片，不干擾使用者 */ });
     }
 
-    /** 點擊燈箱「下一話」：關閉燈箱並開啟候選（沿用燈箱「閱讀」的延遲慣例） */
-    function onButtonClick() {
+    /** 重置詳情頁推薦狀態（關閉詳情頁時呼叫） */
+    function clearPreview() {
+        checkSeq += 1;
+        nextManga = null;
+        if (card) card.style.display = "none";
+        if (cardTitle) cardTitle.textContent = "";
+    }
+
+    /** 點擊詳情頁「下一話」卡片：直接切換到候選漫畫詳情頁 */
+    function onCardClick() {
         if (!deps || !nextManga) return;
-        deps.closeLightbox();
-        setTimeout(function () {
-            deps.openMangaPreview(nextManga);
-        }, OPEN_DELAY_MS);
+        const target = nextManga;
+        deps.openMangaPreview(target);
     }
 
     /**
@@ -80,7 +93,7 @@
         const isLastPage = total > 0 && current >= total - 1;
 
         if (!isLastPage) {
-            banner.style.display = "none";
+            hideBanner();
             return;
         }
         if (!manga || !manga.id) return;
@@ -94,7 +107,7 @@
         }
         readerCheckedMangaId = manga.id;
         readerNextManga = null;
-        banner.style.display = "none";
+        hideBanner();
 
         deps.apiCall(`/manga/${encodeURIComponent(manga.id)}/next-episode`)
             .then(function (data) {
@@ -105,6 +118,23 @@
             .catch(function () { /* 推薦失敗時不顯示橫幅 */ });
     }
 
+    /**
+     * 隱藏閱讀器橫幅（v0.7.13：加上退場動效）
+     * @param {boolean} [instant] - true 時略過動效（父層已在播退場時使用）
+     */
+    function hideBanner(instant) {
+        if (!banner) return;
+        var el = banner;
+        var cleanup = function () { el.style.display = "none"; };
+
+        if (window.Motion && !instant) {
+            Motion.exit(el, cleanup, Motion.EXIT_BANNER_MS);
+        } else {
+            if (window.Motion) Motion.abort(el);
+            cleanup();
+        }
+    }
+
     /** 顯示閱讀器橫幅（文字帶候選名稱） */
     function showReaderBanner(next) {
         if (!banner || !bannerText || !deps) return;
@@ -113,12 +143,15 @@
             { name: next.name },
             "下一話：" + next.name
         );
+        // 取消殘留的退場狀態，避免快速翻頁時橫幅卡在透明
+        if (window.Motion) Motion.abort(banner);
         banner.style.display = "";
     }
 
     /** 關閉閱讀器時呼叫：隱藏橫幅並重置查詢狀態 */
     function hideReaderBanner() {
-        if (banner) banner.style.display = "none";
+        // 閱讀器整個 root 已經在播退場動效，橫幅直接收合即可，不必再淡出一次
+        hideBanner(true);
         readerNextManga = null;
         readerCheckedMangaId = null;
     }
@@ -137,6 +170,7 @@
     window.NextEpisode = {
         init: init,
         check: check,
+        clearPreview: clearPreview,
         onReaderPageChange: onReaderPageChange,
         hideReaderBanner: hideReaderBanner,
     };

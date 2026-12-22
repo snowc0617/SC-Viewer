@@ -6,71 +6,79 @@
 
 ```
 <body>
-  ├── <header> #app-header
-  │   ├── .header-left（Logo、漫畫數量、更換目錄按鈕）
-  │   ├── .header-center（搜尋框，含防抖 300ms）
-  │   └── .header-right（排序選單、工具列按鈕）
+  ├── <header> #app-header（v0.7.19 單層融合式頂欄，54px）
+  │   ├── .header-left（品牌與桌面拖曳區 .titlebar-drag、整合目錄切換與計數 #btn-change-folder）
+  │   ├── .header-center（整合式搜尋膠囊：搜尋框、清除鈕、Ctrl F 提示、篩選開關 #btn-tag-filter）
+  │   └── .header-right（彈性拖曳區、Ghost Icon：書籤／隨機／更多選單⋯（重掃・日誌）／設定、桌面視窗三鍵 #custom-titlebar）
+  ├── <section> #filter-panel（頂部全寬可折疊篩選面板，對齊 --container-max）
+  ├── #active-filter-bar（已啟用篩選條件列）
   ├── <main> #app-main
+  │   ├── #view-bar（視圖微條：摘要、自訂排序選單、升降冪、三檔封面密度切換）
   │   ├── #empty-state（無目錄時顯示）
-  │   ├── #manga-grid（CSS Grid 封面牆）
+  │   ├── #manga-grid（海報級 CSS Grid 封面牆）
   │   │   └── #grid-loading-overlay（v1.5.2）
-  │   ├── #restore-indicator（背景恢復中提示，v1.5.4）
-  │   └── #loading-indicator（掃描中）
-  ├── <footer> #app-footer（分頁控制）
-  ├── #lightbox（封面預覽燈箱，z-index: 1000）
-  │   └── #lightbox-loading-overlay（v1.5.2）
-  ├── #manga-preview（漫畫預覽頁，z-index: 1500）
-  │   └── #preview-pages-loading（v1.5.2）
+  │   ├── #restore-indicator（背景恢復中提示，含書架抽出動畫與掃描進度條）
+  │   └── #loading-indicator（掃描中，含書架抽出動畫與掃描進度條）
+  ├── <footer> #app-footer（輕量浮動分頁膠囊，全 Lucide SVG）
+  ├── #manga-preview（統一雙欄漫畫詳情頁，z-index: 1500，合併原 Lightbox + Preview）
+  │   └── #preview-pages-loading
+  ├── #lightbox（純封面大圖賞析燈箱，z-index: 1650，由詳情頁點封面開啟）
+  │   └── #lightbox-loading-overlay
+  ├── #cover-upload-modal / #settings-modal / #logs-modal / #rename-modal / #delete-modal / #cache-clear-modal / #app-reset-modal（緊湊桌面對話框，z-index: 1700）
   ├── #reader（漫畫閱讀器，z-index: 2000）
-  │   └── #reader-loading-overlay（v1.5.2）
-  ├── #cover-upload-modal（封面新增對話框，z-index: 1100）
-  ├── #settings-modal（設定對話框，z-index: 1100）
-  ├── #context-menu（右鍵選單，z-index: 2500，v1.5.3）
-  ├── #rename-modal（重新命名對話框，z-index: 1100，v1.5.3）
-  ├── #delete-modal（刪除確認對話框，z-index: 1100，v1.5.3）
-  ├── #cache-clear-modal（清除快取確認對話框，v1.5.3+）
-  └── #toast-container（通知提示，z-index: 2000）
+  │   └── #reader-loading-overlay
+  ├── #toast-container（通知提示，z-index: 2400）
+  └── #context-menu（右鍵選單，z-index: 2500）
 ```
 
 ### Z-index 分層
 | 層級 | 元素 |
 |------|------|
-| 100 | Header（sticky） |
-| 1000 | 燈箱 |
-| 1100 | 封面模態框、設定模態框 |
-| 1500 | 漫畫預覽頁 |
-| 2000 | 閱讀器、Toast |
-| 2500 | 右鍵選單（v1.5.3） |
+| 200 | 單層融合頂欄 `#app-header`（sticky） |
+| 400 | 頂欄／視圖／詳情彈出選單（`.popover-menu`） |
+| 1500 | 統一雙欄漫畫詳情頁 `#manga-preview` |
+| 1650 | 純封面大圖賞析燈箱 `#lightbox`（浮於詳情頁之上） |
+| 1700 | 設定、日誌、封面、改名、刪除、清快取、重置對話框 |
+| 2000 | 漫畫閱讀器 `#reader` |
+| 2400 | Toast 通知 |
+| 2500 | 右鍵選單 `#context-menu` |
 
 ---
 
 ## CSS 主題系統 (`style.css`)
 
-6 種主題，以 CSS 自訂屬性實現切換：
+6 種主題，以 CSS 自訂屬性實現切換（v0.7.18 移除森林新增黑曜石；v0.7.22 移除黑白漫畫新增稜鏡）：
 
 | 主題 | Class | 主色調 | 特色 |
 |------|-------|--------|------|
-| 深色（預設） | `theme-dark` | 深藍黑底 + 紅色強調 | 經典暗色主題 |
-| 淺色 | `theme-light` | 白底 + 藍色強調 | 清新明亮 |
-| 復古 | `theme-sepia` | 米黃底 + 棕色強調 | 懷舊閱讀感 |
-| 午夜藍 | `theme-midnight` | 極深藍底 + 紫色強調 | 深夜模式 |
-| 森林 | `theme-forest` | 深綠底 + 綠色強調 | 自然舒適 |
-| **黑白漫畫** | `theme-mono` | **純黑白 + 實線邊框** | **漫畫風格，強調線條與對比** |
+| 深色（預設） | `theme-dark` | 中性石墨灰 `#101012` + 番茄紅 `#e5533a` | 底色不帶藍色偏，讓封面成為畫面主角 |
+| 淺色 | `theme-light` | 中性白 `#f6f6f8` + 藍 `#3b5bdb` | 清爽明亮，邊框淡化 |
+| 復古 | `theme-sepia` | 米白紙 `#f3ede2` + 赤陶 `#b5542c` | 紙本閱讀感，降低彩度 |
+| 午夜藍 | `theme-midnight` | 墨水藍 `#0b0f19` + 長春花藍 `#6878f0` | 深夜模式 |
+| **黑曜石效果** | `theme-obsidian` | **近純黑 `#07070a` + 紫晶 `#8b5cf6`** | **紫／青光暈背景、霧面玻璃浮層、卡片 hover 反光掃過** |
+| **稜鏡** | `theme-prism` | **冰透白 `#eef2f8` + 光譜藍紫 `#5268f7`** | **極克制清透水晶，對應黑曜石的淺色光學材質主題** |
 
-### 黑白漫畫主題特色
+- 主題清單集中在 `app.js` 的 `AVAILABLE_THEMES` / `DEFAULT_THEME` 常數；`applyTheme()` 收到未知名稱（例如舊設定檔的 `forest`、`mono`）會回退為 `dark` 並寫回設定。新增主題需同步 `style.css`、`index.html` 的 `#theme-select` 與色塊按鈕，以及三語 `settings.theme_*` 翻譯鍵。
+- **視覺原則（v0.7.18）**：陰影只用中性黑（不發彩色光暈）；卡片 hover 只保留「上浮 3px＋陰影加深」，不再疊加強調色邊框與封面放大；`.icon-btn` / `.btn-primary` hover 不再縮放或位移；強調色保留給 `.active` 狀態與主要按鈕。
 
-`theme-mono` 專為漫畫閱讀設計，模擬紙本漫畫的視覺體驗：
+### 黑曜石主題特色（v0.7.18）
 
-- **純黑白配色**：`--bg-primary: #ffffff`、`--text-primary: #000000`
-- **實線黑色邊框**：所有按鈕、卡片、模態框使用 `2px` 實線邊框
-- **強化陰影效果**：使用硬邊陰影（`box-shadow: 4px 4px 0`）模擬漫畫网点
-- **SVG 圖標強制黑色**：不使用 invert 濾鏡，確保圖標清晰可辨
-- **卡片懸浮效果**：懸浮時卡片位移並加深陰影，增強互動感
-- **特殊樣式元素**：
-  - 標籤徽章：黑色背景 + 白色文字
-  - 分頁資訊：粗邊框方塊設計
-  - Toast 通知：硬邊陰影效果
-  - 讀取指示器：粗邊框旋轉動畫
+配色變數在「主題 5」區塊，質感規則集中在 `style.css` 末尾的「黑曜石主題特效」區段：
+
+- **背景**：`body` 疊三層極淡的 `radial-gradient`（紫／青），`background-attachment: fixed`
+- **玻璃浮層**：Header、Footer、篩選面板、模態框、預覽頁、右鍵選單、Toast 使用 `backdrop-filter: blur() saturate()` + 頂部 1px 內陰影高光
+- **卡片反光**：`.manga-card::after` 斜向高光帶，hover 時 `translateX(-120% → 120%)` 掃過一次；`prefers-reduced-motion` 時關閉。為此 `.manga-card` 新增 `position: relative`
+- **效能限制**：封面卡片**不使用** `backdrop-filter`（一頁 28 張同時模糊會拖慢捲動），只用漸層底色模擬玻璃
+- **主要按鈕**：紫晶漸層 + 內陰影光澤
+
+### 稜鏡主題特色（v0.7.22）
+
+配色變數在「主題 6」區塊，光學質感規則集中在 `style.css` 末尾的「14. 稜鏡主題專屬特效 (`theme-prism`)」區段，採**極克制清透水晶**路線，與暗色的「黑曜石」成對互補：
+
+- **背景**：冰透珍珠白 `#eef2f8` 疊四向極淡 `radial-gradient`（青／紫／粉／薄荷，透明度 6%～9%），`background-attachment: fixed`，不干擾彩色漫畫封面
+- **高透水晶浮層**：Header、篩選面板、已啟用篩選列、模態框、詳情頁、彈出選單、右鍵選單、分頁膠囊與 Toast 使用 `backdrop-filter: blur() saturate()` ＋ 頂部純白內高光線；Header 底緣與模態框頂緣帶一條 1px～1.5px 極淡光譜折射線
+- **卡片 hover 折射與掃光**：維持不對封面卡片套用 `backdrop-filter`（顧及捲動效能）；hover 時 `.card-cover-wrapper::before` 滑過一道極淡青／白／粉虹彩掃光（`prefers-reduced-motion` 時停用），`.card-cover-wrapper::after` 以 CSS `mask-composite: exclude` 浮現 1.5px 極克制光譜折射環
+- **主要按鈕**：藍紫水晶漸層＋頂緣內高光與柔和投影
 
 ### CSS 變數命名規範
 - `--bg-*`：背景色（primary/secondary/card/header/input/select）
@@ -113,32 +121,22 @@
 /* 預設：使用主題 CSS 變數 */
 .icon-svg { color: var(--icon-color); }
 
-/* 深色 / 午夜藍模式：強制白色渲染，確保清晰可見 */
+/* 深色 / 午夜藍 / 黑曜石：渲染成淺灰（約 #c7c7c7），v0.7.18 起不再用純白 invert(1) */
 body.theme-dark .icon-svg,
-body.theme-midnight .icon-svg {
-    filter: brightness(0) invert(1);
-}
-
-/* 黑白漫畫模式：預設黑色，但當按鈕背景為黑時智能反白 */
-body.theme-mono .icon-svg {
-    filter: none;
-    color: #000000;
-}
-body.theme-mono .btn-primary .icon-svg,
-body.theme-mono .reader-mode-btn .icon-svg,
-body.theme-mono .btn-settings-action:hover .icon-svg /* ...等 */ {
-    filter: brightness(0) invert(1);
+body.theme-midnight .icon-svg,
+body.theme-obsidian .icon-svg {
+    filter: brightness(0) invert(0.78);
 }
 ```
 
 | 主題 | `--icon-color` | filter 覆蓋 |
 |------|---------------|-------------|
-| 深色（預設） | `#b0b8c8` | `brightness(0) invert(1)` → 白色 |
-| 淺色 | `#4a4a5a` | 無 |
-| 復古 | `#6b5d4a` | 無 |
-| 午夜藍 | `#7d8ca8` | `brightness(0) invert(1)` → 白色 |
-| 森林 | `#9ab886` | 無 |
-| **黑白漫畫** | `#000000` | **預設黑色 + 按鈕背景為黑時動態反白** |
+| 深色（預設） | `#a1a1aa` | `brightness(0) invert(0.78)` → 淺灰 |
+| 淺色 | `#52525b` | 無 |
+| 復古 | `#685947` | 無 |
+| 午夜藍 | `#8d9ab5` | `brightness(0) invert(0.78)` → 淺灰 |
+| 黑曜石效果 | `#a2a0b6` | `brightness(0) invert(0.78)` → 淺灰 |
+| **稜鏡** | `#4e566d` | 無（淺色系高對比冷灰藍） |
 
 ### 可用圖標
 
@@ -245,8 +243,19 @@ async function apiCall(endpoint, options = {})
 
 ### 網格渲染
 - `renderGrid()` — 使用 DocumentFragment 批次插入 DOM
-- `createMangaCard(manga, index)` — 建立單一卡片（封面 + 資訊 + 書籤圖示 + 壓縮檔/PDF 徽章）
+- `createMangaCard(manga, index)` — 建立單一卡片（封面 + 資訊 + 書籤圖示 + 壓縮檔/PDF 徽章 + 標題特殊標示徽章）
 - 無封面漫畫顯示特殊樣式（虛線邊框 + 新增封面提示）
+- **標題特殊標示徽章（`card-badges.js`，v0.7.17）**：獨立 IIFE 模組（`window.CardBadges`），於 `createMangaCard()` 建立 `.card-meta` 時偵測漫畫標題中的 8 種常見術語，依優先順序（`全彩` → `無修` → `合集` → `去碼` → `試閱` → `DL版` → `特典` → `單行本`）在 `.card-badges`（檔案格式徽章／頁數旁）渲染對應標示：
+  - **全彩**（`.card-badge-full-color`）：`全彩`、`彩色版`、`カラー版`、`フルカラー`、`オールカラー`、`Full Color`
+  - **無修**（`.card-badge-uncensored`）：`無修正`、`无修正`、`無修`、`无修`、`無碼`、`无码`、`步兵`、`Uncensored`
+  - **合集**（`.card-badge-collection`）：`完全版`、`合集`、`合輯`、`總集篇`、`精選集` 等
+  - **去碼**（`.card-badge-decensored`）：`去碼`、`去码`、`解碼`、`解码`、`Decensored`
+  - **試閱**（`.card-badge-sample`）：`試閱`、`試讀`、`預覽`、`Sample`、`Preview` 等
+  - **DL版**（`.card-badge-dl`）：`DL版`、`デジタル版`、`電子版`、`Digital` 等
+  - **特典**（`.card-badge-bonus`）：`特典`、`特別收錄`、`特別収録`、`限定版` 等
+  - **單行本**（`.card-badge-tankobon`）：`單行本`、`单行本`、`単行本`
+  - **單行防變形與 `+N` 摺疊**：`.card-badges` 採 `flex-wrap: nowrap; overflow: hidden;`，有 ZIP/PDF 格式徽章時最多顯示 2 個特殊徽章、資料夾漫畫最多顯示 3 個，超出時以 `.card-badge-more`（`+N`）摺疊並在 tooltip 列出其餘完整項目；支援 `data-i18n` 三語即時切換
+  - **配色（v0.7.18 起）**：所有 `.card-special-badge` 統一為中性低調樣式（`color-mix()` 以 `--text-primary` 調半透明底），只有「全彩」「無修」帶強調色（`--accent` 16% 底＋`--accent-hover` 字），自動適配所有主題；黑白漫畫主題保留獨立的黑底／白底規則。舊版「8 色彩虹＋淺色／復古專用覆寫」已移除
 
 ### 延遲載入（Intersection Observer）
 - `imageObserver` — 監控 `data-src` 屬性，進入可視區域才載入
@@ -273,15 +282,19 @@ async function apiCall(endpoint, options = {})
 - `loadSettings()` — 從後端載入主題/排序/per_page/頁碼
 - `checkExistingScan()` — 應用重啟時檢查後端是否已有掃描結果（含重試機制，最多 5 次）
 
-### 燈箱
-- `openLightbox(manga)` / `closeLightbox()`
-- 區分資料夾/壓縮檔圖示與按鈕文字
-- **下一話按鈕（v0.6.1）**：`openLightbox()` 時呼叫 `NextEpisode.check(manga)` 向後端查詢 `/api/manga/{id}/next-episode`；有推薦才顯示 `#lightbox-next-episode` 按鈕（title 為候選名稱），點擊後關閉燈箱並開啟候選
+### 統一漫畫詳情頁與純大圖燈箱（v0.7.19）
+- `openMangaPreview(manga)` / `closeMangaPreview()` — 點擊封面卡片或隨機鈕直接開啟雙欄詳情頁，整合閱讀模式（翻頁／長條）、書籤、開啟資料夾／壓縮檔／PDF、`⋯` 更多管理選單（更換封面／修改標題／刪除）、正式化標籤區、下一話推薦卡片（`#preview-next-episode`）與頁面縮圖總覽
+- `openLightbox(manga)` / `closeLightbox()` — 精簡為純封面大圖賞析，僅在詳情頁點擊左側封面時開啟（`z-index: 1650` 浮於詳情頁之上，點擊任意處／ESC／右鍵關閉即回到詳情頁）
 
-### 封面新增對話框
-- `openCoverUploadModal(manga)` — 同時處理「新增封面」與「更換封面」
-- `handleCoverFileSelected()` — 驗證檔案類型（圖片）與大小（≤20MB）
-- `confirmCoverUpload()` — FormData 上傳
+### 介面外殼互動模組 — ui-shell.js（v0.7.19）
+- 獨立 IIFE 模組（`window.UiShell`），透過 `UiShell.init({ onSortChange, onThemeChange })` 注入依賴
+- 負責頂欄更多選單（`#more-menu`）、視圖微條自訂排序選單（`#sort-menu`）、詳情頁更多管理選單（`#preview-more-menu`）的開關與外部點擊／捲動／ESC 收合
+- 負責三檔封面密度切換（`compact: 148px` / `normal: 186px` / `large: 238px`，更新 `--card-min-w`）與設定頁主題色塊選擇器同步
+
+### 封面新增／內頁挑選對話框 — cover-picker.js（v0.7.20）
+- `openCoverUploadModal(manga)` — 同時處理「新增封面」與「更換封面」，開啟後由獨立模組 `frontend/js/cover-picker.js`（`window.CoverPicker`）載入該漫畫內頁縮圖（5×3 分頁，每頁 15 張）
+- 點擊縮圖選中該頁、雙擊立即套用，呼叫 `POST /api/manga/{id}/cover-from-page`；資料夾、壓縮檔與 PDF 皆支援
+- 左下角保留「從本機選擇圖片」作為次要選項（走原本 `pick-cover-file` / FormData 上傳流程），套用成功後附加 `_coverRev` 時間戳避開瀏覽器快取並即時刷新封面牆與詳情頁封面
 
 ---
 
@@ -291,7 +304,7 @@ async function apiCall(endpoint, options = {})
 
 | 快捷鍵 | 功能 |
 |--------|------|
-| `ESC` | 依序關閉：閱讀器 → 預覽頁 → 燈箱 → 封面模態框 → 設定 |
+| `ESC` | 關閉最上層：閱讀器 → 預覽頁 → 燈箱 → 封面模態框 → 改名 → 刪除 → 清快取 → 日誌 → 設定（**一次只關一個**，v0.7.13 修正：原本缺少 `break`，會一次收掉所有模態框） |
 | `右鍵` | 與 ESC 行為完全一致（阻止瀏覽器原生右鍵選單） |
 | `←` / `→` | 閱讀器翻頁/捲動，否則分頁切換 |
 | `Home` / `End` | 閱讀器第一/最後頁，否則分頁第一/最後 |
@@ -396,14 +409,19 @@ window.addEventListener("beforeunload", () => {
 | `loadDefinitions()` | 從後端載入所有標籤定義 |
 | `addTagToManga(mangaId, tagId)` | 為漫畫新增標籤 |
 
-### Header 多標籤過濾機制
+### Header 頂部篩選面板 — filter-panel.js（v0.7.15，A+ 方案）
 
-- 漏斗按鈕點擊 → `toggleFilterPopup()` 展開/折疊 popup
-- popup 內含搜尋框，實時過濾列表項目
-- 勾選/取消標籤僅就地更新該項目的 UI（check 符號 + selected 類別），不重建整個列表
-- 選中數量以紅色圓形 badge 顯示在漏斗按鈕右上角
-- `_onTagFilterChanged` → 通知 app.js 更新 `state.tagFilter` 並重新載入漫畫
-- 點擊 popup 外部自動關閉
+為兼顧直立與橫向螢幕，原本狹窄的 `.tag-filter-popup` 已重構為獨立模組 `frontend/js/filter-panel.js`（IIFE 封裝，暴露 `window.FilterPanel`），由兩部分組成：
+
+1. **頂部可折疊全寬篩選面板（`#filter-panel`）**：位於 `#app-header` 正下方，透過 CSS Grid `grid-template-rows: 0fr → 1fr` 平滑展開，不壓縮封面牆寬度，且展開時下方封面牆仍可即時預覽篩選結果：
+   - **第一列（快速篩選）**：書籤切換（與 Header 星星雙向同步）、無封面切換、檔案格式分段按鈕（全部／資料夾／壓縮檔／PDF）、清除全部與收合鈕
+   - **第二列（標籤工具列）**：標籤分類頁籤（全部／自訂／自動，含數量）、標籤搜尋框（展開自動聚焦、附清除鈕與 `ESC` 清除）、多標籤比對切換（`任一 (OR)`／`全部 (AND)`）
+   - **第三列（標籤流式 Chip 雲）**：獨立捲動區（`max-height: min(32vh, 240px)`，窄視窗 `min(38vh, 300px)`），顯示各標籤漫畫數，實線區分自訂標籤、虛線區分自動標籤，已選與數量高者優先排序
+2. **已啟用篩選條件列（`#active-filter-bar`）**：有任意條件生效（搜尋關鍵字／書籤／格式／無封面／標籤）時顯示，面板收合後仍可一眼看到目前條件並逐一點擊 `×` 移除，多標籤時亦可直接點擊切換 OR / AND。
+
+- **快捷鍵**：無其他模態框開啟時按 `ESC` 可收合 `#filter-panel`
+- **六主題相容**：全走 CSS 變數，並支援 `theme-obsidian` 與 `theme-prism` 毛玻璃浮層適配
+- **`tags.js` 職責精簡**：移除原 popup 邏輯後降至 500 行以內（符合 J1），`loadDefinitions()` 與預覽頁點擊標籤改為同步通知 `FilterPanel`
 
 ### 預覽頁標籤交互
 
@@ -431,21 +449,41 @@ window.addEventListener("beforeunload", () => {
 
 ---
 
-## 載入模組 — loading.js（v1.5.2）
+## 載入模組 — loading.js（v1.5.2；v0.7.25 新增延遲顯示防閃爍）
 
 `frontend/js/loading.js` 是遵循 J1 慣例的獨立模組，負責區域性載入覆蓋層的控制。
+
+- **延遲顯示門檻（`DEFAULT_DELAY_MS = 180`）**：`showGrid`、`showReader`、`showLightbox`、`showPreview` 預設延遲 180ms 才顯示覆蓋層；本機或快取命中若於門檻內完成，`_hide()` 會直接取消待顯示計時器，徹底消除「每次翻頁閃一下載入中」的視覺雜訊。
+- **立即顯示例外**：`showRestore()` 維持 `0ms` 立即顯示（背景啟動恢復掃描期間主畫面隱藏，需即時呈現進度）。
+- **立即收合選項**：`hide(el, instant)` 與各 `hide*(instant)` 支援傳入 `true` 跳過淡出（例如切換閱讀模式或關閉閱讀器時）。
 
 ### API
 
 ```js
 window.Loading = {
-    show(el), hide(el),       // 泛用顯示/隱藏
-    showGrid(), hideGrid(),   // 封面牆載入覆蓋層
-    showReader(), hideReader(), // 閱讀器翻頁覆蓋層
-    showLightbox(), hideLightbox(), // 燈箱圖片載入覆蓋層
-    showPreview(), hidePreview(), // 預覽頁縮圖區載入覆蓋層
+    DEFAULT_DELAY_MS: 180,
+    show(el, delayMs), hide(el, instant),       // 泛用顯示/隱藏
+    showGrid(), hideGrid(instant),              // 封面牆載入覆蓋層（180ms 延遲）
+    showReader(), hideReader(instant),          // 閱讀器翻頁覆蓋層（180ms 延遲）
+    showLightbox(), hideLightbox(instant),      // 燈箱圖片載入覆蓋層（180ms 延遲）
+    showPreview(), hidePreview(instant),        // 預覽頁縮圖區載入覆蓋層（180ms 延遲）
+    showRestore(), hideRestore(instant),        // 啟動恢復中提示（0ms 立即）
 };
 ```
+
+## 閱讀器預載模組 — reader-preloader.js（v0.7.25）
+
+`frontend/js/reader-preloader.js`（IIFE，暴露 `window.ReaderPreloader`）集中管理閱讀器雙模式的預載與防閃爍邏輯：
+
+- **翻頁模式**：`loadPage()` 以離屏 `Image` + `decode()` 與請求序號（`pageLoadSeq`）隔離快速連翻，就緒後才原子替換 `#reader-image`；`preloadAround()` 於當前頁完成後自動預載 `+1 / +2 / -1 / +3` 頁並維護 12 筆 LRU 參考快取。
+- **長條模式**：`computeStripRootMargin()` 動態提供 ≥ 2800px（或 3× 視窗高度）的預載邊界，`preloadStripAround()` 隨捲動頁碼主動預讀前 6 頁／後 1 頁；`triggerStripWrapper()` / `finishStripWrapper()` 管理單頁 220ms 延遲佔位計時器，並於 `clearStripTimers()` / `clearAll()` 統一釋放（遵循 J3）。
+
+## 閱讀器縮放模組 — reader-zoom.js（v0.7.26）
+
+`frontend/js/reader-zoom.js`（IIFE，暴露 `window.ReaderZoom`）集中管理長條模式縮放佈局與雙模式頂部縮放控制組（`#reader-zoom-controls`）：
+
+- **O(1) CSS 變數佈局**：透過 `#reader-strip` 上的 `--scroll-zoom-width` 與 `.is-zoomed` / `.is-zoomed-in` 控制全部頁面寬度，延遲載入的新頁自動繼承當前縮放倍率，且 `handleScrollResize()` 於視窗縮放時同步重算。
+- **精準錨點與多入口**：`computeScrollAnchors()` 正確處理置中／靠左偏移與重設回 100% 時保留垂直閱讀位置；`computeWheelZoom()` 區分滑鼠步進（±15%）與觸控板雙指捏合；`syncControls()` 同步頂部 `[ − ] [ 100% ] [ + ]` 顯示、高亮與邊界禁用狀態。
 
 ### 覆蓋層位置
 
@@ -460,6 +498,94 @@ window.Loading = {
 - 使用**靜態 DOM 元素**（預先在 HTML 中定義），僅透過 `display` 切換，避免重複建立/銷毀
 - 封面牆載入僅在網格已有內容時顯示（`state.mangaItems.length > 0 && grid 可見`），避免初始載入時閃爍
 - 閱讀器覆蓋層使用半透明黑底（`rgba(0,0,0,0.88)`），取代舊有的圖片透明度降低做法
+- **v0.7.13**：`show` 前會 `Motion.abort()`、`hide` 走 `Motion.exit(EXIT_OVERLAY_MS)`，
+  顯示淡入、結束淡出，消除載入完成瞬間的硬切
+- **v0.7.13 修復**：`#grid-loading-overlay` 是 `#manga-grid` 的子元素，會被 `renderGrid()`
+  的 `grid.innerHTML = ""` 一起刪掉，導致第一次渲染後 `showGrid()` 靜默失效。
+  現在 `renderGrid()` 重填卡片後會把它重新掛回（詳見 [09-pitfalls.md](09-pitfalls.md) 陷阱 25）
+
+---
+
+## 動效與退場 — motion.js（v0.7.13）
+
+`frontend/js/motion.js` 是遵循 J1 慣例的獨立模組，統一管理全站 overlay 的**進場與退場**。
+v0.7.12 以前只有進場動效，關閉一律 `display = "none"` 硬切；原因是 **`display` 無法被
+`transition`／`animation` 補間**，元素一旦 `display: none` 就立刻離開版面，退場不可能只靠 CSS。
+
+### API
+
+```js
+window.Motion = {
+    EXIT_MODAL_MS, EXIT_READER_MS, EXIT_POPUP_MS, EXIT_OVERLAY_MS, EXIT_BANNER_MS,
+    exit(root, cleanup, duration),  // 加 .is-closing → 等時長 → 才 cleanup
+    enter(root),                    // 開啟後呼叫：取消殘留退場 + 同步捲動鎖
+    abort(root),                    // 取消未執行的退場
+    isClosing(el),                  // 是否正在退場（toggle 類介面判斷用）
+    syncScrollLock(),               // 依「目前可見的 overlay」重算 body.overflow
+};
+```
+
+`app.js` 內對應兩個薄包裝（`openOverlay()` / `closeOverlay()`），所有開關都走它們，
+模態框以外的模組（logs / context-menu / tags / loading / next-episode）直接呼叫 `Motion.*`。
+
+### 時長（單一來源，兩處必須同值）
+
+| 家族 | `motion.js` 常數 | `style.css` 變數 | 進場 → 退場 | 手感 |
+|------|------------------|------------------|-------------|------|
+| 模態框／燈箱／預覽頁 | `EXIT_MODAL_MS` = 160 | `--motion-exit-modal` | 200ms / 250ms → 160ms | 約 0.65 倍，離場比進場乾脆 |
+| 閱讀器 | `EXIT_READER_MS` = 150 | `--motion-exit-reader` | 150ms → 150ms | 全螢幕，純淡出不縮放 |
+| 浮層（右鍵選單／標籤 popup／下拉） | `EXIT_POPUP_MS` = 100 | `--motion-exit-popup` | 100ms → 100ms | 小面積，快進快出 |
+| 載入覆蓋層 | `EXIT_OVERLAY_MS` = 120 | `--motion-exit-overlay` | 120ms → 120ms | 淡出消除載入完成時的硬切 |
+| 下一話橫幅 | `EXIT_BANNER_MS` = 120 | `--motion-exit-banner` | 200ms → 120ms | 單獨隱藏時使用 |
+
+> ⚠️ 調整時長必須同時改 `motion.js` 與 `style.css`，否則動畫會被硬切或收合後才播完。
+
+### 各介面的退場規格
+
+| 介面 | 退場動效 | 清理（延後到退場結束） |
+|------|----------|------------------------|
+| 燈箱 `#lightbox` | 遮罩 `fadeOut` + 內容 `scaleOut(1→0.96)` | `lightboxImage.src=""`、`state.lightboxManga=null` |
+| 漫畫預覽頁 `#manga-preview` | 同上 | 清封面、頁面列表、標籤清單、`_previewMangaId` |
+| 設定 / 封面 / 改名 / 刪除 / 清快取 / 日誌 | 同上（共用 `.cover-upload-modal`） | 各自 state；日誌另延後清 `content` |
+| 閱讀器 `#reader` | 全螢幕 `fadeOut` | 斷 `stripObserver`、清 strip、清 `src`、重設 state |
+| 右鍵選單 `.context-menu` | `popOut`（進場補 `popIn`） | 設 `display: none`、清當前漫畫 ID |
+| 標籤 popup／預覽頁下拉 | `popOut`（進場補 `popIn`） | 移除 `.show` |
+| 5 個載入覆蓋層 | `fadeOut`（進場補 `fadeIn`） | 設 `display: none` |
+| 下一話橫幅 | `fadeOut` | 設 `display: none` |
+| Toast | `slideOutRight`（與 `slideInRight` 對稱） | `TOAST_LIFETIME_MS` = 2500 + 300 後移除 |
+
+### 背景捲動鎖
+
+`body.overflow` **不再用裸賦值**，改由 `Motion.syncScrollLock()` 依
+`OVERLAY_SELECTOR`（`.lightbox, .manga-preview, .cover-upload-modal, .settings-modal, .reader`）
+重算。原因：退場把解鎖延後 160ms，若期間使用者已開啟下一個視窗
+（例如燈箱 → 預覽頁），舊的延遲解鎖會把新視窗的鎖解除，造成背景可捲動、版面滑動。
+
+鎖定時**版面必須完全不動**：`body` 的 `overflow-y` 會傳播到 viewport，關掉捲軸會讓整頁
+寬 8px、背後的封面牆跟著位移，因此 `style.css` 的 `html` 規則加了
+`scrollbar-gutter: stable`（捲軸槽永遠保留）。驗證方式是量幾何：鎖定前後
+`#manga-grid` 寬度、`.manga-card` 寬度、`#search-input` 左緣必須完全相同，`scrollY` 也不得被重置。
+
+### 與既有延遲鏈的關係
+
+`app.js` 的 `MODAL_SWITCH_DELAY_MS = 150`（燈箱 → 預覽／改名／更換封面）、
+`next-episode.js` 的 `OPEN_DELAY_MS = 150` 都是「等前一個退場」的延遲。
+它們刻意比 `EXIT_MODAL_MS`（160ms）短 10ms，讓兩個動效重疊一格，避免中間閃一幀封面牆。
+關閉閱讀器回到預覽頁則不再需要額外延遲 —— 在 cleanup 內直接呼叫 `openMangaPreview()`，
+`syncScrollLock()` 會因為預覽頁已顯示而維持鎖定。
+
+### 無障礙
+
+`prefers-reduced-motion: reduce` 時 `motion.js` 把時長歸零、直接執行 cleanup；
+`style.css` 另有 `@media` 把退場 `animation-duration` 壓到 `0.01ms`（雙保險）。
+
+### 新增 overlay 時的接入步驟
+
+1. 在 `style.css` 加入**進場** `animation`（`display: none → flex` 會自動重播）
+2. 在「動效」區塊加入 `.<root>.is-closing` 的退場 keyframes 與 `pointer-events: none`
+3. 開：`el.style.display = "flex"; openOverlay(el);`
+4. 關：`closeOverlay(el, () => { el.style.display = "none"; /* 其餘清理 */ });`
+5. 若拿不準捲動鎖，不要自己寫 `body.overflow`，交給 `syncScrollLock()`
 
 ---
 
@@ -477,14 +603,15 @@ window.Loading = {
 | 方法 | 說明 |
 |------|------|
 | `init(callbacks)` | 初始化選單事件，傳入 `{ onRename, onCoverChange, onDelete }` 回調 |
-| `show(mangaId, x, y)` | 在指定座標顯示選單，自動貼齊視窗邊界 |
-| `hide()` | 隱藏選單，清除當前漫畫 ID |
+| `show(mangaId, x, y)` | 在指定座標顯示選單，自動貼齊視窗邊界（進場 `popIn` 100ms） |
+| `hide(instant)` | 隱藏選單，清除當前漫畫 ID；退場 `popOut` 100ms，`instant: true` 時略過動效 |
 
 ### 選單關閉行為
 
-- 點擊選單外部區域
-- ESC 鍵
-- 頁面捲動（`scroll` 事件，capture 模式防止位置錯位）
+- 點擊選單外部區域（退場動效）
+- ESC 鍵（退場動效）
+- 頁面捲動（`scroll` 事件，capture 模式防止位置錯位；**不播退場**，直接收合，
+  否則選單會「一邊捲走一邊淡出」而與畫面脫節）
 
 ### 與 app.js 的整合
 
@@ -577,6 +704,8 @@ function startRestorePolling() {
 
 - `beforeunload`：視窗關閉前釋放計時器
 - `selectAndScanFolder()` / `rescanFolder()`：使用者手動觸發掃描時中斷
+- `stopRestorePolling()`（v0.7.10）同時呼叫 `ScanProgress.stop()`，恢復完成或切換掃描來源時
+  不會殘留進度條輪詢
 
 ### Loading.js 擴充
 
@@ -587,7 +716,98 @@ hideRestore: function () { _hide("restore-indicator"); },
 
 ---
 
-## 國際化模組 — i18n.js（v0.5.4-alpha）
+## 掃描進度條 — scan-progress.js（v0.7.10）
+
+`frontend/js/scan-progress.js` 是遵循 J1 慣例的獨立模組。掃描期間輪詢
+`GET /api/status` 的 `scan_progress`，把「目前掃描到哪一部」與百分比畫在載入指示器內，
+解決過去只有「掃描漫畫中…」一行字、使用者無法得知進度的問題。
+
+### DOM 結構
+
+`#restore-indicator` 與 `#loading-indicator` 內各有一組相同的進度條與書架抽出 SVG 載入動畫插槽（`[data-book-loader]`）；
+SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定義，模組載入與 `init()` 時由 `mountBookLoaders()` 冪等掛載（v0.7.21，純 SVG + CSS `.book-loader.l-pull`，色票沿用 `--accent` 並於 `prefers-reduced-motion` 停用動畫）；
+進度條則由 `start(indicatorId)` 指定的容器搭配 `[data-scan-progress]` 選擇器找到正確節點，
+因此同一份程式碼可服務兩種掃描指示器。
+
+```html
+<div class="scan-progress" data-scan-progress hidden>
+    <div class="scan-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+        <div class="scan-progress-fill"></div>
+    </div>
+    <div class="scan-progress-detail">
+        <span class="scan-progress-count"></span>   <!-- 進度 12 / 120（10%） -->
+        <span class="scan-progress-name"></span>    <!-- 目前：漫畫名稱 -->
+    </div>
+</div>
+```
+
+### 公開 API
+
+| 方法 | 說明 |
+|------|------|
+| `init({ apiCall, tt })` | 由 `app.js` 的 `bindEvents()` 注入依賴（J4：統一 API 錯誤處理） |
+| `start(indicatorId, { stopOnIdle })` | 開始輪詢；`stopOnIdle: true` 用於啟動恢復，`scan_state` 回到 `idle` 時自動停止 |
+| `stop()` | 清除輪詢計時器並隱藏進度條（J3：計時器生命週期） |
+
+### 顯示規則
+
+- `total > 0`：顯示百分比與 `目前：{name}`；名稱以 `text-overflow: ellipsis` 截斷
+- `total === 0`：尚未列舉完項目，顯示不確定進度動畫（`is-indeterminate`）
+- 每次輪詢間隔 600ms（`POLL_INTERVAL_MS`）；單次請求失敗只略過該輪，不中斷
+- 翻譯 key：`loading.scan_progress`、`loading.scan_current`、`loading.scan_preparing`（三語皆有）
+
+### 與掃描流程的整合
+
+| 觸發點 | 使用的指示器 | 停止時機 |
+|--------|-------------|---------|
+| `checkExistingScan()` 偵測到 `restoring` | `#restore-indicator` | `stopOnIdle` 自動停止 |
+| `loadManga()` 收到 `status === "restoring"` | `#restore-indicator` | 同上 |
+| `rescanFolder()` | `#loading-indicator` | `finally` 呼叫 `ScanProgress.stop()` |
+| `selectAndScanFolder()` | `#loading-indicator` | `finally` 呼叫 `ScanProgress.stop()` |
+
+`startRestorePolling()` / `stopRestorePolling()` 會同步啟停進度條，因此恢復完成後
+不會留下殘留的計時器或進度條。
+
+---
+
+## 日誌檢視 — logs.js（v0.7.11）
+
+`frontend/js/logs.js` 是遵循 J1 慣例的獨立模組，對應工具列的「日誌」按鈕
+（`#btn-logs`），開啟 `#logs-modal` 顯示後端 `user_config/logs/app.log` 的最近內容。
+
+### 公開 API
+
+| 方法 | 說明 |
+|------|------|
+| `init({ apiCall, tt })` | 由 `app.js` 的 `bindEvents()` 注入依賴並快取 DOM（只查詢一次） |
+| `open()` | 顯示 modal、載入日誌、啟動 2 秒自動更新 |
+| `close()` | 隱藏 modal、停止計時器、清空內容與 `body.overflow` |
+
+### 行為
+
+- `GET /api/logs?lines=300` 取得最近 300 行；等寬字體、可捲動、`white-space: pre-wrap`
+- 每次開啟與按下「重新整理」都會重新讀取；開啟期間每 2 秒自動更新
+- 關閉時 `clearInterval` 並把內容設為空字串，避免殘留計時器與長字串（J3）
+- 請求序號（`loadSeq`）讓「關閉或清除後才回來的舊回應」被丟棄
+- 「清除日誌」呼叫 `DELETE /api/logs`，成功後顯示 `logs.cleared` 並清空畫面
+
+### 與 app.js 的整合
+
+| 位置 | 行為 |
+|------|------|
+| `bindEvents()` | `Logs.init({ apiCall, tt: _tt })`；`#btn-logs` → `openLogsModal()` |
+| 鍵盤 `Escape` | `#logs-modal` 顯示中 → `closeLogsModal()` |
+| 右鍵關閉 | 同上，與其他 modal 一致 |
+| `beforeunload` | 呼叫 `Logs.close()` 釋放計時器 |
+
+### 翻譯 key
+
+`header.logs`、`logs.title`、`logs.desc`、`logs.refresh`、`logs.clear`、`logs.close`、
+`logs.empty`、`logs.cleared`、`logs.load_failed`、`logs.clear_failed`（三語皆有）。
+
+---
+
+## 國際化模組 — i18n.js（v0.5.4-alpha；v0.7.27 新增陣列隨機多句支援）
 
 `frontend/js/i18n.js` 是遵循 J1 慣例的獨立 IIFE 模組，提供多語言支援。
 
@@ -603,12 +823,18 @@ hideRestore: function () { _hide("restore-indicator"); },
 
 ```javascript
 window.I18n = {
-    load: async function(lang),   // 載入語言包（含 DOM 更新）
-    t: function(key, params),     // 翻譯，找不到回傳 null（非 raw key）
-    getLang: function(),          // 目前語言代碼
-    applyToDOM: function(),       // 掃描 [data-i18n] 替換 DOM（僅在有翻譯時）
+    load: async function(lang),        // 載入語言包（含版本快取參數與 DOM 更新）
+    t: function(key, params),          // 翻譯，找不到回傳 null（非 raw key）；若值為陣列則隨機挑選一項
+    getLang: function(),               // 目前語言代碼
+    applyToDOM: function(),            // 掃描 [data-i18n] 替換 DOM（僅在有翻譯時）
+    _resolveEntry: function(raw, rng), // 解析單字串或陣列候選條目（供測試驗證用）
 };
 ```
+
+### 陣列隨機翻譯（v0.7.27）
+
+- 語言包條目的值除了一般字串外，亦支援**字串陣列**（例如初始未選目錄的 `empty.title` 在繁中／簡中／英文各有 5 句獨立趣味文案）
+- `t()` 透過 `_resolveEntry()` 過濾非空字串後隨機抽出一句，每次啟動應用或切換語言時皆會依所選語言隨機顯示不同文案，並同樣支援 `{param}` 參數替換
 
 ### JS 動態文字整合
 

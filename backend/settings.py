@@ -38,7 +38,7 @@ SETTINGS_FILE = USER_CONFIG_DIR / "settings.json"
 
 # 預設設定值
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "theme": "dark",              # 主題：light, dark, sepia, midnight, forest
+    "theme": "dark",              # 主題：dark, light, sepia, midnight, obsidian, prism
     "root_folder": None,          # 漫畫總資料夾路徑（None 表示尚未選取）
     "sort": "name",               # 排序欄位：name, date_modified, file_count, random
     "order": "asc",               # 排序方向：asc, desc
@@ -109,3 +109,15 @@ class SettingsManager:
     def get_all(self) -> dict[str, Any]:
         """取得完整設定字典（用於 API 回應）"""
         return self._settings.copy()
+
+    def reset(self) -> bool:
+        """
+        將設定重設為初始預設值並寫回磁碟。
+        寫入失敗時回滾記憶體狀態並回傳 False。
+        """
+        previous = self._settings.copy()
+        self._settings = DEFAULT_SETTINGS.copy()
+        if self.save():
+            return True
+        self._settings = previous
+        return False

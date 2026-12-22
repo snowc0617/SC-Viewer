@@ -33,6 +33,9 @@
         if (!_menu) return;
         _currentMangaId = mangaId;
 
+        // 取消殘留的退場狀態，避免快速重開時卡在透明（v0.7.13）
+        if (window.Motion) Motion.abort(_menu);
+
         // 確保選單不超出視窗邊界
         var menuW = _menu.offsetWidth || 180;
         var menuH = _menu.offsetHeight || 130;
@@ -46,10 +49,24 @@
         _menu.style.top = y + "px";
     }
 
-    function hide() {
-        if (_menu) {
-            _menu.style.display = "none";
-            _currentMangaId = null;
+    /**
+     * 隱藏選單（v0.7.13：加上退場動效；動畫結束後才設 display:none）
+     * @param {boolean} [instant] - true 時略過動效（例如選單已被捲動推出視窗）
+     */
+    function hide(instant) {
+        if (!_menu) return;
+        var menu = _menu;
+        _currentMangaId = null;
+
+        var cleanup = function () {
+            menu.style.display = "none";
+        };
+
+        if (window.Motion && !instant) {
+            Motion.exit(menu, cleanup, Motion.EXIT_POPUP_MS);
+        } else {
+            if (window.Motion) Motion.abort(menu);
+            cleanup();
         }
     }
 
@@ -103,8 +120,9 @@
             if (e.key === "Escape") hide();
         });
 
-        // 捲動時隱藏（避免選單位置錯位）
-        document.addEventListener("scroll", hide, true);
+        // 捲動時隱藏（避免選單位置錯位）— 捲動時直接收合，不播退場動效，
+        // 否則選單會「一邊捲走一邊淡出」而與畫面脫節
+        document.addEventListener("scroll", function () { hide(true); }, true);
     }
 
     window.ContextMenu = {

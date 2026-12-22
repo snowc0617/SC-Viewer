@@ -98,7 +98,7 @@ def save(self) -> None:
         _safe_print(f"[module] write failed: {e}")  # ← 呼叫方無從得知
 ```
 
-**教訓**：儲存失敗必須讓呼叫方能感知（見 agent.md P3）。API 端點 → 500；批次流程 → 記錄後繼續；狀態類方法 → 回傳 `None` 表示未變更。
+**教訓**：儲存失敗必須讓呼叫方能感知（見 AGENTS.md P3）。API 端點 → 500；批次流程 → 記錄後繼續；狀態類方法 → 回傳 `None` 表示未變更。
 
 ---
 
@@ -108,7 +108,7 @@ def save(self) -> None:
 
 ⚠️ **歷史問題**：每次呼叫 `buildScrollStrip()` 都建立新的 `IntersectionObserver` 而從不斷開舊的，切換閱讀模式或重開閱讀器時會累積多個實例。
 
-**教訓**：任何建立 Observer／EventSource／計時器的函式都要有對應的釋放點（見 agent.md J3）。
+**教訓**：任何建立 Observer／EventSource／計時器的函式都要有對應的釋放點（見 AGENTS.md J3）。
 
 ---
 
@@ -116,7 +116,7 @@ def save(self) -> None:
 
 ❌ **現有問題**：`app.js` 超過 2380 行，包含所有前端邏輯。任何修改都需在單一檔案中操作，增加合併衝突風險與認知負擔。
 
-✅ **新功能必須拆分到獨立 JS 檔案**（參見 agent.md 開發規範 J1）。
+✅ **新功能必須拆分到獨立 JS 檔案**（參見 AGENTS.md 開發規範 J1）。
 
 ---
 
@@ -131,13 +131,13 @@ if not manga:
     raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 ```
 
-✅ **應抽取為共用輔助函式**（參見 agent.md 開發規範 P1）。
+✅ **應抽取為共用輔助函式**（參見 AGENTS.md 開發規範 P1）。
 
 ---
 
 ## 開發標準
 
-（以下為 v1.0 至今累積的開發標準，完整規範見 agent.md「開發規範」節）
+（以下為 v1.0 至今累積的開發標準，完整規範見 AGENTS.md「開發規範」節）
 
 ### safe_print 強制規範
 - 所有後端 `print()` → `_safe_print()`
@@ -159,11 +159,11 @@ if not manga:
 - JSON 設定檔：UTF-8（`ensure_ascii=False`）
 - 前端：`<meta charset="UTF-8">`
 
-### DRY 原則（參見 agent.md 開發規範 P1）
+### DRY 原則（參見 AGENTS.md 開發規範 P1）
 - 3 行以上的重複邏輯即視為需重構的技術債
 - 不允許「先複製再重構」— 重構必須在複製之前
 
-### Observer 記憶體管理（參見 agent.md 開發規範 J3）
+### Observer 記憶體管理（參見 AGENTS.md 開發規範 J3）
 - 所有 Observer/EventSource/計時器必須在清理時釋放
 
 ## 陷阱 12：loadCacheStats() 未使用 apiCall
@@ -175,7 +175,7 @@ if not manga:
 const response = await fetch(`${API_BASE}/cache/stats`);
 ```
 
-✅ **應統一使用 `apiCall()` 或使用 `DOM.cacheStatsText` 緩存參考**（參見 agent.md 開發規範 J2, J4）。
+✅ **應統一使用 `apiCall()` 或使用 `DOM.cacheStatsText` 緩存參考**（參見 AGENTS.md 開發規範 J2, J4）。
 
 ---
 
@@ -223,7 +223,7 @@ import shutil
 - `closeRenameModal()` 僅清除 `renameInput.value`，不檢查是否有未保存變更
 - `closeDeleteModal()` 沒有在關閉時重置確認按鈕狀態
 
-✅ **所有模態框應遵循 agent.md J6 規範的統一開/關模式**，確保資源清理一致。
+✅ **所有模態框應遵循 AGENTS.md J6 規範的統一開/關模式**，確保資源清理一致。
 
 ---
 
@@ -320,12 +320,155 @@ except ImportError:
 
 ---
 
+## 陷阱 22：async 端點中的長時間掃描會阻塞事件迴圈（v0.7.10）
+
+❌ **錯誤做法**：在 `async def` 端點中直接呼叫同步掃描：
+
+```python
+@app.post("/api/rescan")
+async def rescan():
+    _scan_state.value = _ScanState.SCANNING
+    _manga_list = scanner.scan()   # 阻塞事件迴圈數十秒
+```
+
+掃描期間 FastAPI 無法處理任何其他請求，前端輪詢 `/api/status` 也拿不到進度，
+進度條會永遠停在 0%。
+
+✅ **必須**：把同步掃描丟到執行緒，讓事件迴圈可繼續服務狀態查詢：
+
+```python
+loop = asyncio.get_running_loop()
+_manga_list = await loop.run_in_executor(None, _scan_root_full, _current_root)
+```
+
+- `_scan_root_full()` / `_restore_manga_list_for_root()` 是同步函式，供執行緒呼叫
+- `_ScanState` 以 `threading.Lock` 保護進度欄位，避免背景執行緒與 API 讀取競爭
+- 啟動恢復本來就在 `run_in_executor` 中執行，手動掃描比照辦理
+
+---
+
+## 陷阱 23：日誌系統、`_safe_print` 與無主控台環境（v0.7.11 / v0.7.14）
+
+`frontend` 端日誌檢視只是讀檔；真正的重點在 `backend/logging_setup.py` 與 `run.py`：
+
+- `setup_logging()` 必須在 `run.py` 的 `main()` 與 FastAPI `lifespan` 各呼叫一次（函式本身冪等，
+  只會掛一次 handler）。前者讓伺服器執行緒啟動前的訊息入檔，後者涵蓋
+  `uvicorn backend.main:app` 的瀏覽器測試模式
+- `safe_print()` 只在 `is_configured()` 為 `True` 時改走 logger；未初始化（單元測試）時維持
+  終端機輸出，避免測試污染使用者的 `user_config/logs/app.log`
+- **logging handler 內不可再呼叫 `safe_print()`**：會遞迴。`_SafeStreamHandler` 直接操作
+  `stream.write()` 並以 ASCII 取代不可編碼字元
+- **無主控台視窗（`pythonw` / `--windows-console-mode=disable`）下 `sys.stdout` 與 `sys.stderr` 為 `None`**：
+  - `setup_logging()` 不掛終端 handler，`_fallback_print()` 也會吞掉 stdout/stderr 的輸出失敗
+  - **Uvicorn 預設 `LOGGING_CONFIG` 會直接崩潰**：`uvicorn.logging.ColourizedFormatter.__init__`
+    在 `use_colors=None` 時會執行 `sys.stdout.isatty()`，導致 `AttributeError: 'NoneType' object has no attribute 'isatty'`。
+    `run.py` 必須傳入 `log_config=None`（並於 `sys.stdout is None` 時設 `access_log=False`），改由
+    `configure_uvicorn_logging()` 將 `uvicorn.error` 接到 `app.log` 的共用 `RotatingFileHandler`
+  - 不可另建第二個 `RotatingFileHandler` 指向同一 `app.log`，否則 Windows 輪替時會檔案鎖定衝突
+  - `run.py` 呼叫 `install_exception_hooks()` 攔截 `sys.excepthook` / `threading.excepthook`，
+    避免無主控台時未捕獲例外遺失；`backend/main.py` 亦不可依賴只印向 `stderr` 的 `traceback.print_exc()`
+- 清除日誌直接 `seek(0)` + `truncate(0)` 操作 `RotatingFileHandler.stream`；不要 `unlink()`
+  正在開啟的 `app.log`（Windows 會因檔案鎖定失敗）
+- 日誌檔與輪替備份（`app.log.1` ~ `.3`）都在 `user_config/` 內，已由 `.gitignore` 忽略
+
+---
+
+## 陷阱 24：`display: none` 無法被過渡，退場動效必須兩段式（v0.7.13）
+
+❌ **問題**：v0.7.12 以前全站只有進場動效（overlay 根元素上的 `animation: fadeIn`，
+靠 `display: none → flex` 自動重播），關閉則一律 `el.style.display = "none"` 硬切。
+之所以「寫不出退場」，不是漏了 CSS，而是 **`display` 無法被 `transition` 補間** ——
+元素一旦 `display: none` 就立刻離開版面，任何 opacity/transform 都來不及演。
+
+✅ **必須**（`frontend/js/motion.js` 已封裝）：
+```javascript
+// 1. 加上 .is-closing（CSS 對應退場 keyframes）
+// 2. 等固定時長（setTimeout，不要依賴 animationend：背景分頁時不會觸發）
+// 3. 才執行 cleanup（設 display:none、清 DOM、重設 state）並 syncScrollLock()
+Motion.exit(root, cleanup, Motion.EXIT_MODAL_MS);
+```
+
+連帶的三個坑：
+
+- **清理不能提前**：原本 9 個 `closeXxx()` 第一步就 `img.src = ""` / `innerHTML = ""`，
+  直接加退場會變成「內容先消失、空殼才淡出」。清理一律搬進 `cleanup` 回呼。
+- **背景捲動鎖不可用裸賦值**：解鎖被延後後，若後開的模態框先鎖、前一個的延遲解鎖後到，
+  就會把新視窗解鎖。改用 `Motion.syncScrollLock()` 依「目前還有沒有可見 overlay」重算
+  （`openOverlay()` / `closeOverlay()` 會自動呼叫）。
+- **重開要取消退場**：`Motion.enter()`／`Motion.abort()` 必須在開啟前呼叫，否則
+  `.is-closing` 的 `animation-fill-mode: forwards` 會讓元素停在 opacity 0。
+
+⚠️ 時長雙來源：CSS 的 `--motion-exit-*` 與 `motion.js` 的 `EXIT_*_MS` 是同一組值，
+調整時必須兩邊同步；`app.js` 的 `MODAL_SWITCH_DELAY_MS`（150ms）刻意比模態框退場
+（160ms）短 10ms，讓燈箱→預覽頁的交接重疊一格，避免中間閃一幀封面牆。
+
+---
+
+## 陷阱 25：`innerHTML = ""` 會連子元素覆蓋層一起刪掉（v0.7.13 修復）
+
+❌ **既有 Bug**：`#grid-loading-overlay` 是 `#manga-grid` 的**子元素**（要靠父層
+`position: relative` 定位），但 `renderGrid()` 用 `grid.innerHTML = ""` 清空網格後重填卡片，
+把覆蓋層一起刪掉了。結果：**第一次渲染之後 `Loading.showGrid()` 就永遠找不到元素而靜默失效**，
+翻頁／篩選時的「載入中」提示再也不會出現（而且不會報錯，非常難察覺）。
+
+✅ **修正**（`renderGrid()`）：清空重填後把快取的覆蓋層重新掛回
+```javascript
+grid.innerHTML = "";
+grid.appendChild(fragment);
+if (DOM.gridLoadingOverlay) grid.appendChild(DOM.gridLoadingOverlay);
+```
+
+✅ **原則**：只要容器會用 `innerHTML = ""` 或 `replaceChildren()` 重繪，**常駐的子元素
+（覆蓋層、進度條、空狀態）都必須另外快取並重新掛回**，或改為重繪卡片容器而非整個父層。
+
+---
+
+## 陷阱 26：鎖定背景捲動會讓整頁位移 8px（v0.7.13 修復）
+
+❌ **問題**：`body` 的 `overflow-y: auto` 會被**傳播到 viewport**（`html` 的 overflow 是 `visible`），
+所以「開啟模態框時鎖住背景捲動」＝把 viewport 的捲軸關掉。捲軸一消失，可用寬度多出約 8px，
+背後的封面牆、卡片寬度、Header 搜尋框全部跟著位移（實測 `clientWidth` 1238 → 1246、
+卡片寬 181.66px → 183px、卡片左緣不動但整排往右滑），關閉時再跳回來。
+
+⚠️ 這個坑與動效無關、v0.7.12 以前就存在，但**加上退場動效後注意力會被拉過去**，
+變成明顯的「背景閃一下／跳一下」。
+
+✅ **修法**（`style.css`）：讓捲軸槽永遠保留，鎖定與解鎖都佔同一塊空間
+```css
+html {
+    scrollbar-gutter: stable;
+}
+```
+- 不要改用 `body { scrollbar-gutter: stable }` —— body 的捲軸是**傳播**出去的，
+  實際的捲軸容器是 viewport，量測過寫在 `body` 上無效（背景照樣位移 8px）
+- 也不要改成「鎖定時補 `padding-right`」的 JS 方案：多一份狀態、又多一次強制 reflow，
+  CSS 一行就能解決
+- WebView2／Chromium 94+、Firefox 97+ 支援；舊 WKWebView 不支援時只是退回原本行為，不會出錯
+- 修完要驗證的是**幾何**不是「看起來有沒有動」：鎖定前後 `#manga-grid` 寬度、
+  `.manga-card` 寬度、`#search-input` 左緣三者必須完全相同，且 `scrollY` 不得被重置
+
+---
+
+## 陷阱 27：FastAPI `async def` 內執行同步縮圖／壓縮檔 I/O 會卡死事件迴圈（v0.7.23 修復）
+
+❌ **既有瓶頸**：`get_manga_page_thumb`、`get_thumbnail`、`get_manga_pages`、`get_manga_page` 曾全部宣告為 `async def`，但內部皆為同步的 Pillow 解碼、ZIP/RAR 讀取與 `iterdir()`，沒有 `await` 也沒有丟進執行緒池。結果瀏覽器同時發出的 21 頁預覽縮圖請求被迫在單一 Event Loop 執行緒排隊串行（21 頁高解析度 ZIP 預覽實測耗時 3.7～5 秒），多核 CPU 全在閒置。
+
+✅ **修法**（v0.7.23）：
+- 阻塞型媒體／縮圖端點一律改用同步 **`def`**，讓 FastAPI 自動分派至執行緒池多核並行（Pillow C 實作會釋放 GIL）
+- **併發三道防護**：
+  1. **原子寫入 + 單鍵鎖**：`_process_and_save()` 寫入唯一 `.tmp` 後 `os.replace()`，避免 Windows 併發寫檔 `PermissionError` 或半殘破圖；`acquire_cache_lock()` 防同縮圖重複生成，`worker_slot()` 限制同時解碼數
+  2. **`pypdfium2` 必須加鎖**：PDFium 底層 C 函式庫**非執行緒安全**，`backend/pdf.py` 所有 `PdfDocument` 呼叫皆以 `_PDF_LOCK` 保護，渲染後 `bitmap.to_pil().copy()` 脫離底層緩衝區
+  3. **不可常駐 `ZipFile` 句柄**：Windows 下保持 ZIP 開啟會鎖死檔案導致無法改名／刪除，且 `ZipFile` 不可跨執行緒共用；`backend/page_cache.py` 僅快取純字串檔名清單並以 `(st_mtime_ns, st_size)` 自動失效
+
+---
+
 ## 相關文檔
 
 - [漫畫掃描器](03-scanner.md) — ID 系統與 safe_print 詳細說明
 - [後端 API](02-backend-api.md) — per_page 參數、端點實作
-- [前端架構](06-frontend.md) — null guard 策略、Observer 管理
+- [前端架構](06-frontend.md) — null guard 策略、Observer 管理、動效與退場（motion.js）
 - [縮圖與快取](04-thumbnail.md) — 共用縮圖管線 `_process_and_save()`
 - [資料管理器](05-data-managers.md) — save() 回傳值契約與回滾
+- [設定檔與快取](10-config.md) — 日誌檔位置與輪替
 - [漫畫閱讀器](07-reader.md) — stripObserver 生命週期
 - [桌面進入點](08-run-entry.md) — 無邊框視窗與 `WindowControls`

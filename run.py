@@ -26,6 +26,11 @@ if str(_DEV_ROOT) not in sys.path:
 import uvicorn
 import webview
 
+from backend.logging_setup import (
+    configure_uvicorn_logging,
+    install_exception_hooks,
+    setup_logging,
+)
 from backend.paths import get_base_dir
 from backend.utils import safe_print as _safe_print
 
@@ -115,16 +120,30 @@ def start_server(host: str, port: int):
 
     # 設定前端靜態檔案路由
     setup_static_files()
+    # 無主控台時 sys.stdout/stderr 為 None，須避免 Uvicorn 預設 log_config 崩潰
+    configure_uvicorn_logging(console=sys.stderr is not None)
 
     _safe_print(f"[伺服器] 啟動於 http://{host}:{port}")
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="info",
+        log_config=None,
+        access_log=sys.stdout is not None,
+    )
 
 
-def wait_for_server(url: str, timeout: float = 10.0) -> bool:
+def wait_for_server(
+    url: str,
+    timeout: float = 10.0,
+    server_thread: Optional[threading.Thread] = None,
+) -> bool:
     """
     等待伺服器就緒後再開啟視窗
     :param url: 伺服器 URL
     :param timeout: 最大等待秒數
+    :param server_thread: 背景伺服器執行緒（若提前結束則不再等待）
     :return: True 表示伺服器已就緒
     """
     import urllib.request
@@ -138,6 +157,11 @@ def wait_for_server(url: str, timeout: float = 10.0) -> bool:
             _safe_print(f"[啟動] 伺服器就緒（{time.time() - start:.1f}s）")
             return True
         except (urllib.error.URLError, ConnectionRefusedError, OSError):
+            if server_thread is not None and not server_thread.is_alive():
+                _safe_print(
+                    "[啟動] ❌ 後端伺服器提前結束，請檢查 user_config/logs/app.log"
+                )
+                return False
             time.sleep(0.3)
 
     _safe_print("[啟動] ⚠️ 伺服器啟動逾時，仍將嘗試開啟視窗")
@@ -336,6 +360,11 @@ class WindowControls:
 def main():
     """主程式進入點"""
     args = parse_args()
+
+    # 先初始化日誌與未捕獲例外鉤子，確保無主控台時啟動與執行錯誤都能寫入 app.log
+    setup_logging()
+    install_exception_hooks()
+
     server_url = f"http://{args.host}:{args.port}"
 
     # --- 步驟 1：在背景執行緒啟動 FastAPI ---
@@ -347,7 +376,7 @@ def main():
     server_thread.start()
 
     # --- 步驟 2：等待伺服器就緒 ---
-    wait_for_server(server_url)
+    wait_for_server(server_url, server_thread=server_thread)
 
     # --- 步驟 3：建立 pywebview 桌面視窗（無邊框 + 自繪標題列，v0.7.7）---
     window_title = "SC-Viewer - 本機漫畫管理工具"

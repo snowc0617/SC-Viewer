@@ -5,115 +5,249 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SC-Viewer - 本地漫畫管理工具</title>
     <link rel="icon" type="image/png" href="/logo/sclogo.png">
-    <link rel="stylesheet" href="css/style.css?v=1.9">
+    <link rel="stylesheet" href="css/style.css?v=3.5">
 </head>
 <body>
 
     <!-- ============================================================
-    自繪標題列（v0.7.7）— 僅桌面模式顯示
-    原生標題列已由 frameless 視窗隱藏；左側帶 .pywebview-drag-region
-    供 pywebview 拖曳，右側為最小化／最大化／關閉（見 js/titlebar.js）
-    ============================================================ -->
-    <div id="custom-titlebar" class="custom-titlebar" hidden>
-        <div class="titlebar-drag pywebview-drag-region">
-            <img src="/logo/sclogo.png" alt="" class="titlebar-logo">
-            <span class="titlebar-title">SC-Viewer</span>
-        </div>
-        <div class="titlebar-controls">
-            <button id="titlebar-min" class="titlebar-btn" type="button" title="最小化" data-i18n-title="titlebar.minimize">
-                <svg viewBox="0 0 12 12" class="titlebar-icon" aria-hidden="true" focusable="false">
-                    <rect x="2.5" y="5.5" width="7" height="1" fill="currentColor"></rect>
-                </svg>
-            </button>
-            <button id="titlebar-max" class="titlebar-btn" type="button" title="最大化">
-                <svg viewBox="0 0 12 12" class="titlebar-icon titlebar-icon-max" aria-hidden="true" focusable="false">
-                    <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1"></rect>
-                </svg>
-                <svg viewBox="0 0 12 12" class="titlebar-icon titlebar-icon-restore" aria-hidden="true" focusable="false">
-                    <rect x="2" y="3.5" width="6.5" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1"></rect>
-                    <path d="M4 3.5V2.2h5.8v5.8H8.5" fill="none" stroke="currentColor" stroke-width="1"></path>
-                </svg>
-            </button>
-            <button id="titlebar-close" class="titlebar-btn titlebar-btn-close" type="button" title="關閉" data-i18n-title="titlebar.close">
-                <svg viewBox="0 0 12 12" class="titlebar-icon" aria-hidden="true" focusable="false">
-                    <path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" fill="none" stroke="currentColor" stroke-width="1.1"></path>
-                </svg>
-            </button>
-        </div>
-    </div>
-
-    <!-- ============================================================
-    頂部導覽列 (Header)
+    單層融合式頂部導覽列 (Header，v0.7.19)
+    桌面模式下將無邊框視窗拖曳區與視窗三鍵融於同一列，不再佔雙層高度；
+    瀏覽器模式下 #custom-titlebar 維持 hidden。
     ============================================================ -->
     <header id="app-header">
-        <div class="header-left">
-            <span class="manga-count" id="header-count"><span data-i18n="header.no_folder">尚未選擇目錄</span></span>
-            <button id="btn-change-folder" class="header-change-folder-btn" data-i18n-title="header.change_folder" title="更換漫畫目錄 (Ctrl+Shift+O)"><img src="/icon/folder.svg" class="icon-svg" alt=""></button>
-        </div>
-
-        <div class="header-center">
-            <!-- 搜尋框 -->
-            <div class="search-box">
-                <span class="search-icon"><img src="/icon/search.svg" class="icon-svg-sm" alt=""></span>
-                <input
-                    type="text"
-                    id="search-input"
-                    class="search-input"
-                    placeholder="搜尋漫畫名稱…" data-i18n-placeholder="header.search_placeholder"
-                    autocomplete="off"
-                >
-                <button id="search-clear" class="search-clear" title="清除搜尋">✕</button>
-            </div>
-            <!-- 標籤過濾（v1.5）— 搜尋欄旁的漏斗按鈕 -->
-            <div class="tag-filter-wrapper" id="tag-filter-wrapper" style="display: none;">
-                <button id="btn-tag-filter" class="icon-btn" title="依標籤過濾漫畫" style="position:relative;">
-                    <img src="/icon/funnel.svg" class="icon-svg icon-star-inactive" alt="">
-                    <span class="tag-filter-count" id="tag-filter-count">0</span>
+        <div class="header-inner">
+            <!-- 左側：品牌（桌面模式可拖曳/雙擊最大化）+ 目錄切換與計數 -->
+            <div class="header-left">
+                <div class="brand-mark titlebar-drag pywebview-drag-region">
+                    <img src="/logo/sclogo.png" alt="" class="brand-logo">
+                    <span class="brand-text">SC-Viewer</span>
+                </div>
+                <span class="topbar-divider" aria-hidden="true"></span>
+                <button id="btn-change-folder" class="library-btn" type="button" data-i18n-title="header.change_folder" title="更換漫畫目錄 (Ctrl+Shift+O)">
+                    <img src="/icon/folder.svg" class="icon-svg-sm" alt="">
+                    <span class="manga-count" id="header-count"><span data-i18n="header.no_folder">尚未選擇目錄</span></span>
                 </button>
-                <div class="tag-filter-popup" id="tag-filter-popup">
-                    <input type="text" class="tag-filter-popup-search" id="tag-filter-popup-search" placeholder="搜尋標籤…" autocomplete="off">
+            </div>
+
+            <!-- 中央：整合式搜尋膠囊（搜尋 + 清除 + 快捷提示 + 篩選開關） -->
+            <div class="header-center">
+                <div class="search-box">
+                    <span class="search-icon"><img src="/icon/search.svg" class="icon-svg-sm" alt=""></span>
+                    <input
+                        type="text"
+                        id="search-input"
+                        class="search-input"
+                        placeholder="搜尋漫畫名稱…" data-i18n-placeholder="header.search_placeholder"
+                        autocomplete="off"
+                    >
+                    <button id="search-clear" class="search-clear" type="button" title="清除搜尋">
+                        <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                    </button>
+                    <span class="kbd-hint" aria-hidden="true">Ctrl F</span>
+                    <div class="tag-filter-wrapper" id="tag-filter-wrapper">
+                        <button id="btn-tag-filter" class="search-filter-trigger" type="button" data-i18n-title="header.tag_filter" title="篩選條件" aria-expanded="false" aria-controls="filter-panel">
+                            <img src="/icon/funnel.svg" class="icon-svg-sm icon-star-inactive" alt="">
+                            <span class="search-filter-label" data-i18n="header.filter_btn">篩選</span>
+                            <span class="tag-filter-count" id="tag-filter-count">0</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側：彈性拖曳留白 + 精簡 Ghost Icon 動作列 + 桌面視窗三鍵 -->
+            <div class="header-right">
+                <div class="header-drag-spacer pywebview-drag-region" aria-hidden="true"></div>
+
+                <button id="btn-bookmark-filter" class="icon-btn" type="button" data-i18n-title="header.bookmark_filter" title="僅顯示已加入書籤的漫畫">
+                    <img id="bookmark-filter-icon" src="/icon/star.svg" class="icon-svg icon-star-inactive" alt="">
+                </button>
+                <button id="btn-random" class="icon-btn" type="button" data-i18n-title="header.random" title="隨機選擇一部漫畫">
+                    <img src="/icon/random.svg" class="icon-svg" alt="">
+                </button>
+
+                <!-- 低頻維護工具收納進「更多」選單（重掃 / 日誌） -->
+                <div class="dropdown-anchor">
+                    <button id="btn-more-menu" class="icon-btn" type="button" data-i18n-title="header.more_tools" title="更多工具" aria-expanded="false" aria-haspopup="menu">
+                        <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1.2" class="ui-svg-fill"/><circle cx="19" cy="12" r="1.2" class="ui-svg-fill"/><circle cx="5" cy="12" r="1.2" class="ui-svg-fill"/></svg>
+                    </button>
+                    <div id="more-menu" class="popover-menu" role="menu">
+                        <button id="btn-rescan" class="popover-menu-item" type="button" role="menuitem" data-i18n-title="header.rescan">
+                            <img src="/icon/refresh-cw.svg" class="icon-svg-sm" alt="">
+                            <span data-i18n="header.rescan">重新掃描</span>
+                            <span class="popover-menu-hint">Ctrl+R</span>
+                        </button>
+                        <button id="btn-logs" class="popover-menu-item" type="button" role="menuitem" data-i18n-title="header.logs">
+                            <img src="/icon/file-text.svg" class="icon-svg-sm" alt="">
+                            <span data-i18n="header.logs">檢視日誌</span>
+                        </button>
+                    </div>
+                </div>
+
+                <button id="btn-settings" class="icon-btn" type="button" data-i18n-title="header.settings" title="應用程式設定">
+                    <img src="/icon/settings.svg" class="icon-svg" alt="">
+                </button>
+
+                <!-- 桌面模式視窗控制鈕（由 titlebar.js 控制顯示與狀態） -->
+                <div id="custom-titlebar" class="custom-titlebar" hidden>
+                    <button id="titlebar-min" class="titlebar-btn" type="button" title="最小化" data-i18n-title="titlebar.minimize">
+                        <svg viewBox="0 0 12 12" class="titlebar-icon" aria-hidden="true" focusable="false">
+                            <rect x="2.5" y="5.5" width="7" height="1" fill="currentColor"></rect>
+                        </svg>
+                    </button>
+                    <button id="titlebar-max" class="titlebar-btn" type="button" title="最大化">
+                        <svg viewBox="0 0 12 12" class="titlebar-icon titlebar-icon-max" aria-hidden="true" focusable="false">
+                            <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1"></rect>
+                        </svg>
+                        <svg viewBox="0 0 12 12" class="titlebar-icon titlebar-icon-restore" aria-hidden="true" focusable="false">
+                            <rect x="2" y="3.5" width="6.5" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1"></rect>
+                            <path d="M4 3.5V2.2h5.8v5.8H8.5" fill="none" stroke="currentColor" stroke-width="1"></path>
+                        </svg>
+                    </button>
+                    <button id="titlebar-close" class="titlebar-btn titlebar-btn-close" type="button" title="關閉" data-i18n-title="titlebar.close">
+                        <svg viewBox="0 0 12 12" class="titlebar-icon" aria-hidden="true" focusable="false">
+                            <path d="M2.6 2.6l6.8 6.8M9.4 2.6l-6.8 6.8" fill="none" stroke="currentColor" stroke-width="1.1"></path>
+                        </svg>
+                    </button>
                 </div>
             </div>
         </div>
-
-        <div class="header-right">
-            <!-- 排序下拉選單 -->
-            <div class="toolbar-group">
-                <label for="sort-select" class="toolbar-label" data-i18n="header.sort_label">排序</label>
-                <select id="sort-select" class="toolbar-select">
-                    <option value="name" data-i18n="header.sort_name_opt">依名稱</option>
-                    <option value="date_modified" data-i18n="header.sort_date_opt">依修改日期</option>
-                    <option value="file_count" data-i18n="header.sort_count_opt">依檔案數量</option>
-                    <option value="random" data-i18n="header.sort_random_opt">隨機排序</option>
-                </select>
-                <button id="order-toggle" class="icon-btn" title="切換升冪/降冪排序" data-i18n-title="header.order_toggle">
-                    <img id="order-icon" src="/icon/arrow-down.svg" class="icon-svg" alt="">
-                </button>
-            </div>
-
-            <!-- 工具列按鈕 -->
-            <div class="toolbar-group">
-                <button id="btn-random" class="icon-btn" data-i18n-title="header.random" title="隨機選擇一部漫畫"><img src="/icon/random.svg" class="icon-svg" alt=""></button>
-                <button id="btn-bookmark-filter" class="icon-btn" data-i18n-title="header.bookmark_filter" title="僅顯示已加入書籤的漫畫">
-                    <img id="bookmark-filter-icon" src="/icon/star.svg" class="icon-svg icon-star-inactive" alt="">
-                </button>
-                <button id="btn-rescan" class="icon-btn" data-i18n-title="header.rescan" title="重新掃描漫畫目錄"><img src="/icon/refresh-cw.svg" class="icon-svg" alt=""></button>
-                <button id="btn-settings" class="icon-btn" data-i18n-title="header.settings" title="應用程式設定"><img src="/icon/settings.svg" class="icon-svg" alt=""></button>
-            </div>
-
-                    </div>
     </header>
+
+    <!-- ============================================================
+    頂部可折疊全寬篩選面板（A+ 方案：對齊封面牆基準線）
+    ============================================================ -->
+    <section id="filter-panel" class="filter-panel" aria-hidden="true">
+        <div class="filter-panel-inner">
+            <div class="filter-panel-container">
+                <!-- 第一列：快速篩選（書籤 / 檔案格式 / 無封面）+ 操作 -->
+                <div class="filter-panel-row filter-panel-quick-row">
+                    <div class="filter-quick-groups">
+                        <button type="button" id="fp-bookmark-btn" class="filter-pill">
+                            <img src="/icon/star.svg" class="icon-svg-sm" alt="">
+                            <span data-i18n="filter.bookmark_only">僅顯示書籤</span>
+                        </button>
+                        <button type="button" id="fp-no-cover-btn" class="filter-pill">
+                            <img src="/icon/image.svg" class="icon-svg-sm" alt="">
+                            <span data-i18n="filter.no_cover_only">無封面</span>
+                        </button>
+                        <div class="filter-segmented" id="fp-file-type-group" role="group">
+                            <button type="button" class="filter-seg-btn active" data-file-type="" data-i18n="filter.type_all">全部格式</button>
+                            <button type="button" class="filter-seg-btn" data-file-type="folder" data-i18n="filter.type_folder">資料夾</button>
+                            <button type="button" class="filter-seg-btn" data-file-type="archive" data-i18n="filter.type_archive">壓縮檔</button>
+                            <button type="button" class="filter-seg-btn" data-file-type="pdf" data-i18n="filter.type_pdf">PDF</button>
+                        </div>
+                    </div>
+                    <div class="filter-panel-actions">
+                        <button type="button" id="fp-clear-all" class="filter-text-btn" disabled data-i18n="filter.clear_all">清除全部</button>
+                        <button type="button" id="fp-close-btn" class="filter-close-btn" data-i18n-title="filter.close_panel" title="收合篩選面板 (ESC)">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 第二列：標籤分頁 + 標籤搜尋 + AND/OR 切換 -->
+                <div class="filter-panel-row filter-panel-tag-toolbar">
+                    <div class="filter-tabs" id="fp-tag-tabs" role="tablist">
+                        <button type="button" class="filter-tab active" data-tab="all">
+                            <span data-i18n="filter.tab_all">全部標籤</span>
+                            <span class="filter-tab-count" id="fp-tab-count-all">0</span>
+                        </button>
+                        <button type="button" class="filter-tab" data-tab="user">
+                            <span data-i18n="filter.tab_user">自訂標籤</span>
+                            <span class="filter-tab-count" id="fp-tab-count-user">0</span>
+                        </button>
+                        <button type="button" class="filter-tab" data-tab="auto">
+                            <span data-i18n="filter.tab_auto">自動標籤</span>
+                            <span class="filter-tab-count" id="fp-tab-count-auto">0</span>
+                        </button>
+                    </div>
+
+                    <div class="filter-tag-controls">
+                        <div class="filter-tag-search-wrap">
+                            <img src="/icon/search.svg" class="icon-svg-sm filter-tag-search-icon" alt="">
+                            <input type="text" id="fp-tag-search" class="filter-tag-search" data-i18n-placeholder="tags.search_placeholder" placeholder="搜尋標籤…" autocomplete="off">
+                            <button type="button" id="fp-tag-search-clear" class="filter-tag-search-clear" hidden title="清除">
+                                <svg class="ui-svg ui-svg-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                            </button>
+                        </div>
+                        <div class="filter-segmented filter-mode-group" id="fp-tag-mode-group" role="group" data-i18n-title="filter.tag_mode_hint" title="多標籤比對方式">
+                            <button type="button" class="filter-seg-btn active" data-tag-mode="or" data-i18n="filter.mode_or">任一 (OR)</button>
+                            <button type="button" class="filter-seg-btn" data-tag-mode="and" data-i18n="filter.mode_and">全部 (AND)</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 第三列：標籤流式 Chip 雲（獨立捲動） -->
+                <div id="fp-tag-cloud" class="filter-tag-cloud"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 已啟用篩選條件列（有條件生效時顯示，面板收合時仍一目了然） -->
+    <div id="active-filter-bar" class="active-filter-bar" hidden>
+        <div class="active-filter-bar-inner">
+            <span class="active-filter-label" data-i18n="filter.active_label">篩選中：</span>
+            <div id="active-filter-chips" class="active-filter-chips"></div>
+            <button type="button" id="afb-clear-all" class="filter-text-btn active-filter-clear" data-i18n="filter.clear_all">清除全部</button>
+        </div>
+    </div>
 
     <!-- ============================================================
     主要內容區域
     ============================================================ -->
     <main id="app-main">
+        <!-- 封面牆視圖控制微條（排序 + 升降冪 + 封面密度切換，與封面牆對齊） -->
+        <div id="view-bar" class="view-bar" style="display: none;">
+            <div class="view-bar-left">
+                <span id="view-summary" class="view-summary"></span>
+            </div>
+            <div class="view-bar-right">
+                <!-- 隱藏原生 select 維持相容，顯示美化自訂排序選單 -->
+                <select id="sort-select" class="sr-only-select" aria-hidden="true" tabindex="-1">
+                    <option value="name" data-i18n="header.sort_name_opt">依名稱</option>
+                    <option value="date_modified" data-i18n="header.sort_date_opt">依修改日期</option>
+                    <option value="file_count" data-i18n="header.sort_count_opt">依檔案數量</option>
+                    <option value="random" data-i18n="header.sort_random_opt">隨機排序</option>
+                </select>
+
+                <div class="dropdown-anchor">
+                    <button id="btn-sort-menu" class="sort-trigger" type="button" aria-expanded="false" aria-haspopup="menu">
+                        <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M11 4h10"/><path d="M11 8h7"/><path d="M11 12h4"/></svg>
+                        <span id="sort-current-label" data-i18n="header.sort_name_opt">依名稱</span>
+                        <svg class="ui-svg ui-svg-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                    <div id="sort-menu" class="popover-menu" role="menu">
+                        <button class="popover-menu-item active" type="button" role="menuitem" data-sort-value="name" data-i18n="header.sort_name_opt">依名稱</button>
+                        <button class="popover-menu-item" type="button" role="menuitem" data-sort-value="date_modified" data-i18n="header.sort_date_opt">依修改日期</button>
+                        <button class="popover-menu-item" type="button" role="menuitem" data-sort-value="file_count" data-i18n="header.sort_count_opt">依檔案數量</button>
+                        <button class="popover-menu-item" type="button" role="menuitem" data-sort-value="random" data-i18n="header.sort_random_opt">隨機排序</button>
+                    </div>
+                </div>
+
+                <button id="order-toggle" class="order-btn" type="button" title="切換升冪/降冪排序" data-i18n-title="header.order_toggle">
+                    <img id="order-icon" src="/icon/arrow-down.svg" class="icon-svg-sm" alt="">
+                </button>
+
+                <div id="density-switch" class="density-switch" role="group" data-i18n-title="view.density_hint" title="切換封面大小">
+                    <button type="button" class="density-btn" data-density="compact" data-i18n-title="view.density_compact" title="緊湊">
+                        <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="4" height="4" rx="0.5"/><rect x="10" y="3" width="4" height="4" rx="0.5"/><rect x="17" y="3" width="4" height="4" rx="0.5"/><rect x="3" y="10" width="4" height="4" rx="0.5"/><rect x="10" y="10" width="4" height="4" rx="0.5"/><rect x="17" y="10" width="4" height="4" rx="0.5"/><rect x="3" y="17" width="4" height="4" rx="0.5"/><rect x="10" y="17" width="4" height="4" rx="0.5"/><rect x="17" y="17" width="4" height="4" rx="0.5"/></svg>
+                    </button>
+                    <button type="button" class="density-btn active" data-density="normal" data-i18n-title="view.density_normal" title="標準">
+                        <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                    </button>
+                    <button type="button" class="density-btn" data-density="large" data-i18n-title="view.density_large" title="大封面">
+                        <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="18" rx="1.5"/><rect x="13" y="3" width="8" height="18" rx="1.5"/></svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <!-- 空狀態提示（尚未選擇目錄或無漫畫時顯示） -->
         <div id="empty-state" class="empty-state">
             <div class="empty-icon"><img src="/icon/folder.svg" class="icon-hero" alt=""></div>
             <h2 data-i18n="empty.title">尚未選擇漫畫目錄</h2>
             <p data-i18n="empty.desc">點擊下方按鈕，選擇存放漫畫的總資料夾</p>
-            <button id="btn-select-folder-empty" class="btn-primary btn-large">
+            <button id="btn-select-folder-empty" class="btn-primary btn-large" type="button">
                 <img src="/icon/folder.svg" class="icon-svg" alt=""><span data-i18n="empty.select_folder">選擇漫畫資料夾</span>
             </button>
         </div>
@@ -123,296 +257,536 @@
             <div id="grid-loading-overlay" class="grid-loading-overlay"><div class="spinner"></div><span><span data-i18n="loading.grid">載入中…</span></span></div>
         </div>
 
+        <!-- 書架抽出掃描載入動畫範本（v0.7.21，由 scan-progress.js 掛載至掃描指示器） -->
+        <template id="book-loader-template">
+            <svg class="book-loader l-pull" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+                <line x1="6" y1="40" x2="42" y2="40" />
+                <g class="bk bk-1">
+                    <rect x="9" y="18" width="5" height="20" rx="1" />
+                    <line x1="9" y1="22" x2="14" y2="22" />
+                </g>
+                <g class="bk bk-2">
+                    <rect x="15.5" y="13" width="4.5" height="25" rx="1" />
+                    <line x1="15.5" y1="17" x2="20" y2="17" />
+                </g>
+                <g class="bk bk-3">
+                    <rect x="21.5" y="20" width="5.5" height="18" rx="1" />
+                    <line x1="21.5" y1="34" x2="27" y2="34" />
+                </g>
+                <g class="bk bk-4">
+                    <rect x="28.5" y="11" width="4.5" height="27" rx="1" />
+                    <line x1="28.5" y1="16" x2="33" y2="16" />
+                </g>
+                <g class="bk bk-5">
+                    <rect x="34.5" y="16" width="5" height="22" rx="1" />
+                    <line x1="34.5" y1="33" x2="39.5" y2="33" />
+                </g>
+            </svg>
+        </template>
+
         <!-- 啟動恢復中提示（背景非同步掃描） -->
-        <div id="restore-indicator" class="loading-indicator" style="display: none;">
-            <div class="spinner"></div>
+        <div id="restore-indicator" class="loading-indicator" role="status" style="display: none;">
+            <div class="book-loader-slot" data-book-loader aria-hidden="true"></div>
             <p><span data-i18n="loading.restoring">正在從 NAS 載入漫畫庫，請稍候...</span></p>
+            <div class="scan-progress" data-scan-progress hidden>
+                <div class="scan-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div class="scan-progress-fill"></div>
+                </div>
+                <div class="scan-progress-detail">
+                    <span class="scan-progress-count"></span>
+                    <span class="scan-progress-name"></span>
+                </div>
+            </div>
         </div>
 
         <!-- 載入中提示 -->
-        <div id="loading-indicator" class="loading-indicator" style="display: none;">
-            <div class="spinner"></div>
+        <div id="loading-indicator" class="loading-indicator" role="status" style="display: none;">
+            <div class="book-loader-slot" data-book-loader aria-hidden="true"></div>
             <p><span data-i18n="loading.scanning">掃描漫畫中…</span></p>
+            <div class="scan-progress" data-scan-progress hidden>
+                <div class="scan-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div class="scan-progress-fill"></div>
+                </div>
+                <div class="scan-progress-detail">
+                    <span class="scan-progress-count"></span>
+                    <span class="scan-progress-name"></span>
+                </div>
+            </div>
         </div>
     </main>
 
     <!-- ============================================================
-    底部分頁控制列
+    底部分頁控制列（輕量浮動膠囊，全 Lucide SVG）
     ============================================================ -->
     <footer id="app-footer" style="display: none;">
         <div class="pagination">
-            <button id="btn-first-page" class="page-btn" title="第一頁">⏮</button>
-            <button id="btn-prev-page" class="page-btn" title="上一頁">◀</button>
+            <button id="btn-first-page" class="page-btn" type="button" title="第一頁" data-i18n-title="footer.page_first">
+                <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+            </button>
+            <button id="btn-prev-page" class="page-btn" type="button" title="上一頁" data-i18n-title="footer.page_prev">
+                <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
 
             <div class="page-info">
                 <input type="number" id="page-current" class="page-current-input" min="1" value="1" inputmode="numeric" data-i18n-title="footer.page_jump_hint">
-                <span> / </span>
+                <span class="page-sep">/</span>
                 <span id="page-total">1</span>
-                <span class="page-total-label">頁（共 <span id="total-count">0</span> 部）</span>
+                <span class="page-total-label">（<span id="total-count">0</span>）</span>
             </div>
 
-            <button id="btn-next-page" class="page-btn" title="下一頁">▶</button>
-            <button id="btn-last-page" class="page-btn" title="最後一頁">⏭</button>
+            <button id="btn-next-page" class="page-btn" type="button" title="下一頁" data-i18n-title="footer.page_next">
+                <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+            <button id="btn-last-page" class="page-btn" type="button" title="最後一頁" data-i18n-title="footer.page_last">
+                <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>
+            </button>
         </div>
     </footer>
 
     <!-- ============================================================
-    圖片預覽燈箱 (Lightbox) - 點擊封面後顯示大圖
+    純封面大圖賞析燈箱 (Lightbox) — 僅在詳情頁點擊封面時開啟
     ============================================================ -->
     <div id="lightbox" class="lightbox" style="display: none;">
         <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
         <div class="lightbox-content">
-            <button id="lightbox-close" class="lightbox-close" title="關閉">✕</button>
-            <div class="lightbox-image-wrapper" style="position:relative;">
-                <img id="lightbox-image" src="" alt="漫畫封面預覽">
+            <button id="lightbox-close" class="lightbox-close" type="button" title="關閉 (ESC)">
+                <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+            <div class="lightbox-image-wrapper">
+                <img id="lightbox-image" src="" alt="漫畫封面大圖">
                 <div id="lightbox-loading-overlay" class="lightbox-loading-overlay"><div class="spinner"></div></div>
-            </div>
-            <div class="lightbox-info">
-                <h3 id="lightbox-title"></h3>
-                <p id="lightbox-details"></p>
-                <div class="lightbox-actions">
-                    <button id="lightbox-read" class="btn-primary"><img src="/icon/book-open.svg" class="icon-svg" alt=""><span data-i18n="lightbox.read"> 閱讀</span></button>
-                    <button id="lightbox-next-episode" class="btn-secondary" style="display: none;"><img src="/icon/arrow-right.svg" class="icon-svg" alt=""><span data-i18n="lightbox.next_episode"> 下一話</span></button>
-                    <button id="lightbox-open-folder" class="btn-secondary"><img src="/icon/folder.svg" class="icon-svg" alt=""> 開啟資料夾</button>
-                    <button id="lightbox-bookmark" class="btn-secondary"><img src="/icon/star.svg" class="icon-svg" alt=""><span data-i18n="lightbox.bookmark"> 加入書籤</span></button>
-                </div>
-                <div class="lightbox-actions lightbox-actions-secondary">
-                    <button id="lightbox-change-cover" class="btn-secondary"><img src="/icon/square-plus.svg" class="icon-svg" alt=""><span data-i18n="lightbox.change_cover"> 更換封面</span></button>
-                    <button id="lightbox-rename" class="btn-secondary"><img src="/icon/square-pen.svg" class="icon-svg" alt=""><span data-i18n="lightbox.rename"> 修改標題</span></button>
-                    <button id="lightbox-delete" class="btn-secondary btn-danger"><img src="/icon/trash.svg" class="icon-svg" alt=""><span data-i18n="lightbox.delete"> 刪除漫畫</span></button>
-                </div>
             </div>
         </div>
     </div>
 
     <!-- ============================================================
-    漫畫預覽頁 (Manga Preview) - 封面、資訊與頁面縮圖總覽
+    統一漫畫詳情頁 (Manga Preview，v0.7.19 合併原 Lightbox + Preview)
     ============================================================ -->
     <div id="manga-preview" class="manga-preview" style="display: none;">
         <div class="manga-preview-backdrop" id="preview-backdrop"></div>
         <div class="manga-preview-content">
-            <button id="preview-close" class="manga-preview-close" title="關閉 (ESC)">✕</button>
+            <!-- 頂部路徑細條 + 右上統一關閉鈕 -->
+            <div class="preview-topbar">
+                <div class="preview-breadcrumb">
+                    <img src="/icon/folder.svg" class="icon-svg-sm" alt="">
+                    <span id="preview-path"></span>
+                </div>
+                <button id="preview-close" class="dialog-close-btn" type="button" title="關閉 (ESC)">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
 
-            <!-- 上半部：封面 + 資訊 + 操作按鈕 -->
-            <div class="preview-header">
-                <img id="preview-cover" class="preview-cover" src="" alt="漫畫封面">
-                <div class="preview-info">
-                    <h2 id="preview-title"></h2>
-                    <p id="preview-details"></p>
-                    <div class="preview-tags-area" id="preview-tags-area">
-                        <div class="preview-tags-list" id="preview-tags-list"></div>
-                        <div class="preview-tags-add-row" id="preview-tags-add-row">
-                            <input type="text" id="preview-tags-combo" class="preview-tags-combo" placeholder="+ 新增標籤…" autocomplete="off">
-                            <div class="preview-tags-dropdown" id="preview-tags-dropdown"></div>
+            <div class="preview-scroll">
+                <!-- 上半部雙欄：左側大封面（點擊看原圖） + 右側標題／資訊／標籤／操作 -->
+                <div class="preview-header">
+                    <div id="preview-cover-wrap" class="preview-cover-wrap" data-i18n-title="preview.zoom_cover_hint" title="點擊檢視大圖封面">
+                        <img id="preview-cover" class="preview-cover" src="" alt="漫畫封面">
+                        <span class="preview-cover-zoom-hint">
+                            <svg class="ui-svg ui-svg-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
+                            <span data-i18n="preview.zoom_cover">檢視大圖</span>
+                        </span>
+                    </div>
+
+                    <div class="preview-info">
+                        <h2 id="preview-title"></h2>
+                        <div id="preview-details" class="preview-details-row"></div>
+
+                        <!-- 正式化標籤區（移除虛線預留框，保留 tags.js 全部互動） -->
+                        <div class="preview-tags-area" id="preview-tags-area">
+                            <div class="preview-tags-list" id="preview-tags-list"></div>
+                            <div class="preview-tags-add-row" id="preview-tags-add-row">
+                                <input type="text" id="preview-tags-combo" class="preview-tags-combo" placeholder="+ 新增標籤…" autocomplete="off">
+                                <div class="preview-tags-dropdown" id="preview-tags-dropdown"></div>
+                            </div>
                         </div>
+
+                        <!-- 主次分明動作列 -->
+                        <div class="preview-mode-actions">
+                            <button id="preview-read-page" class="btn-primary" type="button">
+                                <img src="/icon/book-open-text.svg" class="icon-svg-sm" alt=""><span data-i18n="preview.page_mode">翻頁式閱讀</span>
+                            </button>
+                            <button id="preview-read-scroll" class="btn-secondary" type="button">
+                                <img src="/icon/scroll-text.svg" class="icon-svg-sm" alt=""><span data-i18n="preview.scroll_mode">長條式閱讀</span>
+                            </button>
+                            <button id="preview-bookmark" class="btn-subtle" type="button">
+                                <img src="/icon/star.svg" class="icon-svg-sm icon-star-inactive" alt=""><span data-i18n="lightbox.bookmark">加入書籤</span>
+                            </button>
+                            <button id="preview-open-folder" class="btn-subtle" type="button">
+                                <img src="/icon/folder.svg" class="icon-svg-sm" alt=""><span data-i18n="lightbox.open_folder">開啟資料夾</span>
+                            </button>
+
+                            <div class="dropdown-anchor">
+                                <button id="preview-more-btn" class="btn-subtle btn-subtle-icon" type="button" data-i18n-title="preview.more_actions" title="更多操作" aria-expanded="false" aria-haspopup="menu">
+                                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1.2" class="ui-svg-fill"/><circle cx="19" cy="12" r="1.2" class="ui-svg-fill"/><circle cx="5" cy="12" r="1.2" class="ui-svg-fill"/></svg>
+                                </button>
+                                <div id="preview-more-menu" class="popover-menu" role="menu">
+                                    <button id="preview-change-cover" class="popover-menu-item" type="button" role="menuitem">
+                                        <img src="/icon/square-plus.svg" class="icon-svg-sm" alt=""><span data-i18n="lightbox.change_cover">更換封面</span>
+                                    </button>
+                                    <button id="preview-rename" class="popover-menu-item" type="button" role="menuitem">
+                                        <img src="/icon/square-pen.svg" class="icon-svg-sm" alt=""><span data-i18n="lightbox.rename">修改標題</span>
+                                    </button>
+                                    <div class="popover-menu-sep"></div>
+                                    <button id="preview-delete" class="popover-menu-item danger" type="button" role="menuitem">
+                                        <img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="lightbox.delete">刪除漫畫</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 下一話推薦卡片（有續集時由 next-episode.js 顯示） -->
+                        <button id="preview-next-episode" class="preview-next-card" type="button" style="display: none;">
+                            <div class="preview-next-card-text">
+                                <span class="preview-next-card-label" data-i18n="lightbox.next_episode">下一話</span>
+                                <span id="preview-next-episode-title" class="preview-next-card-title"></span>
+                            </div>
+                            <img src="/icon/arrow-right.svg" class="icon-svg-sm" alt="">
+                        </button>
                     </div>
                 </div>
-            </div>
 
-            <!-- 閱讀模式按鈕 -->
-            <div class="preview-mode-actions">
-                <button id="preview-read-page" class="btn-primary"><img src="/icon/book-open-text.svg" class="icon-svg" alt=""><span data-i18n="preview.page_mode"> 翻頁式閱讀</span></button>
-                <button id="preview-read-scroll" class="btn-secondary"><img src="/icon/scroll-text.svg" class="icon-svg" alt=""><span data-i18n="preview.scroll_mode"> 長條式閱讀</span></button>
-            </div>
-
-            <!-- 下半部：頁面縮圖網格 -->
-            <div class="preview-pages-section">
-                <h3 class="preview-pages-heading"><img src="/icon/book-open.svg" class="icon-svg" alt=""><span data-i18n="preview.pages_heading"> 頁面預覽</span></h3>
-                <div id="preview-pages-grid" class="preview-pages-grid"></div>
-                <div id="preview-pages-loading" class="preview-pages-loading"><div class="spinner"></div><span><span data-i18n="loading.preview">載入頁面縮圖…</span></span></div>
-                <div id="preview-pages-pagination" class="preview-pages-pagination" style="display: none;">
-                    <button id="preview-thumb-first" class="reader-ctrl-btn" title="第一頁">⏮</button>
-                    <button id="preview-thumb-prev" class="reader-ctrl-btn" title="上一頁">◀</button>
-                    <span id="preview-thumb-counter" class="reader-page-counter">1 / 1</span>
-                    <button id="preview-thumb-next" class="reader-ctrl-btn" title="下一頁">▶</button>
-                    <button id="preview-thumb-last" class="reader-ctrl-btn" title="最後一頁">⏭</button>
+                <!-- 下半部：頁面縮圖網格 -->
+                <div class="preview-pages-section">
+                    <h3 class="preview-pages-heading">
+                        <img src="/icon/book-open.svg" class="icon-svg-sm" alt="">
+                        <span data-i18n="preview.pages_heading">頁面預覽</span>
+                    </h3>
+                    <div id="preview-pages-grid" class="preview-pages-grid"></div>
+                    <div id="preview-pages-loading" class="preview-pages-loading"><div class="spinner"></div><span><span data-i18n="loading.preview">載入頁面縮圖…</span></span></div>
+                    <div id="preview-pages-pagination" class="preview-pages-pagination" style="display: none;">
+                        <button id="preview-thumb-first" class="reader-ctrl-btn" type="button" title="第一頁" data-i18n-title="footer.page_first">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+                        </button>
+                        <button id="preview-thumb-prev" class="reader-ctrl-btn" type="button" title="上一頁" data-i18n-title="footer.page_prev">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                        </button>
+                        <span id="preview-thumb-counter" class="reader-page-counter">1 / 1</span>
+                        <button id="preview-thumb-next" class="reader-ctrl-btn" type="button" title="下一頁" data-i18n-title="footer.page_next">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </button>
+                        <button id="preview-thumb-last" class="reader-ctrl-btn" type="button" title="最後一頁" data-i18n-title="footer.page_last">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- ============================================================
-    漫畫閱讀器 (Manga Reader) - 內建圖片逐頁瀏覽
+    漫畫閱讀器 (Manga Reader) — 內建逐頁／長條瀏覽（全 Lucide SVG）
     ============================================================ -->
     <div id="reader" class="reader" style="display: none;">
-        <!-- 頂部控制列 -->
         <div id="reader-topbar" class="reader-topbar">
-            <button id="reader-close" class="reader-close-btn" title="關閉閱讀器 (ESC)" data-i18n-title="reader.close">✕</button>
+            <button id="reader-close" class="reader-close-btn" type="button" title="關閉閱讀器 (ESC)" data-i18n-title="reader.close">
+                <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
             <span id="reader-title" class="reader-manga-title"></span>
-            <button id="reader-mode-toggle" class="reader-mode-btn" title="切換閱讀模式" data-i18n-title="reader.mode_toggle" data-i18n-title="reader.mode_toggle"><img src="/icon/book-open.svg" class="icon-svg" alt=""> 翻頁</button>
+            <button id="reader-mode-toggle" class="reader-mode-btn" type="button" title="切換閱讀模式" data-i18n-title="reader.mode_toggle"><img src="/icon/book-open.svg" class="icon-svg" alt=""> 翻頁</button>
+            <div id="reader-zoom-controls" class="reader-zoom-controls" role="group" title="縮放（Ctrl/Alt + 滾輪、+/- 鍵、雙擊重設）" data-i18n-title="reader.zoom_hint">
+                <button id="reader-zoom-out" class="reader-zoom-btn" type="button" title="縮小 (-)" data-i18n-title="reader.zoom_out">
+                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+                </button>
+                <button id="reader-zoom-reset" class="reader-zoom-value" type="button" title="重設縮放為 100% (0)" data-i18n-title="reader.zoom_reset">100%</button>
+                <button id="reader-zoom-in" class="reader-zoom-btn" type="button" title="放大 (+)" data-i18n-title="reader.zoom_in">
+                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+            </div>
             <span id="reader-page-info" class="reader-page-info"></span>
-            <span id="reader-zoom-badge" class="reader-zoom-badge" style="display: none;"></span>
             <span class="reader-spacer"></span>
         </div>
 
-        <!-- 圖片顯示區域 -->
         <div id="reader-viewport" class="reader-viewport" tabindex="-1">
             <div id="reader-loading-overlay" class="reader-loading-overlay"><div class="spinner"></div><span><span data-i18n="loading.reader">載入圖片…</span></span></div>
-            <img id="reader-image" class="reader-image" src="" alt="漫畫頁面">
+            <img id="reader-image" class="reader-image" alt="漫畫頁面">
 
-            <!-- 長條模式容器 -->
             <div id="reader-strip" class="reader-strip" style="display: none;"></div>
 
-            <!-- 左右側點擊區域（僅翻頁模式） -->
             <div id="reader-prev-zone" class="reader-nav-zone reader-prev-zone" title="上一頁 (點擊左側)"></div>
             <div id="reader-next-zone" class="reader-nav-zone reader-next-zone" title="下一頁 (點擊右側)"></div>
 
-            <!-- 導覽按鈕（僅翻頁模式） -->
-            <button id="reader-prev-btn" class="reader-nav-btn reader-prev-btn" title="上一頁 (←)">◀</button>
-            <button id="reader-next-btn" class="reader-nav-btn reader-next-btn" title="下一頁 (→)">▶</button>
+            <button id="reader-prev-btn" class="reader-nav-btn reader-prev-btn" type="button" title="上一頁 (←)">
+                <svg class="ui-svg ui-svg-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button id="reader-next-btn" class="reader-nav-btn reader-next-btn" type="button" title="下一頁 (→)">
+                <svg class="ui-svg ui-svg-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
         </div>
 
-        <!-- 讀完最後一頁的「下一話」推薦橫幅（v0.6.1；後期可能改為其他提示形式） -->
         <div id="reader-next-banner" class="reader-next-banner" style="display: none;">
             <img src="/icon/arrow-right.svg" class="icon-svg" alt="">
             <span id="reader-next-banner-text"></span>
-            <button id="reader-next-banner-open" class="reader-next-banner-open"><span data-i18n="reader.next_episode_open"> 開啟</span></button>
+            <button id="reader-next-banner-open" class="reader-next-banner-open" type="button"><span data-i18n="reader.next_episode_open">開啟</span></button>
         </div>
 
-        <!-- 底部控制列 -->
         <div id="reader-bottombar" class="reader-bottombar">
             <div id="reader-page-nav" class="reader-page-nav">
-                <button id="reader-page-first" class="reader-ctrl-btn" title="第一頁 (Home)" data-i18n-title="footer.page_first">⏮</button>
-                <button id="reader-page-prev" class="reader-ctrl-btn" title="上一頁 (←)" data-i18n-title="footer.page_prev">◀</button>
+                <button id="reader-page-first" class="reader-ctrl-btn" type="button" title="第一頁 (Home)" data-i18n-title="footer.page_first">
+                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+                </button>
+                <button id="reader-page-prev" class="reader-ctrl-btn" type="button" title="上一頁 (←)" data-i18n-title="footer.page_prev">
+                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
                 <span id="reader-page-counter" class="reader-page-counter"><input type="number" id="reader-page-input" class="reader-page-input" min="1" value="1" inputmode="numeric" data-i18n-title="footer.page_jump_hint"> / <span id="reader-page-total">0</span></span>
-                <button id="reader-page-next" class="reader-ctrl-btn" title="下一頁 (→)" data-i18n-title="footer.page_next">▶</button>
-                <button id="reader-page-last" class="reader-ctrl-btn" title="最後一頁 (End)" data-i18n-title="footer.page_last">⏭</button>
+                <button id="reader-page-next" class="reader-ctrl-btn" type="button" title="下一頁 (→)" data-i18n-title="footer.page_next">
+                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+                <button id="reader-page-last" class="reader-ctrl-btn" type="button" title="最後一頁 (End)" data-i18n-title="footer.page_last">
+                    <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>
+                </button>
             </div>
             <span id="reader-scroll-indicator" class="reader-scroll-indicator" style="display: none;"></span>
         </div>
     </div>
 
     <!-- ============================================================
-    封面新增對話框 (Cover Upload Modal) - 為無封面漫畫新增封面
+    封面設定／更換對話框 (Cover Upload Modal，v0.7.20 支援直接從漫畫內頁挑選)
     ============================================================ -->
     <div id="cover-upload-modal" class="cover-upload-modal" style="display: none;">
         <div class="modal-backdrop" id="cover-upload-backdrop"></div>
-        <div class="modal-content">
-            <button id="cover-upload-close" class="modal-close" title="關閉">✕</button>
-            <div class="modal-icon"><img src="/icon/image.svg" class="icon-hero" alt=""></div>
-            <h2 id="cover-upload-title"><span data-i18n="modal.cover_upload_title">設定封面</span></h2>
-            <p class="modal-description">
-                此漫畫資料夾內尚無封面圖片。<br>
-                請選擇一張圖片作為此漫畫的封面。
-            </p>
-            <!-- 隱藏的檔案選擇器 -->
-            <input
-                type="file"
-                id="cover-file-input"
-                class="cover-file-input"
-                accept=".jpg,.jpeg,.png,.webp,.bmp,.gif"
-                style="display: none;"
-            >
-            <!-- 圖片預覽區域 -->
-            <div id="cover-preview-area" class="cover-preview-area" style="display: none;">
-                <img id="cover-preview-image" src="" alt="封面預覽">
-            </div>
-            <div class="modal-actions">
-                <button id="cover-upload-select-btn" class="btn-primary">
-                    選擇封面圖片
-                </button>
-                <button id="cover-upload-confirm-btn" class="btn-primary" style="display: none;">
-                    <img src="/icon/check.svg" class="icon-svg" alt=""> 確認設定
-                </button>
-                <button id="cover-upload-cancel-btn" class="btn-secondary">
-                    取消
+        <div class="modal-content cover-picker-modal-content">
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/image.svg" class="icon-svg" alt="">
+                    <h2 id="cover-upload-title"><span data-i18n="modal.cover_upload_title">設定封面</span></h2>
+                </div>
+                <button id="cover-upload-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                 </button>
             </div>
-            <div id="cover-upload-status" class="cover-upload-status" style="display: none;"></div>
+            <div class="dialog-body">
+                <p class="modal-description" data-i18n="cover_picker.desc">
+                    直接點擊下方任一漫畫內頁作為封面（雙擊可立即套用），或從本機選擇其他圖片。
+                </p>
+
+                <!-- 內頁挑選區（主流程） -->
+                <div id="cover-picker-section" class="cover-picker-section">
+                    <div id="cover-picker-loading" class="cover-picker-loading" style="display: none;">
+                        <div class="spinner"></div>
+                        <span data-i18n="loading.preview">載入頁面縮圖…</span>
+                    </div>
+                    <div id="cover-picker-empty" class="cover-picker-empty" style="display: none;" data-i18n="cover_picker.no_pages">
+                        此漫畫目前沒有可用的內頁圖片，請點擊下方按鈕從本機選擇外部圖片。
+                    </div>
+                    <div id="cover-picker-grid" class="cover-picker-grid" style="display: none;"></div>
+                    <div id="cover-picker-pagination" class="cover-picker-pagination" style="display: none;">
+                        <button id="cover-picker-prev" class="page-btn" type="button" data-i18n-title="footer.page_prev" title="上一頁">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                        </button>
+                        <span id="cover-picker-counter" class="cover-picker-counter">1 / 1</span>
+                        <button id="cover-picker-next" class="page-btn" type="button" data-i18n-title="footer.page_next" title="下一頁">
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 外部圖片預覽區（僅在使用者選擇外部圖片時顯示） -->
+                <input
+                    type="file"
+                    id="cover-file-input"
+                    class="cover-file-input"
+                    accept=".jpg,.jpeg,.png,.webp,.bmp,.gif"
+                    style="display: none;"
+                >
+                <div id="cover-preview-area" class="cover-preview-area" style="display: none;">
+                    <img id="cover-preview-image" src="" alt="封面預覽">
+                </div>
+
+                <div id="cover-upload-status" class="cover-upload-status" style="display: none;"></div>
+            </div>
+
+            <div class="dialog-foot cover-picker-foot">
+                <div class="cover-picker-foot-left">
+                    <button id="cover-upload-select-btn" class="btn-subtle" type="button">
+                        <img src="/icon/folder.svg" class="icon-svg-sm" alt=""><span data-i18n="cover_picker.pick_external">從本機選擇圖片</span>
+                    </button>
+                    <span id="cover-picker-selected" class="cover-picker-selected" style="display: none;"></span>
+                </div>
+                <div class="cover-picker-foot-right">
+                    <button id="cover-upload-cancel-btn" class="btn-secondary" type="button" data-i18n="modal.cover_cancel">取消</button>
+                    <button id="cover-upload-confirm-btn" class="btn-primary" type="button" disabled>
+                        <img src="/icon/check.svg" class="icon-svg-sm" alt=""><span data-i18n="modal.cover_confirm">確認設定</span>
+                    </button>
+                </div>
+            </div>
         </div>
     </div>
 
     <!-- ============================================================
-    設定對話框 (Settings Modal)
+    設定對話框 (Settings Modal) — 緊湊桌面抬頭 + 卡片分組 + 主題色塊
     ============================================================ -->
     <div id="settings-modal" class="settings-modal" style="display: none;">
         <div class="modal-backdrop" id="settings-backdrop"></div>
         <div class="modal-content settings-content">
-            <button id="settings-close" class="modal-close" title="關閉" data-i18n-title="settings.close">✕</button>
-            <div class="modal-icon"><img src="/icon/settings.svg" class="icon-hero" alt=""></div>
-            <h2><span data-i18n="settings.title">應用程式設定</span></h2>
-            <p class="modal-description" data-i18n="settings.desc">
-                自訂主題、排列方式、標籤管理與快取維護。
-            </p>
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/settings.svg" class="icon-svg" alt="">
+                    <h2><span data-i18n="settings.title">應用程式設定</span></h2>
+                </div>
+                <button id="settings-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
 
-            <!-- 設定項目區域 -->
             <div class="settings-sections">
-                <!-- 主題設定 -->
-                <div class="settings-item">
-                    <label class="settings-item-label" for="theme-select"><img src="/icon/palette.svg" class="icon-svg" alt=""><span data-i18n="settings.theme">主題色彩</span></label>
-                    <select id="theme-select" class="settings-select">
-                        <option value="dark"><span data-i18n="settings.theme_dark">深色</span></option>
-                        <option value="light"><span data-i18n="settings.theme_light">淺色</span></option>
-                        <option value="sepia"><span data-i18n="settings.theme_sepia">復古</span></option>
-                        <option value="midnight"><span data-i18n="settings.theme_midnight">午夜藍</span></option>
-                        <option value="forest"><span data-i18n="settings.theme_forest">森林</span></option>
-                        <option value="mono"><span data-i18n="settings.theme_mono">黑白漫畫</span></option>
+                <!-- 外觀主題（色塊格 + 隱藏相容 select） -->
+                <div class="settings-group">
+                    <div class="settings-section-divider">
+                        <span class="settings-divider-label"><img src="/icon/palette.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.theme">主題色彩</span></span>
+                    </div>
+                    <select id="theme-select" class="sr-only-select" aria-hidden="true" tabindex="-1">
+                        <option value="dark" data-i18n="settings.theme_dark">深色</option>
+                        <option value="light" data-i18n="settings.theme_light">淺色</option>
+                        <option value="sepia" data-i18n="settings.theme_sepia">復古</option>
+                        <option value="midnight" data-i18n="settings.theme_midnight">午夜藍</option>
+                        <option value="obsidian" data-i18n="settings.theme_obsidian">黑曜石效果</option>
+                        <option value="prism" data-i18n="settings.theme_prism">稜鏡</option>
                     </select>
+                    <div class="settings-card">
+                        <div id="settings-theme-swatches" class="theme-swatches" role="group">
+                            <button type="button" class="swatch-btn active" data-theme-value="dark">
+                                <span class="swatch-dot" style="background:linear-gradient(135deg,#101012 52%,#e5533a 52%)"></span>
+                                <span data-i18n="settings.theme_dark">深色</span>
+                            </button>
+                            <button type="button" class="swatch-btn" data-theme-value="light">
+                                <span class="swatch-dot" style="background:linear-gradient(135deg,#f6f6f8 52%,#3b5bdb 52%)"></span>
+                                <span data-i18n="settings.theme_light">淺色</span>
+                            </button>
+                            <button type="button" class="swatch-btn" data-theme-value="sepia">
+                                <span class="swatch-dot" style="background:linear-gradient(135deg,#f3ede2 52%,#b5542c 52%)"></span>
+                                <span data-i18n="settings.theme_sepia">復古</span>
+                            </button>
+                            <button type="button" class="swatch-btn" data-theme-value="midnight">
+                                <span class="swatch-dot" style="background:linear-gradient(135deg,#0b0f19 52%,#6878f0 52%)"></span>
+                                <span data-i18n="settings.theme_midnight">午夜藍</span>
+                            </button>
+                            <button type="button" class="swatch-btn" data-theme-value="obsidian">
+                                <span class="swatch-dot" style="background:linear-gradient(135deg,#07070a 52%,#8b5cf6 52%)"></span>
+                                <span data-i18n="settings.theme_obsidian">黑曜石效果</span>
+                            </button>
+                            <button type="button" class="swatch-btn" data-theme-value="prism">
+                                <span class="swatch-dot" style="background:linear-gradient(135deg,#eef2f8 34%,#38bdf8 62%,#818cf8 82%,#f472b6 100%)"></span>
+                                <span data-i18n="settings.theme_prism">稜鏡</span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
-                <!-- 每頁顯示數量 -->
-                <div class="settings-item">
-                    <label class="settings-item-label" for="per-page-select"><img src="/icon/list.svg" class="icon-svg" alt=""><span data-i18n="settings.per_page">每頁顯示數量</span></label>
-                    <select id="per-page-select" class="settings-select">
-                        <option value="12" data-i18n="settings.per_page_12">12 部</option>
-                        <option value="20" data-i18n="settings.per_page_20">20 部</option>
-                        <option value="28" data-i18n="settings.per_page_28">28 部</option>
-                        <option value="40" data-i18n="settings.per_page_40">40 部</option>
-                        <option value="60" data-i18n="settings.per_page_60">60 部</option>
-                        <option value="100" data-i18n="settings.per_page_100">100 部</option>
-                    </select>
-                </div>
+                <!-- 瀏覽偏好 -->
+                <div class="settings-group">
+                    <div class="settings-section-divider">
+                        <span class="settings-divider-label"><img src="/icon/list.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.general">瀏覽偏好</span></span>
+                    </div>
+                    <div class="settings-card">
+                        <div class="settings-item">
+                            <label class="settings-item-label" for="per-page-select"><img src="/icon/list.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.per_page">每頁顯示數量</span></label>
+                            <select id="per-page-select" class="settings-select">
+                                <option value="12" data-i18n="settings.per_page_12">12 部</option>
+                                <option value="20" data-i18n="settings.per_page_20">20 部</option>
+                                <option value="28" data-i18n="settings.per_page_28">28 部</option>
+                                <option value="40" data-i18n="settings.per_page_40">40 部</option>
+                                <option value="60" data-i18n="settings.per_page_60">60 部</option>
+                                <option value="100" data-i18n="settings.per_page_100">100 部</option>
+                            </select>
+                        </div>
 
-                <!-- 語言 -->
-                <div class="settings-item">
-                    <label class="settings-item-label" for="lang-select"><img src="/icon/languages.svg" class="icon-svg" alt=""><span data-i18n="settings.language"> 語言</span></label>
-                    <select id="lang-select" class="settings-select">
-                        <option value="zh-TW">繁體中文</option>
-                        <option value="zh-CN">简体中文</option>
-                        <option value="en">English</option>
-                    </select>
+                        <div class="settings-item">
+                            <label class="settings-item-label" for="lang-select"><img src="/icon/languages.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.language">語言</span></label>
+                            <select id="lang-select" class="settings-select">
+                                <option value="zh-TW">繁體中文</option>
+                                <option value="zh-CN">简体中文</option>
+                                <option value="en">English</option>
+                            </select>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- 標籤管理 -->
-                <div class="settings-section-divider">
-                    <span class="settings-divider-label"><img src="/icon/funnel.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.tags">標籤管理</span></span>
-                </div>
-                <div class="settings-item settings-item-vertical" id="tags-manage-section">
-                    <div class="tags-manage-list" id="tags-manage-list">
-                        <span class="tags-manage-empty">尚無自訂標籤</span>
+                <div class="settings-group">
+                    <div class="settings-section-divider">
+                        <span class="settings-divider-label"><img src="/icon/funnel.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.tags">標籤管理</span></span>
                     </div>
-                    <div class="tags-manage-add-row">
-                        <input type="text" id="tag-new-name" class="tag-new-input" placeholder="新標籤名稱…" data-i18n-placeholder="settings.tags_add_placeholder" maxlength="30">
-                        <button id="btn-tag-add" class="btn-settings-action"><span data-i18n="settings.tags_add">＋ 新增</span></button>
-                    </div>
-                    <div class="tags-manage-actions">
-                    <button id="btn-tags-export" class="btn-settings-action"><img src="/icon/download.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.tags_export"> 匯出標籤</span></button>
-                    <button id="btn-tags-import" class="btn-settings-action"><img src="/icon/upload.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.tags_import"> 匯入標籤</span></button>
-                        <input type="file" id="tags-import-input" accept=".json" style="display: none;">
+                    <div class="settings-card">
+                        <div class="settings-item settings-item-vertical" id="tags-manage-section">
+                            <div class="tags-manage-list" id="tags-manage-list">
+                                <span class="tags-manage-empty">尚無自訂標籤</span>
+                            </div>
+                            <div class="tags-manage-add-row">
+                                <input type="text" id="tag-new-name" class="tag-new-input" placeholder="新標籤名稱…" data-i18n-placeholder="settings.tags_add_placeholder" maxlength="30">
+                                <button id="btn-tag-add" class="btn-settings-action" type="button"><span data-i18n="settings.tags_add">＋ 新增</span></button>
+                            </div>
+                            <div class="tags-manage-actions">
+                                <button id="btn-tags-export" class="btn-settings-action" type="button"><img src="/icon/download.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.tags_export">匯出標籤</span></button>
+                                <button id="btn-tags-import" class="btn-settings-action" type="button"><img src="/icon/upload.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.tags_import">匯入標籤</span></button>
+                                <input type="file" id="tags-import-input" accept=".json" style="display: none;">
+                            </div>
+                        </div>
                     </div>
                 </div>
 
                 <!-- 資源管理 -->
-                <div class="settings-section-divider">
-                    <span class="settings-divider-label"><img src="/icon/cache.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.resources">資源管理</span></span>
-                </div>
-                <div class="settings-item">
-                    <div class="settings-item-info">
-                        <span class="settings-item-label"><img src="/icon/cache1.svg" class="icon-svg" alt=""><span data-i18n="settings.cache_stats">縮圖快取</span></span>
-                        <span class="settings-item-desc" id="cache-stats-text">計算中…</span>
+                <div class="settings-group">
+                    <div class="settings-section-divider">
+                        <span class="settings-divider-label"><img src="/icon/cache.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.resources">資源管理</span></span>
                     </div>
-                    <button id="btn-clear-cache" class="btn-settings-action">
-                        <img src="/icon/trash.svg" class="icon-svg" alt=""><span data-i18n="settings.cache_clear">清除快取</span>
-                    </button>
-                </div>
+                    <div class="settings-card">
+                        <div class="settings-item">
+                            <div class="settings-item-info">
+                                <span class="settings-item-label"><img src="/icon/cache1.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.cache_stats">縮圖快取</span></span>
+                                <span class="settings-item-desc" id="cache-stats-text">計算中…</span>
+                            </div>
+                            <button id="btn-clear-cache" class="btn-settings-action" type="button">
+                                <img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.cache_clear">清除快取</span>
+                            </button>
+                        </div>
 
-                <!-- 預留：其他偏好設定 -->
+                        <div class="settings-item">
+                            <div class="settings-item-info">
+                                <span class="settings-item-label"><img src="/icon/triangle-alert.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.reset_app">重置所有本地資料</span></span>
+                                <span class="settings-item-desc" data-i18n="settings.reset_app_desc">清除縮圖、自訂封面、書籤、標籤、掃描快取、日誌與偏好設定（不會刪除漫畫檔案）</span>
+                            </div>
+                            <button id="btn-reset-app" class="btn-settings-action danger" type="button">
+                                <img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.reset_app_btn">恢復初始狀態</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <div class="modal-actions">
-                <button id="settings-done-btn" class="btn-primary">
-                    <img src="/icon/check.svg" class="icon-svg" alt=""><span data-i18n="settings.done"> 完成</span>
+            <div class="dialog-foot">
+                <button id="settings-done-btn" class="btn-primary" type="button">
+                    <img src="/icon/check.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.done">完成</span>
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+    應用程式日誌對話框（緊湊桌面抬頭）
+    ============================================================ -->
+    <div id="logs-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="logs-backdrop"></div>
+        <div class="modal-content logs-modal-content">
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/file-text.svg" class="icon-svg" alt="">
+                    <h2><span data-i18n="logs.title">應用程式日誌</span></h2>
+                </div>
+                <div class="dialog-head-actions">
+                    <button id="logs-refresh" class="btn-subtle btn-compact" type="button">
+                        <img src="/icon/refresh-cw.svg" class="icon-svg-sm" alt=""><span data-i18n="logs.refresh">重新整理</span>
+                    </button>
+                    <button id="logs-clear" class="btn-subtle btn-compact btn-subtle-danger" type="button">
+                        <img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="logs.clear">清除日誌</span>
+                    </button>
+                    <button id="logs-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="logs.close">
+                        <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="dialog-body">
+                <pre id="logs-content" class="logs-content is-empty" tabindex="0"></pre>
+                <div id="logs-status" class="cover-upload-status" style="display: none;"></div>
             </div>
         </div>
     </div>
@@ -421,48 +795,64 @@
     右鍵選單（v1.5.3）
     ============================================================ -->
     <div id="context-menu" class="context-menu" style="display: none;">
-        <button id="ctx-rename" class="context-menu-item">
-            <img src="/icon/square-pen.svg" class="icon-svg" alt=""><span data-i18n="context.rename"> 修改標題</span></button>
-        <button id="ctx-change-cover" class="context-menu-item">
-            <img src="/icon/square-plus.svg" class="icon-svg" alt=""><span data-i18n="context.change_cover"> 更換封面</span></button>
-        <button id="ctx-delete" class="context-menu-item context-menu-danger">
-            <img src="/icon/trash.svg" class="icon-svg" alt=""><span data-i18n="context.delete"> 刪除漫畫</span></button>
+        <button id="ctx-rename" class="context-menu-item" type="button">
+            <img src="/icon/square-pen.svg" class="icon-svg-sm" alt=""><span data-i18n="context.rename">修改標題</span></button>
+        <button id="ctx-change-cover" class="context-menu-item" type="button">
+            <img src="/icon/square-plus.svg" class="icon-svg-sm" alt=""><span data-i18n="context.change_cover">更換封面</span></button>
+        <button id="ctx-delete" class="context-menu-item context-menu-danger" type="button">
+            <img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="context.delete">刪除漫畫</span></button>
     </div>
 
     <!-- ============================================================
-    重新命名對話框（v1.5.3）
+    重新命名對話框（緊湊桌面抬頭）
     ============================================================ -->
     <div id="rename-modal" class="cover-upload-modal" style="display: none;">
         <div class="modal-backdrop" id="rename-backdrop"></div>
         <div class="modal-content">
-            <button id="rename-close" class="modal-close" title="關閉">✕</button>
-            <div class="modal-icon"><img src="/icon/square-pen.svg" class="icon-svg" alt=""></div>
-            <h2 id="rename-title"><span data-i18n="modal.rename_title">修改標題</span></h2>
-            <p class="modal-description" id="rename-desc">請輸入新的漫畫名稱</p>
-            <input type="text" id="rename-input" class="rename-input" placeholder="輸入新名稱…" autocomplete="off">
-            <div class="modal-actions">
-                <button id="rename-confirm-btn" class="btn-primary"><img src="/icon/check.svg" class="icon-svg" alt=""><span data-i18n="modal.rename_confirm"> 確認修改</span></button>
-                <button id="rename-cancel-btn" class="btn-secondary"><span data-i18n="modal.rename_cancel">取消</span></button>
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/square-pen.svg" class="icon-svg" alt="">
+                    <h2 id="rename-title"><span data-i18n="modal.rename_title">修改標題</span></h2>
+                </div>
+                <button id="rename-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
             </div>
-            <div id="rename-status" class="cover-upload-status" style="display: none;"></div>
+            <div class="dialog-body">
+                <p class="modal-description" id="rename-desc">請輸入新的漫畫名稱</p>
+                <input type="text" id="rename-input" class="rename-input" placeholder="輸入新名稱…" autocomplete="off">
+                <div class="modal-actions">
+                    <button id="rename-cancel-btn" class="btn-secondary" type="button"><span data-i18n="modal.rename_cancel">取消</span></button>
+                    <button id="rename-confirm-btn" class="btn-primary" type="button"><img src="/icon/check.svg" class="icon-svg-sm" alt=""><span data-i18n="modal.rename_confirm">確認修改</span></button>
+                </div>
+                <div id="rename-status" class="cover-upload-status" style="display: none;"></div>
+            </div>
         </div>
     </div>
 
     <!-- ============================================================
-    刪除確認對話框（v1.5.3）
+    刪除確認對話框（緊湊桌面抬頭）
     ============================================================ -->
     <div id="delete-modal" class="cover-upload-modal" style="display: none;">
         <div class="modal-backdrop" id="delete-backdrop"></div>
         <div class="modal-content">
-            <button id="delete-close" class="modal-close" title="關閉">✕</button>
-            <div class="modal-icon"><img src="/icon/triangle-alert.svg" class="icon-svg" alt=""></div>
-            <h2 id="delete-title"><span data-i18n="modal.delete_title">確認刪除</span></h2>
-            <p class="modal-description" id="delete-desc"><span data-i18n="modal.delete_desc">確定要刪除此漫畫嗎？此操作無法復原，將會永久刪除檔案！</span></p>
-            <div class="modal-actions">
-                <button id="delete-confirm-btn" class="btn-primary btn-danger"><img src="/icon/trash.svg" class="icon-svg" alt=""><span data-i18n="modal.delete_confirm"> 確認刪除</span></button>
-                <button id="delete-cancel-btn" class="btn-secondary"><span data-i18n="modal.delete_cancel">取消</span></button>
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/triangle-alert.svg" class="icon-svg" alt="">
+                    <h2 id="delete-title"><span data-i18n="modal.delete_title">確認刪除</span></h2>
+                </div>
+                <button id="delete-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
             </div>
-            <div id="delete-status" class="cover-upload-status" style="display: none;"></div>
+            <div class="dialog-body">
+                <p class="modal-description" id="delete-desc"><span data-i18n="modal.delete_desc">確定要刪除此漫畫嗎？此操作無法復原，將會永久刪除檔案！</span></p>
+                <div class="modal-actions">
+                    <button id="delete-cancel-btn" class="btn-secondary" type="button"><span data-i18n="modal.delete_cancel">取消</span></button>
+                    <button id="delete-confirm-btn" class="btn-primary btn-danger" type="button"><img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="modal.delete_confirm">確認刪除</span></button>
+                </div>
+                <div id="delete-status" class="cover-upload-status" style="display: none;"></div>
+            </div>
         </div>
     </div>
 
@@ -470,15 +860,47 @@
     <div id="cache-clear-modal" class="cover-upload-modal" style="display: none;">
         <div class="modal-backdrop" id="cache-clear-backdrop"></div>
         <div class="modal-content">
-            <button id="cache-clear-close" class="modal-close" title="關閉">✕</button>
-            <div class="modal-icon"><img src="/icon/triangle-alert.svg" class="icon-svg" alt=""></div>
-            <h2><span data-i18n="modal.cache_clear_title">確認清除快取</span></h2>
-            <p class="modal-description">確定要清除所有縮圖快取嗎？<br>下次瀏覽漫畫時會自動重新生成縮圖，但清除後首次載入可能較慢。<br>此操作不會刪除自訂封面圖片。</p>
-            <div class="modal-actions">
-                <button id="cache-clear-confirm-btn" class="btn-primary btn-danger"><img src="/icon/trash.svg" class="icon-svg" alt=""><span data-i18n="modal.cache_clear_confirm"> 確認清除</span></button>
-                <button id="cache-clear-cancel-btn" class="btn-secondary"><span data-i18n="modal.cache_clear_cancel">取消</span></button>
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/triangle-alert.svg" class="icon-svg" alt="">
+                    <h2><span data-i18n="modal.cache_clear_title">確認清除快取</span></h2>
+                </div>
+                <button id="cache-clear-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
             </div>
-            <div id="cache-clear-status" class="cover-upload-status" style="display: none;"></div>
+            <div class="dialog-body">
+                <p class="modal-description" data-i18n="modal.cache_clear_desc">確定要清除所有縮圖快取嗎？下次瀏覽漫畫時會自動重新生成縮圖，但清除後首次載入可能較慢。此操作不會刪除自訂封面圖片。</p>
+                <div class="modal-actions">
+                    <button id="cache-clear-cancel-btn" class="btn-secondary" type="button"><span data-i18n="modal.cache_clear_cancel">取消</span></button>
+                    <button id="cache-clear-confirm-btn" class="btn-primary btn-danger" type="button"><img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="modal.cache_clear_confirm">確認清除</span></button>
+                </div>
+                <div id="cache-clear-status" class="cover-upload-status" style="display: none;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 重置所有本地資料確認對話框 -->
+    <div id="app-reset-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="app-reset-backdrop"></div>
+        <div class="modal-content">
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/triangle-alert.svg" class="icon-svg" alt="">
+                    <h2><span data-i18n="modal.reset_app_title">確認重置所有本地資料</span></h2>
+                </div>
+                <button id="app-reset-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="dialog-body">
+                <p class="modal-description" data-i18n="modal.reset_app_desc">此操作會清除所有縮圖快取、自訂封面、書籤、自訂標籤與標記、掃描快取、日誌，並將主題／語言／排序等偏好設定與漫畫目錄記憶恢復為預設值。您的漫畫原始檔案與資料夾完全不會被刪除。</p>
+                <div class="modal-actions">
+                    <button id="app-reset-cancel-btn" class="btn-secondary" type="button"><span data-i18n="modal.reset_app_cancel">取消</span></button>
+                    <button id="app-reset-confirm-btn" class="btn-primary btn-danger" type="button"><img src="/icon/trash.svg" class="icon-svg-sm" alt=""><span data-i18n="modal.reset_app_confirm">確認重置</span></button>
+                </div>
+                <div id="app-reset-status" class="cover-upload-status" style="display: none;"></div>
+            </div>
         </div>
     </div>
 
@@ -488,12 +910,22 @@
     <div id="toast-container" class="toast-container"></div>
 
     <!-- JavaScript 主程式 -->
-    <script src="js/i18n.js?v=1.0"></script>
-    <script src="js/tags.js?v=1.0"></script>
-    <script src="js/loading.js?v=1.0"></script>
+    <script src="js/motion.js?v=1.0"></script>
+    <script src="js/i18n.js?v=1.1"></script>
+    <script src="js/tags.js?v=1.1"></script>
+    <script src="js/filter-panel.js?v=1.0"></script>
+    <script src="js/loading.js?v=1.1"></script>
+    <script src="js/reader-preloader.js?v=1.0"></script>
+    <script src="js/reader-zoom.js?v=1.0"></script>
+    <script src="js/scan-progress.js?v=1.2"></script>
     <script src="js/context-menu.js?v=1.0"></script>
-    <script src="js/next-episode.js?v=1.0"></script>
+    <script src="js/next-episode.js?v=1.1"></script>
     <script src="js/titlebar.js?v=1.0"></script>
-    <script src="js/app.js?v=1.9"></script>
+    <script src="js/logs.js?v=1.0"></script>
+    <script src="js/app-reset.js?v=1.0"></script>
+    <script src="js/card-badges.js?v=1.0"></script>
+    <script src="js/ui-shell.js?v=1.0"></script>
+    <script src="js/cover-picker.js?v=1.0"></script>
+    <script src="js/app.js?v=3.6"></script>
 </body>
 </html>

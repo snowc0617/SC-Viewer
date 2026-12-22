@@ -23,6 +23,15 @@ pip install -r requirements.txt
 
 ### 2. 啟動應用程式
 
+- **Windows 雙擊啟動**（推薦，無終端機黑窗）：直接雙擊 `run.bat`
+- **命令列無終端視窗啟動**：
+
+```bash
+pythonw run.py
+```
+
+- **命令列除錯啟動**（保留終端機即時輸出）：
+
 ```bash
 python run.py
 ```
@@ -46,7 +55,7 @@ python run.py --window-width 1600   # 自訂視窗大小
 - 🔤 **多種排序**：依名稱、修改日期、檔案數量排序（升冪/降冪）
 - ⭐ **書籤管理**：一鍵收藏喜愛漫畫，支援書籤過濾顯示
 - 🎲 **隨機選擇**：不知道看什麼？幫你隨機挑一部
-- 🎨 **六種主題**：深色（預設）、淺色、復古、午夜藍、森林、黑白漫畫
+- 🎨 **六種主題**：深色（預設）、淺色、復古、午夜藍、黑曜石效果、稜鏡
 - ⌨ **鍵盤快捷鍵**：← → 翻頁、Ctrl+F 搜尋、ESC 關閉預覽
 - 🖼 **燈箱預覽**：點擊封面查看大圖、詳細資訊、閱讀漫畫、更換封面
 - 📖 **漫畫預覽頁**：點擊封面後先進入內容預覽，查看封面、資訊與頁面縮圖總覽
@@ -62,14 +71,14 @@ python run.py --window-width 1600   # 自訂視窗大小
 ```
 mangabu/
 ├── run.py                    # 桌面應用進入點（uvicorn + pywebview）
-├── run.bat                   # Windows 雙擊啟動
+├── run.bat                   # Windows 雙擊啟動（透過 pythonw 隱藏終端機）
 ├── build_nuitka.py           # Nuitka standalone 打包腳本
 ├── requirements.txt          # Python 依賴
 ├── README.md                 # 本文件
-├── AGENTS.md                 # AI 助手上手速查表
-├── agent.md                  # AI 助手開發指南（完整規範）
+├── LICENSE                   # 授權條款（MIT + NO CLAUDE License, MITNC-1.0）
+├── AGENTS.md                 # AI 助手唯一入口（速查 + 完整開發規範）
 ├── backend/
-│   ├── main.py               # FastAPI 伺服器 + 32 個 API 路由
+│   ├── main.py               # FastAPI 伺服器 + 34 個 API 路由
 │   ├── scanner.py            # 漫畫資料夾/壓縮檔/PDF 掃描
 │   ├── scan_cache.py         # 掃描清單快取（啟動快速恢復、增量掃描）
 │   ├── thumbnail.py          # Pillow 縮圖生成與快取
@@ -79,6 +88,7 @@ mangabu/
 │   ├── tags.py               # 標籤定義與漫畫標籤對應
 │   ├── next_episode.py       # 下一話推薦（純邏輯，無 I/O）
 │   ├── pdf.py                # PDF 頁面渲染（可選依賴 pypdfium2）
+│   ├── logging_setup.py      # 檔案日誌（輪替、API 讀取/清除）
 │   ├── paths.py              # 專案基準目錄解析（開發／編譯後）
 │   └── utils.py              # 共用工具（safe_print）
 ├── frontend/
@@ -90,13 +100,16 @@ mangabu/
 │   │   ├── next-episode.js   # 「下一話」按鈕與讀完橫幅
 │   │   ├── tags.js           # 標籤介面
 │   │   ├── context-menu.js   # 右鍵選單
+│   │   ├── scan-progress.js  # 掃描進度條
+│   │   ├── logs.js           # 日誌檢視面板
 │   │   ├── i18n.js           # 國際化
-│   │   └── loading.js        # 載入指示
+│   │   ├── loading.js        # 載入指示
+│   │   └── motion.js         # 進場/退場動效與捲動鎖（v0.7.13）
 │   └── lang/                 # zh-TW / zh-CN / en 語言包
 ├── icon/                     # SVG 圖標（31 款）
 ├── logo/                     # 應用程式 logo（png / ico / svg）
-├── tests/                    # pytest 單元測試（61 個）
-├── docs/                     # 技術文件（01~10 + changelog）
+├── tests/                    # pytest 單元測試（92 個）
+├── docs/                     # 技術文件（01~10 + changelog + changelog-archive）
 ├── user_config/              # 執行期設定（自動生成，不進版控）
 └── .thumb_cache/             # 縮圖快取（自動生成，不進版控）
 ```
@@ -105,7 +118,9 @@ mangabu/
 
 | 方法 | 端點 | 說明 |
 |------|------|------|
-| GET | `/api/status` | 伺服器狀態（`scan_state`、漫畫數量、根目錄） |
+| GET | `/api/status` | 伺服器狀態（`scan_state`、`scan_progress`、漫畫數量、根目錄） |
+| GET | `/api/logs` | 最近的應用程式日誌 |
+| DELETE | `/api/logs` | 清除應用程式日誌與輪替備份 |
 | POST | `/api/select-folder` | 選擇漫畫根目錄並掃描（系統對話框） |
 | POST | `/api/rescan` | 完整重新掃描目前目錄 |
 | GET | `/api/manga` | 漫畫清單（分頁、搜尋、排序、書籤/標籤過濾、`random_seed`） |
@@ -174,13 +189,30 @@ mangabu/
 | `Ctrl+R` | 重新掃描目前目錄 |
 | `ESC` | 關閉閱讀器 / 燈箱 / 封面模態框 / 清除搜尋 |
 
+## 故障排除與日誌檢視
+
+SC-Viewer 在一般啟動（雙擊 `run.bat` 或執行打包版 `run.exe`）時**會隱藏終端機視窗**，執行狀態與錯誤訊息已全面改為寫入日誌檔。遇到異常或錯誤時，可透過以下方式查看日誌：
+
+1. **在應用程式內查看（可正常開啟視窗時）**：
+   - 點擊右上角工具列的 **「日誌」** 按鈕，即可查看最近 300 行的執行紀錄（每 2 秒自動更新，支援手動重新整理與清除）。
+2. **直接開啟日誌檔案（無法啟動、閃退或視窗空白時）**：
+   - 前往程式所在目錄下的 `user_config/logs/app.log`（UTF-8 純文字，可直接用記事本或編輯器開啟）。
+   - 內容包含啟動過程、FastAPI／Uvicorn 伺服器錯誤（例如埠號 `8765` 被佔用）、掃描紀錄與未捕獲的例外堆疊（單檔上限 2MB，同資料夾內另保留最多 3 份輪替備份 `app.log.1` ~ `app.log.3`）。
+   - 回報問題時，建議附上 `user_config/logs/app.log` 的相關錯誤片段。
+3. **終端機／開發者除錯模式**：
+   - 若需要即時終端機輸出或網頁 DevTools，請在終端機執行：
+     ```bash
+     python run.py --debug
+     ```
+     （視窗內右鍵 → Inspect 可開啟 DevTools）
+
 ## 設定檔說明
 
 `user_config/settings.json` 支援以下欄位（缺少的鍵啟動時以預設值補齊）：
 
 | 欄位 | 預設值 | 說明 |
 |------|--------|------|
-| `theme` | `"dark"` | 主題：dark / light / sepia / midnight / forest / mono |
+| `theme` | `"dark"` | 主題：dark / light / sepia / midnight / obsidian / prism |
 | `root_folder` | `null` | 漫畫總目錄路徑 |
 | `sort` | `"name"` | 排序欄位：name / date_modified / file_count / random |
 | `order` | `"asc"` | 排序方向：asc / desc |
@@ -188,4 +220,8 @@ mangabu/
 | `last_page` | `1` | 上次瀏覽頁碼 |
 | `lang` | OS locale | 語言：zh-TW / zh-CN / en |
 
-其他執行期檔案同位於 `user_config/`：`bookmarks.json`（書籤）、`tag_definitions.json`（標籤定義）、`manga_tags.json`（漫畫↔標籤對應）、`scan_cache.json`（掃描清單快取）。整個目錄為執行期資料，不進版控。
+其他執行期檔案同位於 `user_config/`：`bookmarks.json`（書籤）、`tag_definitions.json`（標籤定義）、`manga_tags.json`（漫畫↔標籤對應）、`scan_cache.json`（掃描清單快取）、`logs/app.log`（應用程式日誌，2MB × 3 份輪替）。整個目錄為執行期資料，不進版控。
+
+## 授權條款
+
+本專案採用 **MIT + NO CLAUDE License (MITNC-1.0)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），詳見 [`LICENSE`](LICENSE)。

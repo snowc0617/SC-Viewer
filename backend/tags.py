@@ -30,6 +30,7 @@ class TagManager:
     def __init__(self) -> None:
         self._definitions: list[dict] = []   # 標籤定義列表 [{id, name, color}]
         self._mappings: dict[str, list[str]] = {}  # manga_id → [tag_id, ...]
+        self._unsaved_auto_def_ids: list[str] = []  # 掃描批次新增但尚未寫盤的自動標籤 ID
         USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         self.load()
 
@@ -93,12 +94,53 @@ class TagManager:
 
     def ensure_auto_definition(self, name: str) -> Optional[str]:
         """
-        確保自動標籤定義存在（若已存在則跳過，不存在則建立）。
-        用於掃描器發現檔名中的 [xxx] 標籤後自動建立。
+        確保自動標籤定義存在（若已存在則跳過，不存在則建立並立即存檔）。
+        供單筆操作（如重新命名漫畫）呼叫；批次掃描請改用 batch_ensure_auto_definition()。
         :return: tag_id，失敗回傳 None
         """
         tag = self.add_definition(name, is_auto=True)
         return tag["id"] if tag else None
+
+    def batch_ensure_auto_definition(self, name: str, color: str = "#6366f1") -> Optional[str]:
+        """
+        確保自動標籤定義存在（僅更新記憶體，不立即寫盤）。
+        供掃描器累積全部新標籤後由 save_definitions() 一次寫入 tag_definitions.json，
+        避免百部漫畫冷掃描時重複覆寫上百次 JSON。
+        :return: tag_id
+        """
+        cleaned = name.strip()
+        if not cleaned:
+            return None
+        lower = cleaned.lower()
+        for t in self._definitions:
+            if t["name"].lower() == lower:
+                return t["id"]
+
+        tag = {
+            "id": uuid.uuid4().hex[:8],
+            "name": cleaned,
+            "color": color,
+            "is_auto": True,
+        }
+        self._definitions.append(tag)
+        self._unsaved_auto_def_ids.append(tag["id"])
+        return tag["id"]
+
+    def save_definitions(self) -> bool:
+        """
+        將批次新增的自動標籤定義一次寫回 tag_definitions.json（P3 失敗時自動回滾）。
+        若本次無新增定義則直接回傳 True，不觸發磁碟寫入。
+        """
+        if not self._unsaved_auto_def_ids:
+            return True
+        if self._save_definitions():
+            self._unsaved_auto_def_ids.clear()
+            return True
+        # 寫盤失敗：回滾本次尚未落盤的自動標籤定義，避免畫面與磁碟狀態分歧
+        rollback_ids = set(self._unsaved_auto_def_ids)
+        self._definitions = [t for t in self._definitions if t["id"] not in rollback_ids]
+        self._unsaved_auto_def_ids.clear()
+        return False
 
     def add_definition(self, name: str, color: str = "#6366f1", is_auto: bool = False) -> Optional[dict]:
         """
@@ -298,3 +340,28 @@ class TagManager:
     def get_all_manga_ids_with_tags(self) -> set[str]:
         """取得所有有標記標籤的漫畫 ID"""
         return set(self._mappings.keys())
+
+    def reset(self) -> bool:
+        """
+        清空所有標籤定義與漫畫標記對應並寫回磁碟。
+        任一檔案寫入失敗時回滾記憶體狀態並回傳 False。
+        """
+        prev_definitions = [dict(t) for t in self._definitions]
+        prev_mappings = {k: list(v) for k, v in self._mappings.items()}
+
+        self._definitions = []
+        self._mappings = {}
+
+        if not self._save_definitions():
+            self._definitions = prev_definitions
+            self._mappings = prev_mappings
+            return False
+
+        if not self._save_mappings():
+            self._definitions = prev_definitions
+            self._mappings = prev_mappings
+            self._save_definitions()
+            return False
+
+        _safe_print("[tags] reset all definitions and mappings")
+        return True

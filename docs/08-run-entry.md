@@ -17,12 +17,15 @@
 
 ```
 main()
+  ├── setup_logging()          # 初始化檔案日誌（v0.7.11，冪等）
+  ├── install_exception_hooks()# 攔截未捕獲例外並寫入 app.log（v0.7.14）
   ├── 步驟 1：背景 daemon thread 啟動 FastAPI (uvicorn)
   │     └── start_server()
-  │           ├── setup_static_files()  # 掛載前端資源
-  │           └── uvicorn.run(app, host, port)
-  ├── 步驟 2：等待伺服器就緒（最多 10 秒）
-  │     └── wait_for_server(url)
+  │           ├── setup_static_files()       # 掛載前端資源
+  │           ├── configure_uvicorn_logging()# uvicorn.error 導向 app.log、避開無主控台 isatty 崩潰
+  │           └── uvicorn.run(app, host, port, log_config=None, access_log=...)
+  ├── 步驟 2：等待伺服器就緒（最多 10 秒；若伺服器執行緒提前結束則立即回傳）
+  │     └── wait_for_server(url, server_thread=...)
   │           └── 輪詢 GET /api/status（每 0.3 秒）
   ├── 步驟 3：建立 pywebview 桌面視窗（無邊框，v0.7.7）
   │     ├── _get_primary_work_area()  # 主螢幕工作區（不含工作列，邏輯像素）
@@ -39,6 +42,20 @@ main()
   └── 步驟 4：啟動桌面應用程式（阻塞式）
         └── webview.start(debug, private_mode=True, icon=logo/sclogo.ico)
 ```
+
+## 日誌初始化與無終端機運行（v0.7.11 / v0.7.14）
+
+`main()` 在啟動伺服器執行緒之前呼叫 `setup_logging()` 與 `install_exception_hooks()`，
+讓啟動過程與未捕獲例外都能寫入檔案；FastAPI 的 `lifespan` 會再呼叫一次 `setup_logging()`
+（冪等），涵蓋直接以 `python -m uvicorn backend.main:app` 啟動的情況。
+
+- 日誌路徑：`user_config/logs/app.log`（UTF-8、2MB × 3 份輪替）
+- **隱藏終端機**：`run.bat` 改以 `pythonw run.py` 背景啟動、`build_nuitka.py` 使用
+  `--windows-console-mode=disable`。此模式下 `sys.stdout` 與 `sys.stderr` 為 `None`，
+  `start_server()` 透過 `configure_uvicorn_logging()` + `log_config=None` 避開 Uvicorn
+  預設 formatter 的 `sys.stdout.isatty()` 崩潰，並將 `uvicorn.error` 一併寫入 `app.log`
+- 以 `python run.py` 從命令列執行時仍保留終端機輸出（`_SafeStreamHandler` 會處理 cp950 無法編碼的字元）
+- 前端工具列「日誌」按鈕可檢視／清除，詳見 [前端架構](06-frontend.md)
 
 ## 無邊框視窗與自繪標題列（v0.7.7）
 

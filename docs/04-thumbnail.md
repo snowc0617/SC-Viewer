@@ -8,7 +8,10 @@
 |------|----------|----------|
 | 最大寬度 | 400px (`MAX_WIDTH`) | 200px (`PAGE_THUMB_WIDTH`) |
 | JPEG 品質 | 75% (`JPEG_QUALITY`) | 60% (`PAGE_THUMB_QUALITY`) |
-| 重採樣 | `Image.LANCZOS` | `Image.LANCZOS` |
+| JPEG `optimize` | `True`（永久快取，最佳壓縮） | `False`（臨時預覽，跳過雙輪 Huffman 換取速度，v0.7.23） |
+| 重採樣 | `Image.LANCZOS` + `reducing_gap=2.0` | `Image.LANCZOS` + `reducing_gap=2.0` |
+| JPEG `draft()` | `orig_width >= 1600` 時以 `≥ 2×` 寬度降採樣解碼 | `orig_width >= 800` 時以 `≥ 2×` 寬度降採樣解碼 |
+| 併發上限 | `THUMB_CONCURRENCY_LIMIT`（`min(6, max(2, cpu_count))`） | 同左 |
 | 允許格式 | jpg/jpeg/png/webp/bmp/gif/tiff | 同左 |
 | 瀏覽器快取 | 24h (`max-age=86400`) | 24h (`max-age=86400`) |
 
@@ -28,7 +31,7 @@
 ├── ...
 ├── custom_covers/            # 使用者自訂封面原圖（不受清除影響）
 │   └── abc123def456.jpg
-└── page_thumbs/              # 頁面預覽縮圖（每次啟動自動清除）
+└── page_thumbs/              # 頁面預覽縮圖（跨重啟保留，200MB 高水位 LRU 淘汰至 150MB，v0.7.24）
     ├── abc123def456_0.jpg
     └── abc123def456_1.jpg
 ```
@@ -41,10 +44,16 @@
 | `is_cached(manga_id, source_mtime)` | 檢查快取是否有效 |
 | `generate(source_path, manga_id)` | 從檔案生成封面縮圖 |
 | `generate_from_bytes(data, manga_id)` | 從記憶體生成封面縮圖（壓縮檔） |
-| `_process_and_save(img, cache_path, max_width, quality)` | **共用管線** — 模式轉換 → 條件縮放 → JPEG 落盤（四條路徑共用，v0.7.6） |
+| `_process_and_save(img, cache_path, max_width, quality, *, optimize=True)` | **共用管線** — JPEG draft → 模式轉換 → 兩段式條件縮放 → 原子 JPEG 落盤（五條路徑共用，v0.7.23 補齊原子寫入與效能調校） |
+| `acquire_cache_lock(cache_path)` | 單鍵鎖（singleflight）context manager，防止同縮圖重複生成且引用歸零自動回收（v0.7.23） |
+| `worker_slot()` | 工作槽 Semaphore context manager，限制同時解碼／縮放的執行緒數（v0.7.23） |
 | `get_page_thumb_cache_path(manga_id, page_index)` | 取得頁面縮圖快取路徑 |
+| `is_page_thumb_fresh(manga_id, page_index, source_mtime)` | 驗證頁面縮圖是否不早於來源 mtime（v0.7.24） |
+| `touch_page_thumb(cache_path)` | 節流更新頁面縮圖 mtime 作為 Windows 相容 LRU 時間戳（每 24h 最多一次，v0.7.24） |
+| `prune_page_thumbs(max_bytes, target_bytes)` | 依高／低水位（200MB → 150MB）單次 `scandir` 執行 LRU 淘汰並清理殘留 `.tmp`（v0.7.24） |
 | `generate_page_thumb(source_path, manga_id, page_index)` | 從檔案生成頁面縮圖 |
 | `generate_page_thumb_from_bytes(data, manga_id, page_index)` | 從記憶體生成頁面縮圖（壓縮檔） |
+| `generate_page_thumb_from_pil(img, manga_id, page_index)` | 直接從 PIL Image 生成頁面縮圖（PDF 略過 PNG 編解碼，v0.7.23） |
 | `clean_orphans(valid_ids)` | 清理孤立快取（封面 + 頁面） |
 | `page_thumb_dir` (property) | 頁面縮圖快取目錄 |
 
@@ -52,14 +61,16 @@
 
 ## 封面／頁面縮圖生成流程
 
-四條產生路徑（封面／頁面 × 檔案／位元組）共用同一條管線（v0.7.6 起）：
+五條產生路徑（封面／頁面 × 檔案／位元組／PIL）共用同一條管線（v0.7.6 起，v0.7.23 強化併發與加速）：
 
 ```
-generate() / generate_from_bytes() / generate_page_thumb() / generate_page_thumb_from_bytes()
-  └── _process_and_save(img, cache_path, max_width, quality)
-        ├── _to_rgb(img)                      # RGBA / P / LA → RGB
-        ├── _resize_to_width(img, max_width)  # 僅在寬度超出時等比例縮小
-        └── img.save(cache_path, "JPEG", quality=..., optimize=True)
+generate() / generate_from_bytes() / generate_page_thumb() /
+generate_page_thumb_from_bytes() / generate_page_thumb_from_pil()
+  └── _process_and_save(img, cache_path, max_width, quality, optimize=...)
+        ├── _apply_jpeg_draft(img, max_width)  # 原寬 ≥ 4× 時以 ≥ 2× 目標寬度 DCT 降採樣
+        ├── _to_rgb(img)                       # RGBA / P / LA → RGB
+        ├── _resize_to_width(img, max_width)   # 寬度超出時 LANCZOS + reducing_gap=2.0 縮放
+        └── img.save(tmp_path, "JPEG", ...) + os.replace(tmp_path, cache_path)  # 原子落盤
 ```
 
 - 縮放規則：`orig_width > max_width` 才等比例縮小；否則**原樣輸出**（不放大、也不塞進方框）
@@ -69,11 +80,14 @@ generate() / generate_from_bytes() / generate_page_thumb() / generate_page_thumb
 
 ---
 
-## 頁面縮圖（v0.4.0-alpha 新增）
+## 頁面縮圖（v0.4.0-alpha 新增，v0.7.24 改為 LRU 持久化）
 
-頁面縮圖為**臨時性**快取，每次應用啟動時自動清除（`_clean_page_thumbs_cache()`）。
+頁面縮圖採**容量上限 LRU 持久化**，重啟後看過的漫畫可直接秒開預覽：
 
-**原因**：使用者可能瀏覽大量漫畫的預覽頁，每部漫畫可能有數十至數百頁，累積的縮圖快取可能達數百 MB。每次啟動清空可確保不浪費硬碟空間。
+- **容量水位**：啟動時由 `_clean_page_thumbs_cache()` 呼叫 `prune_page_thumbs()`，總體積超過 **200 MB**（`PAGE_THUMB_CACHE_MAX_BYTES`）時按 `mtime` 由舊到新淘汰至 **150 MB**（`PAGE_THUMB_CACHE_TARGET_BYTES`），未超過則僅清理異常殘留的 `.tmp` 檔
+- **Windows LRU 策略**：NTFS 預設關閉 `atime`，快取命中時透過 `touch_page_thumb()` 節流更新 `mtime`（間隔 ≥ 24 小時才觸發 `os.utime()`）
+- **新鮮度驗證**：每次請求皆比對來源（壓縮檔／PDF 檔案，或資料夾與該頁圖片兩者較新時間）的 `mtime`，外部修改原檔或增刪頁時自動重算，不顯示過期舊圖
+- **手動清除**：設定頁「清除快取」與「重置」仍會完整清空 `page_thumbs/`
 
 檔案命名格式：`{manga_id}_{page_index}.jpg`
 

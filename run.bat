@@ -1,3 +1,8 @@
 @echo off
 cd /d "%~dp0"
-python run.py
+where pythonw >nul 2>&1
+if %errorlevel%==0 (
+    start "" pythonw run.py %*
+) else (
+    python run.py %*
+)

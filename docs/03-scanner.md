@@ -77,11 +77,14 @@ scanner = MangaScanner(root_folder, thumbnail_manager, cover_manager)
 
 | 方法 | 說明 |
 |------|------|
-| `scan(progress_callback)` | 執行完整掃描，回傳漫畫清單 |
+| `scan(progress_callback)` | 執行完整掃描（Map-Reduce 多執行緒 + 確定順序提交），回傳漫畫清單 |
+| `_run_scan_tasks(...)` | 共用掃描排程（項目 ≥ 3 時以 `ThreadPoolExecutor(max_workers=SCAN_MAX_WORKERS)` 並行執行純 I/O，主執行緒依原順序提交） |
+| `_prepare_folder_item` / `_prepare_archive_item` / `_prepare_pdf_item` | Worker 安全純 I/O 方法（不修改共享狀態） |
+| `_inspect_folder_images(folder)` | 單次 `os.scandir()` 同時完成封面偵測與圖片計數（取代 1 次 scandir + 8 次 glob，v0.7.24） |
 | `_scan_single_folder(folder, valid_ids)` | 掃描單一資料夾（try/except 保護） |
 | `_scan_single_archive(archive, valid_ids)` | 掃描單一壓縮檔（記憶體操作） |
-| `_find_cover(folder)` | 在資料夾中尋找封面圖片（v1.5.4: scandir + early exit） |
-| `_count_images(folder)` | 計算資料夾中圖片數量 |
+| `_find_cover(folder)` | 在資料夾中尋找封面圖片（委派給 `_inspect_folder_images`） |
+| `_count_images(folder)` | 計算資料夾中圖片數量（委派給 `_inspect_folder_images`） |
 | `make_id(relative_path)` | 產生 MD5 漫畫 ID |
 | `decode_id(manga_id)` | 相容性 stub（無法反向解碼） |
 
@@ -177,14 +180,40 @@ PDF_EXTENSIONS = {".pdf"}
 ## 掃描流程
 
 ```
-scan()
+scan() / scan_incremental()
   ├── collect_root_entries()：單次 scandir 收集頂層項目（資料夾 + 壓縮檔 + PDF）
-  ├── for each folder → _scan_single_folder()
-  ├── for each archive → _scan_single_archive()
-  ├── for each pdf → _scan_single_pdf()
-  ├── _flush_auto_tags()：批次寫入自動標籤標記（僅一次）
+  ├── _run_scan_tasks()：Map-Reduce 並行（max_workers=min(4, cpu_count)）
+  │     ├── Worker 執行緒：_prepare_{folder,archive,pdf}_item()（單次 scandir + 縮圖生成）
+  │     └── 主執行緒：依原始順序 _commit_prepared_item()（valid_ids + 自動標籤 + _manga_list）
+  ├── _flush_auto_tags()：各一次批次寫入 tag_definitions.json 與 manga_tags.json
   └── clean_orphans(valid_ids)
 ```
+
+## 掃描進度回報（v0.7.10）
+
+`scan()` 與 `scan_incremental()` 都接受可選的 `progress_callback`：
+
+```python
+progress_callback(current: int, total: int, name: str) -> None
+```
+
+- `current`：**已完成**的項目數
+- `total`：本次掃描的項目總數（`scan_incremental()` 只計算本次新增的項目）
+- `name`：**目前正在掃描**的漫畫名稱（資料夾名、壓縮檔名或 PDF 檔名）
+
+回報時機（以 3 部漫畫為例）：
+
+```
+(0, 3, "")        ← 列舉完成、開始掃描前（讓前端知道總數）
+(0, 3, "A")       ← 開始掃描 A（current 仍是 0）
+(1, 3, "B")       ← A 完成，開始掃描 B
+(2, 3, "C")       ← B 完成，開始掃描 C
+(3, 3, "")        ← 全部完成（100%）
+```
+
+`main.py` 的 `_ScanState.update()` 直接作為回呼，寫入 `current / total / name / phase`，
+再由 `GET /api/status` 的 `scan_progress` 提供給前端。因為回報發生在每個項目**開始前**，
+使用者看到的永遠是「正在處理的那一部」，而不是剛完成的那一部。
 
 ## 掃描清單快取（v0.7.0）
 

@@ -119,6 +119,7 @@ async function openReader(manga, options = {})
 ### 特點
 - 一次顯示一頁，圖片 `object-fit: contain` 適應視窗
 - 黑色背景沉浸體驗
+- **無閃爍翻頁與相鄰預載（v0.7.25）**：透過 `frontend/js/reader-preloader.js`（`window.ReaderPreloader`）進行離屏 `Image` + `decode()` 解碼與請求序號防競態，就緒後才原子替換 `#reader-image`；同時於背景預載 `+1 / +2 / -1 / +3` 頁（LRU 上限 12 張）。搭配 `Loading.showReader()` 的 **180ms 延遲顯示門檻**，本機／預載命中完全不會閃出「載入圖片…」覆蓋層，僅在真正耗時（如 NAS 或重型 PDF）時才平滑顯示。
 
 ### 導覽方式
 
@@ -166,43 +167,54 @@ async function openReader(manga, options = {})
 | `transformOrigin` 控制縮放錨點 | 調整 `scrollLeft`/`scrollTop` 補償 |
 | 拖曳需除以縮放倍率換算 | 直接對應 viewport scroll 位置，無需換算 |
 
-### Wrapper 控制佈局原則
+### Wrapper 控制佈局原則（v0.7.26 升級為 CSS 變數）
 
-```javascript
-const scaledW = Math.round(vp.clientWidth * newZoom);
-wrappers.forEach(w => { w.style.width = `${scaledW}px`; });
-images.forEach(img => {
-    img.style.width = "100%";
-    img.style.maxWidth = "none";
-});
+透過獨立模組 `frontend/js/reader-zoom.js`（`window.ReaderZoom`），於 `#reader-strip` 設定 CSS 變數 `--scroll-zoom-width` 與 `.is-zoomed` / `.is-zoomed-in` 類別，一次以 **O(1)** 控制所有 `.reader-strip-wrapper` 寬度：
+
+```css
+.reader-strip-wrapper {
+    width: var(--scroll-zoom-width, 100%);
+    flex-shrink: 0;
+}
+.reader-strip.is-zoomed-in {
+    align-items: flex-start;
+    width: max-content;
+    min-width: 100%;
+}
 ```
 
-Wrapper 的寬度直接決定佈局尺寸，圖片設為 `width: 100%` 填滿 wrapper。瀏覽器自動計算正確的 `scrollWidth`/`scrollHeight`，overflow 捲動完全原生。
+- 延遲載入的新圖片自動繼承當前 `--scroll-zoom-width`，無須遍歷 DOM 或於 `onload` 重複寫入 inline style
+- `.reader-viewport.scroll-mode` 啟用 `scrollbar-gutter: stable`，避免縮小時因垂直捲軸消失導致寬度跳動
+- 視窗大小改變（`resize`）時以 rAF 節流自動重算 `--scroll-zoom-width` 並維持當前閱讀位置
 
 ### 對齊模式動態切換
-- **> 100%**：`align-items: flex-start` — scrollLeft=0 即圖片左緣，可向右捲動
-- **≤ 100%**：`align-items: center` — 圖片置中，視覺平衡
+- **> 100%**：`.is-zoomed-in` → `align-items: flex-start; width: max-content;` — scrollLeft=0 即圖片左緣，可向右完整捲動
+- **≤ 100%**：`align-items: center; width: 100%;` — 圖片水平置中，視覺平衡
 
-### 縮放錨點策略
-- **≥ 100%**：錨點 = 滑鼠位置 `(mx, my)` — 滑鼠指向式精準縮放
-- **< 100%**：錨點 = viewport 中心 — 以畫面中央為基準縮小，保持平衡
+### 縮放錨點策略（v0.7.26 修正）
+- 垂直方向於**所有倍率變更（包含重設回 100%）**皆按比例維持錨點處的閱讀位置，不再跳回第 1 頁頂端
+- 水平方向正確換算 `≤ 100%`（置中偏移 `(vpWidth - contentWidth) / 2`）與 `> 100%`（靠左對齊）之間的座標轉換，跨過 100% 縮放不再偏離焦點
+- `Ctrl + 滾輪` 自動區分滑鼠離散步進（±15%）與筆電觸控板雙指捏合（連續平滑縮放），並於整個 `#reader` 層攔截 `Ctrl/Cmd + 滾輪` 防止 WebView2 誤縮放整頁
 
 ### 操作方式
 
 | 操作 | 行為 |
 |------|------|
-| 滾輪 | 自然捲動頁面 |
-| Alt+滾輪 | 縮放圖片（30%~500%） |
+| 滾輪 | 自然上下捲動頁面 |
+| 頂部工具列 `−` / `100%` / `+` | 縮小 / 點擊重設為 100% / 放大（30%～500%） |
+| `Ctrl + 滾輪` / `Alt + 滾輪` / 觸控板雙指捏合 | 滑鼠指向式縮放圖片（30%～500%） |
+| `+` / `-` / `0`（含 `Ctrl` 組合與小鍵盤） | 放大 / 縮小 / 重設為 100% |
 | ← / → | 上下捲動 300px |
 | Home / End | 捲到頂 / 捲到底 |
-| 拖曳 | 任意倍率皆可拖曳（grab 游標） |
-| 雙擊圖片 | 重設縮放 |
+| 拖曳 | 任意倍率皆可拖曳平移（放大時可上下左右自由瀏覽） |
+| 雙擊圖片 | 重設縮放回 100%（保留目前閱讀位置） |
 | ESC | 關閉閱讀器 |
 
-### 延遲載入
-- 使用 Intersection Observer（rootMargin: 800px）
-- 前 5 頁立即載入（eager-load）
-- 圖片載入後自動套用當前縮放狀態
+### 延遲載入與無閃爍預讀（v0.7.25 強化）
+- 前 6 頁立即載入（`STRIP_EAGER_COUNT = 6`）
+- `IntersectionObserver` 採動態垂直預載邊界（`Math.max(2800, 3 × viewportHeight) px 0px`），並於每次捲動時由 `ReaderPreloader.preloadStripAround()` 主動預讀目前頁前後（前 6 頁／後 1 頁），確保高解析度或超長頁捲動不卡頓
+- 單頁佔位圖示（`.reader-strip-placeholder`）預設透明，僅在該頁載入超過 `220ms`（`STRIP_PLACEHOLDER_DELAY_MS`）或載入失敗時才淡入顯示，消除快速捲動時的佔位閃爍；圖片就緒後加上 `.loaded` 切換為 `aspect-ratio: auto`，橫向跨頁不留多餘空白
+- 圖片載入後自動套用當前縮放狀態；重建與關閉閱讀器時同步釋放 `stripObserver` 與所有延遲佔位計時器
 
 ### Alt 鍵處理
 - 閱讀器開啟時阻止 Alt 預設行為（防止 Windows 選單列搶焦點）
