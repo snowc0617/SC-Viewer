@@ -88,10 +88,10 @@ pip install -r requirements.txt            # 安裝依賴
 - **前端後端分離但同行程**：FastAPI 在 daemon thread 中運行，pywebview 在主執行緒阻塞。所有通訊走 `localhost:8765` HTTP。
 - **啟動復原掃描**：伺服器啟動時 `lifespan` handler 在背景執行非阻塞掃描恢復（讀 `settings.json` 的 `root_folder`），期間 `/api/status` 回傳 `scan_state: "restoring"`。
 - **頁面縮圖快取採容量上限 LRU 持久化**（v0.7.24）：`_clean_page_thumbs_cache()` 在啟動時呼叫 `thumbnail_mgr.prune_page_thumbs()`（超過 200MB 才淘汰最舊檔案至 150MB），命中前以來源 `mtime` 驗證新鮮度。
-- **前端 JS 為原生模組**（無框架）：10 個 JS 檔案以 IIFE 封裝，`apiCall()` 是統一的 fetch wrapper（FormData 上傳除外），DOM 元素引用快取在 `DOM.*` 物件中。`app.js` 約 3200 行 — 是已知的技術債巨石。**動效（進場/退場）統一由 `js/motion.js` 管理**，`window.Motion` 提供 `exit` / `enter` / `abort` / `syncScrollLock`。
-- **多語言**：`frontend/lang/` 下有 zh-TW、zh-CN、en 三個 JSON 語言包，`data-i18n` 屬性驅動前端翻譯。
+- **前端 JS 為原生模組**（無框架）：17 個 JS 檔案以 IIFE 封裝，`apiCall()` 是統一的 fetch wrapper（FormData 上傳除外），DOM 元素引用快取在 `DOM.*` 物件中。`app.js` 約 3750 行 — 是已知的技術債巨石。**動效（進場/退場）統一由 `js/motion.js` 管理**，`window.Motion` 提供 `exit` / `enter` / `abort` / `syncScrollLock`。
+- **多語言**：`frontend/lang/` 下有 zh-TW、zh-CN、en 三個 JSON 語言包（各 269 個鍵），`data-i18n` 屬性驅動前端翻譯。
 - **視窗是無邊框的**（v0.7.7／v0.7.29 Windows 原生升級）：Windows 端透過 `backend/win32_window.py`（`SetCurrentProcessExplicitAppUserModelID` + 多解析度 `sclogo.ico` `WM_SETICON` + `SetWindowSubclass` 攔截 `WM_NCCALCSIZE`）保留原生視窗樣式並僅隱藏標題列高度，原生支援 Win11 貼齊列（Snap Layouts）、Aero Snap、邊緣縮放與不蓋工作列的原生最大化；前端 `#app-header` 非互動區改走 `WindowControls.start_drag()` 觸發 `WM_NCLBUTTONDOWN(HTCAPTION)`。非 Windows 平台仍以 `frameless=True` 與 `.pywebview-drag-region` 運作。
-- **日誌與終端機**：`backend/logging_setup.py` 將 `_safe_print`、`uvicorn.error` 與未捕獲例外寫入 `user_config/logs/app.log`（UTF-8、2MB × 3 份輪替）；`setup_logging()` 在 `run.py` 與 FastAPI lifespan 各呼叫一次（冪等）。`run.bat`（`pythonw`）與 `build_nuitka.py`（`--windows-console-mode=disable`）已隱藏終端機視窗，無主控台下 `run.py` 透過 `log_config=None` 避開 Uvicorn `isatty()` 崩潰，前端工具列「日誌」按鈕可即時檢視／清除。測試未呼叫 `setup_logging()` 時 `_safe_print` 仍走終端機，避免污染使用者日誌。
+- **日誌與終端機**：`backend/logging_setup.py` 將 `_safe_print`、`uvicorn.error` 與未捕獲例外寫入 `user_config/logs/app.log`（UTF-8、2MB × 3 份輪替）；`setup_logging()` 在 `run.py` 與 FastAPI lifespan 各呼叫一次（冪等）。`run.bat`（`pythonw`）與 `build_nuitka.py`（`--windows-console-mode=disable`）已隱藏終端機視窗，無主控台下 `run.py` 透過 `log_config=None` 避開 Uvicorn `isatty()` 崩潰，前端頂欄「⋯」更多選單中的「日誌」項目可即時檢視／清除。測試未呼叫 `setup_logging()` 時 `_safe_print` 仍走終端機，避免污染使用者日誌。
 - **設定與快取皆為本機檔案**：`user_config/`（JSON 持久化，含 `settings.json`、`bookmarks.json`、`scan_cache.json`、`logs/app.log` 等）、`.thumb_cache/`（JPEG 縮圖快取）。`user_config/` 與 `.thumb_cache/` **整個目錄**皆在 `.gitignore` 中（內含使用者漫畫庫的絕對路徑，不可進版控）。
 
 ## 極易踩中的陷阱
@@ -102,7 +102,7 @@ pip install -r requirements.txt            # 安裝依賴
 4. **壓縮檔（ZIP/CBZ/RAR/CBR）絕不解壓到硬碟** — 所有圖片讀取皆透過 `zipfile.read()` / `rarfile.read()` 在記憶體中完成，用 `io.BytesIO` 傳遞。
 5. **RAR 支援是可選的** — 系統若無 `unrar` 命令列工具，`rarfile` 匯入會失敗，`_RARFILE_AVAILABLE` 設為 `False`，CBR/RAR 檔案直接跳過。不要假設 RAR 一定可用。
 6. **`save()` 一律回傳 boolean，且失敗要回滾** — `settings.py`、`bookmarks.py`、`covers.py` 自 v0.7.6 起不再靜默吞錯；API 端點收到 `False` 要回 500，批次流程記錄後繼續。新增 manager 時比照辦理，不要只 `_safe_print()`。
-7. **縮圖一律走 `ThumbnailManager._process_and_save()`** — 封面／頁面 × 檔案／位元組四條路徑共用同一管線（v0.7.6 修復了 `generate_from_bytes()` 對小圖塞進 400×400 方框的不一致）。新增變體時不要自己寫 resize。
+7. **縮圖一律走 `ThumbnailManager._process_and_save()`** — 封面／頁面 × 檔案／位元組／PIL 五條路徑共用同一管線（v0.7.6 修復了 `generate_from_bytes()` 對小圖塞進 400×400 方框的不一致，v0.7.23 補入原子落盤與 PIL 直通）。新增變體時不要自己寫 resize。
 8. **Windows 無邊框視窗不可用 `FormBorderStyle.None` + JS 拖曳** — v0.7.29 起 Windows 改採 `frameless=False` 搭配 `backend/win32_window.py` 在 `before_show` 攔截 `WM_NCCALCSIZE` 移除原生標題列、停用 `customize.js` 的 `SetWindowPos` 拖曳，改以 `PostMessageW` → `WM_NCLBUTTONDOWN(HTCAPTION)` 拖曳，同時在啟動最前面呼叫 `SetCurrentProcessExplicitAppUserModelID` 並套用多解析度 `logo/sclogo.ico`（否則啟動時工作列會顯示 Python 預設圖示，且拉到頂端無法觸發 Win11 貼齊列）。注意 pywebview 事件回呼參數名稱必須叫 `window` 才會傳入視窗物件。
 
 > 完整陷阱清單與歷史案例見 [`docs/09-pitfalls.md`](docs/09-pitfalls.md)。
@@ -112,7 +112,7 @@ pip install -r requirements.txt            # 安裝依賴
 | 文檔 | 說明 | 適用場景 |
 |------|------|----------|
 | [專案概覽](docs/01-overview.md) | 架構、檔案清單、快速指令 | 初次了解專案 |
-| [後端 API](docs/02-backend-api.md) | 完整 34 個 API 端點說明 | 開發/修改 API |
+| [後端 API](docs/02-backend-api.md) | 完整 36 個 API 端點說明 | 開發/修改 API |
 | [漫畫掃描器](docs/03-scanner.md) | ID 系統、封面偵測、壓縮檔支援 | 修改掃描邏輯 |
 | [縮圖與快取](docs/04-thumbnail.md) | 縮圖生成、快取管理、清理機制 | 修改縮圖行為 |
 | [資料管理器](docs/05-data-managers.md) | CoverManager、BookmarkManager、SettingsManager | 修改持久化邏輯 |
@@ -250,7 +250,7 @@ for item in items:
 
 #### J1. 單一檔案不得超過 500 行
 
-❌ **現有問題**：`app.js` 超過 2380 行，是所有前端邏輯的巨石 (monolith)。
+❌ **現有問題**：`app.js` 約 3750 行，是所有前端邏輯的巨石 (monolith)。
 
 ✅ **必須**：新功能必須拆分為獨立 JS 檔案：
 ```

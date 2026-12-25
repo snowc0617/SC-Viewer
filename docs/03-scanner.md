@@ -309,17 +309,15 @@ manga_info = {
 
 掃描結果的每個漫畫都會攜帶自動提取的標籤，供前端 `TagManager` 使用。
 
-## _find_cover 快速偵測（v1.5.4）
+## `_inspect_folder_images()` 單次 scandir 偵測（v0.7.24）
 
 ```python
-def _find_cover(self, folder: Path) -> Optional[Path]:
-    # 使用 os.scandir() 單次遍歷，非多次 glob
-    # Early exit: 最多掃描 60 個目錄項目、收集 15 張圖片
-    # 收集的圖片以 natsort 排序後傳入 get_cover_filename()
+def _inspect_folder_images(folder: Path) -> tuple[Optional[Path], int]:
+    # 使用 os.scandir() 單次遍歷同時完成「封面偵測」與「圖片總數統計」
+    # 收集所有圖片檔名後交由 get_cover_filename() 依優先規則與 natsort 選出封面
 ```
 
-**優化動機**：原 `Path.glob()` 逐副檔名遍歷在 SMB/NAS 上每個 glob 產生一次 RTT。
-`os.scandir()` 單次遍歷將 RTT 降至 O(1)，大幅減少無封面漫畫的掃描延遲。
+**優化動機**：過去 `_find_cover()` 與 `_count_images()` 分開掃描（1 次 `scandir` + 8 次 `Path.glob()`），在 SMB/NAS 上每部資料夾漫畫需付出 9 次目錄列舉 RTT；v0.7.24 合併為單次 `os.scandir()` 降至 **1 次**，`_find_cover()` 與 `_count_images()` 改為委派此方法。
 
 ## 相關文檔
 

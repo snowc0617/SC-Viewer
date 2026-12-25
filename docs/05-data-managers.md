@@ -29,7 +29,8 @@
 | `save() -> bool` | 寫回 JSON；失敗回傳 `False`（v0.7.6 起不再靜默吞錯） |
 | `has_custom_cover(manga_id)` | 檢查是否有自訂封面 |
 | `get_cover_path(manga_id)` | 取得自訂封面路徑 |
-| `set_cover(manga_id, source_path) -> Path \| None` | 設定自訂封面（複製圖片 + 記錄）；對應表寫入失敗時回滾並回傳 `None` |
+| `set_cover(manga_id, source_path) -> Path \| None` | 設定自訂封面（複製本機圖片 + 記錄）；對應表寫入失敗時回滾並回傳 `None` |
+| `set_cover_bytes(manga_id, image_bytes, ext=".jpg") -> Path \| None` | 從記憶體位元組設定自訂封面（用於壓縮檔／PDF 內頁設封面，v0.7.20）；與 `set_cover()` 共用 `_commit_cover_tmp()` 原子落盤、自動清理不同副檔名舊封面，失敗回滾 |
 | `remove_cover(manga_id) -> bool` | 移除自訂封面（移除記錄 + 刪除圖片）；寫入失敗時保留記錄與圖片 |
 | `reset() -> bool` | 清空所有自訂封面對應表並刪除 `custom_covers/` 內圖片；寫入失敗回滾並保留原圖 |
 
@@ -94,12 +95,13 @@ remove_cover(manga_id)
 ### 預設值
 ```python
 DEFAULT_SETTINGS = {
-    "theme": "dark",
+    "theme": "dark",          # dark / light / sepia / midnight / obsidian / prism
     "root_folder": None,
-    "sort": "name",       # name / date_modified / file_count / random
+    "sort": "name",           # name / date_modified / file_count / random
     "order": "asc",
-    "per_page": 28,       # ⚠ 預設 28，非 20
+    "per_page": 28,           # ⚠ 預設 28，非 20
     "last_page": 1,
+    "lang": _detected_lang,   # zh-TW / zh-CN / en（首次啟動依 OS locale 偵測）
 }
 ```
 
@@ -152,15 +154,24 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 
 | 方法 | 說明 |
 |------|------|
+| `get_all_definitions()` | 取得所有標籤定義（含使用者自訂與自動標籤） |
+| `get_all_user_definitions()` | 僅取得使用者自訂標籤定義（`is_auto: false`） |
+| `ensure_auto_definition(name)` | 確保單一自動標籤定義存在並立即寫盤 |
+| `batch_ensure_auto_definition(name)` | 掃描期間僅於記憶體建立自動標籤定義，結束後統一呼叫 `save_definitions()` 一次寫盤（v0.7.24） |
+| `save_definitions() -> bool` | 持久化 `tag_definitions.json`，寫入失敗時回滾記憶體狀態並回傳 `False`（v0.7.24） |
 | `add_definition(name, color, description)` | 新增標籤定義，回傳新定義 |
 | `update_definition(tag_id, updates)` | 更新標籤定義（名稱/顏色/說明） |
 | `delete_definition(tag_id)` | 刪除標籤定義，同時從所有漫畫映射中移除此標籤 |
 | `export_definitions_data()` | 匯出標籤定義列表（不含漫畫映射） |
 | `import_definitions(data)` | 匯入標籤定義（以名稱比對去重） |
 | `get_manga_tags(manga_id)` | 取得指定漫畫的標籤 ID 列表 |
-| `set_manga_tags(manga_id, tag_ids)` | 設定指定漫畫的標籤 ID 列表 |
+| `get_tags_for_manga_with_names(manga_id)` | 取得指定漫畫的完整標籤物件列表（含名稱、顏色與 `is_auto`） |
+| `set_manga_tags(manga_id, tag_ids)` | 設定指定漫畫的標籤 ID 列表並立即寫盤 |
+| `batch_set_manga_tags(manga_id, tag_ids)` | 掃描期間僅更新記憶體對應，結束後搭配 `save_mappings()` 批次落盤（v0.7.0） |
+| `save_mappings() -> bool` | 持久化 `manga_tags.json`（v0.7.0） |
 | `add_manga_tag(manga_id, tag_id)` | 為漫畫新增單一標籤 |
 | `remove_manga_tag(manga_id, tag_id)` | 從漫畫移除單一標籤 |
+| `get_all_manga_ids_with_tags()` | 取得所有已標記標籤的漫畫 ID 集合 |
 | `reset() -> bool` | 清空所有標籤定義與漫畫標記對應並寫回磁碟；任一寫入失敗回滾並回傳 `False` |
 
 ### 設計要點

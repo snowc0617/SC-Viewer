@@ -53,7 +53,7 @@ main()
   `start_server()` 透過 `configure_uvicorn_logging()` + `log_config=None` 避開 Uvicorn
   預設 formatter 的 `sys.stdout.isatty()` 崩潰，並將 `uvicorn.error` 一併寫入 `app.log`
 - 以 `python run.py` 從命令列執行時仍保留終端機輸出（`_SafeStreamHandler` 會處理 cp950 無法編碼的字元）
-- 前端工具列「日誌」按鈕可檢視／清除，詳見 [前端架構](06-frontend.md)
+- 前端頂欄「⋯」更多選單中的「日誌」項目可檢視／清除，詳見 [前端架構](06-frontend.md)
 
 ## 無邊框視窗、工作列圖示與 Win11 貼齊列（v0.7.7 / v0.7.29）
 
@@ -108,6 +108,8 @@ v0.7.29 起 Windows 改採標準原生框架整合（與 Edge / VS Code / Chrome
 app.mount("/css", ...)     # → frontend/css/
 app.mount("/js", ...)      # → frontend/js/
 app.mount("/logo", ...)    # → logo/
+app.mount("/icon", ...)    # → icon/
+app.mount("/lang", ...)    # → frontend/lang/
 ```
 
 所有前端資源透過 FastAPI StaticFiles 掛載，無需額外 web server。

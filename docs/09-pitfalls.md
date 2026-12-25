@@ -67,9 +67,9 @@ DOM.lightboxChangeCover.addEventListener("click", () => {
 
 ---
 
-## 陷阱 7：縮圖管線必須共用（已於 v0.7.6 修復）
+## 陷阱 7：縮圖管線必須共用（已於 v0.7.6 修復，v0.7.23 擴充）
 
-✅ **現況**：四條縮圖路徑（封面／頁面 × 檔案／位元組）共用 `ThumbnailManager._process_and_save()`。
+✅ **現況**：五條縮圖路徑（封面／頁面 × 檔案／位元組／PIL）共用 `ThumbnailManager._process_and_save()`，並具備原子落盤、JPEG `draft()` 降採樣與 `reducing_gap=2.0`。
 
 ⚠️ **歷史問題**：`generate_from_bytes()` 曾對寬度 ≤ 400px 的圖片使用 `img.thumbnail()`（縮放到 400×400 框內），而 `generate()` 對相同情況完全不處理 —— 同一張 300×900 的細長封面，資料夾版是 300×900、壓縮檔版卻變成 133×400。
 
@@ -114,24 +114,17 @@ def save(self) -> None:
 
 ## 陷阱 10：前端 app.js 巨石檔案
 
-❌ **現有問題**：`app.js` 超過 2380 行，包含所有前端邏輯。任何修改都需在單一檔案中操作，增加合併衝突風險與認知負擔。
+❌ **現有問題**：`app.js` 約 3750 行，包含大量前端核心邏輯。任何修改都需在單一檔案中操作，增加合併衝突風險與認知負擔。
 
-✅ **新功能必須拆分到獨立 JS 檔案**（參見 AGENTS.md 開發規範 J1）。
+✅ **新功能必須拆分到獨立 JS 檔案**（參見 AGENTS.md 開發規範 J1；目前已拆出 16 個獨立模組）。
 
 ---
 
-## 陷阱 11：API 端點中重複漫畫查詢邏輯
+## 陷阱 11：API 端點中重複漫畫查詢邏輯（部分已改善）
 
-❌ **現有問題**（`main.py`）：7 個 API 端點各自重複相同的漫畫查詢與 404 檢查。修改查詢邏輯時需改 7 處。
+⚠️ **現況**（`main.py`）：已抽出共用 `_get_manga_or_404()`，但仍有 4 處端點保留行內 `next((m for m in _manga_list ...))` 查詢。修改查詢邏輯時仍需留意同步。
 
-```python
-# 在 7 個端點中皆出現
-manga = next((m for m in _manga_list if m["id"] == manga_id), None)
-if not manga:
-    raise HTTPException(status_code=404, detail="找不到指定的漫畫")
-```
-
-✅ **應抽取為共用輔助函式**（參見 AGENTS.md 開發規範 P1）。
+✅ **新增或修改端點時一律呼叫 `_get_manga_or_404()`**（參見 AGENTS.md 開發規範 P1）。
 
 ---
 
@@ -166,16 +159,11 @@ if not manga:
 ### Observer 記憶體管理（參見 AGENTS.md 開發規範 J3）
 - 所有 Observer/EventSource/計時器必須在清理時釋放
 
-## 陷阱 12：loadCacheStats() 未使用 apiCall
+## 陷阱 12：loadCacheStats() 未使用 apiCall（已於 v0.7.28 修復）
 
-❌ **現有問題**（`app.js`）：`loadCacheStats()` 直接使用 `fetch()` 而非 `apiCall()`，沒有統一錯誤處理和 Toast 通知。
+✅ **現況**：`loadCacheStats()` 已改用 `DOM.cacheStatsText` 快取參考與 `apiCall("/cache/stats")`，具備統一錯誤處理。
 
-```javascript
-// app.js:1037 — 應使用 apiCall
-const response = await fetch(`${API_BASE}/cache/stats`);
-```
-
-✅ **應統一使用 `apiCall()` 或使用 `DOM.cacheStatsText` 緩存參考**（參見 AGENTS.md 開發規範 J2, J4）。
+⚠️ **歷史教訓**：非 `FormData` 上傳的 API 請求切勿使用裸 `fetch()`，避免遺漏統一錯誤處理與 Toast 提示（參見 AGENTS.md J2、J4）。
 
 ---
 
@@ -193,26 +181,19 @@ if not any(t.get("id") == tid and t.get("is_auto")
 
 ---
 
-## 陷阱 14：main.py 重複匯入 shutil
+## 陷阱 14：main.py 重複匯入 shutil（已修復）
 
-❌ **現有問題**（`main.py`）：`import shutil` 在檔案頂部（第 11 行）和 `_clean_page_thumbs_cache()` 內部（第 130 行）重複匯入。
+✅ **現況**：函式內重複的 `import shutil` 已移除，`backend/main.py` 僅於檔案頂部匯入一次。
 
-```python
-# main.py:11
-import shutil
-# main.py:130 — 重複匯入
-import shutil
-```
-
-✅ **應刪除函式內的 `import shutil`**。Python 匯入是冪等的，但多餘的重複匯入違反 P6 規範（import 應集中在檔案頂部）。
+⚠️ **教訓**：所有模組匯入應集中在檔案頂部（參見 AGENTS.md P6），不要在函式內重複匯入標準庫。
 
 ---
 
-## 陷阱 15：MEMORY.md 指向不存在的檔案
+## 陷阱 15：無效懸空檔案引用（已修復）
 
-❌ **現有問題**（`MEMORY.md`）：僅包含一行 `cp950-encoding-fix.md`，但該檔案在倉庫中不存在。
+✅ **現況**：舊版無效的 `MEMORY.md` 已從倉庫移除。
 
-✅ **應刪除或更新 `MEMORY.md`**，確保其內容有效。
+⚠️ **教訓**：文檔中新增跨檔案引用時須確認目標檔案存在，移除檔案時一併清理對應連結。
 
 ---
 

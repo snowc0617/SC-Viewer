@@ -8,7 +8,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.14-alpha（含隱藏終端機與無主控台日誌、關閉動效、日誌檢視、掃描進度條、自繪標題列、PDF 閱讀、隨機排序、下一話推薦、掃描清單快取）
+- **當前版本**：v0.7.29-alpha（含 Windows 11 原生無邊框／貼齊列／工作列圖示、瀏覽器全流程 QA 修復、三語趣味歡迎詞、長條縮放控制組與雙模式預載、P0/P1 掃描與縮圖效能優化、稜鏡／黑曜石雙玻璃主題、內頁挑封面、頂部多維篩選面板、統一雙欄詳情頁與本地資料重置）
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 - **專案 Logo**：`logo/sclogo.png`（掛載到 `/logo/sclogo.png`）、`logo/sclogo.ico`（exe 與視窗圖示）
@@ -28,10 +28,18 @@
 │  │  - js/next-episode.js (下一話)    │  │
 │  │  - js/titlebar.js (自繪標題列)    │  │
 │  │  - js/tags.js (標籤系統)          │  │
+│  │  - js/filter-panel.js (篩選面板)  │  │
+│  │  - js/card-badges.js (標題徽章)   │  │
+│  │  - js/ui-shell.js (外殼選單/密度) │  │
+│  │  - js/cover-picker.js (內頁挑封面)│  │
+│  │  - js/reader-preloader.js (預載)  │  │
+│  │  - js/reader-zoom.js (縮放控制)   │  │
 │  │  - js/loading.js (載入指示)       │  │
 │  │  - js/scan-progress.js (掃描進度) │  │
 │  │  - js/logs.js (日誌檢視)          │  │
+│  │  - js/app-reset.js (本地重置)     │  │
 │  │  - js/context-menu.js (右鍵選單)  │  │
+│  │  - js/motion.js (進場/退場動效)   │  │
 │  └──────────┬────────────────────────┘  │
 │             │ HTTP (localhost:8765)     │
 │  ┌──────────▼────────────────────────┐  │
@@ -39,6 +47,7 @@
 │  │  - main.py (API 路由)             │  │
 │  │  - scanner.py (掃描)              │  │
 │  │  - scan_cache.py (掃描快取)       │  │
+│  │  - page_cache.py (頁面清單快取)   │  │
 │  │  - thumbnail.py (Pillow 縮圖)     │  │
 │  │  - covers.py (自訂封面)           │  │
 │  │  - bookmarks.py (書籤)            │  │
@@ -47,6 +56,7 @@
 │  │  - next_episode.py (下一話)       │  │
 │  │  - pdf.py (PDF 渲染)              │  │
 │  │  - logging_setup.py (日誌)        │  │
+│  │  - win32_window.py (Win 原生視窗) │  │
 │  │  - paths.py (路徑)                │  │
 │  │  - utils.py (safe_print)          │  │
 │  └───────────────────────────────────┘  │
@@ -57,46 +67,55 @@
 
 | 檔案 | 角色 | 重要細節 |
 |------|------|----------|
-| `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗（v0.7.7 起為 frameless + js_api `WindowControls`）；掛載 `/logo`、`/icon` 靜態資源 |
+| `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗（Windows 端結合 `win32_window.py` 實作原生無邊框、工作列圖示與 Win11 貼齊列；非 Windows 沿用 frameless）；掛載 `/css`、`/js`、`/logo`、`/icon`、`/lang` 靜態資源 |
 | `run.bat` | Windows 啟動檔 | 雙擊以 `pythonw run.py` 無終端機啟動（找不到 `pythonw` 時退回 `python`） |
 | `build_nuitka.py` | 打包腳本 | Nuitka standalone 編譯；隱藏主控台視窗（`--windows-console-mode=disable`）、清理執行期個人資料、可選依賴條件式納入、exe 圖示 |
-| `backend/main.py` | API 路由 | 34 個 API 端點（含 manga/pages、manga/page、next-episode、cache/clear、cache/stats、logs），lifespan 三階段恢復（快取 → 增量 → 完整） |
-| `backend/scanner.py` | 漫畫掃描 | MD5 ID、_safe_print、CoverManager 整合；v1.2 壓縮檔掃描；v1.5 自動標籤提取與定義建立 |
-| `backend/thumbnail.py` | 縮圖生成 | 400px 封面縮圖、200px 頁面縮圖、LANCZOS；v1.2 generate_from_bytes()；v1.4 generate_page_thumb() |
-| `backend/tags.py` | 標籤管理 | TagManager 雙檔案架構、is_auto 自動標籤支援、CRUD + 匯出匯入（v1.5） |
-| `backend/covers.py` | 自訂封面 | JSON 持久化、shutil.copy2 複製圖片 |
+| `backend/main.py` | API 路由 | 36 個 API 端點（含 `cover-from-page`、`app/reset`、`manga/pages`、`next-episode`、`cache/*`、`logs`），lifespan 三階段恢復（快取 → 增量 → 完整），媒體／縮圖端點多核並行 |
+| `backend/scanner.py` | 漫畫掃描 | MD5 ID、`_safe_print`、單次 `os.scandir()` + Map-Reduce 多執行緒掃描、壓縮檔與 PDF 支援、自動標籤批次寫入 |
+| `backend/page_cache.py` | 頁面清單快取 | 執行緒安全 LRU 快取（資料夾／壓縮檔／PDF 頁面清單），以 `(st_mtime_ns, st_size)` 指紋自動失效（v0.7.23） |
+| `backend/thumbnail.py` | 縮圖生成 | 400px 封面縮圖、200px 頁面縮圖、LANCZOS + `reducing_gap=2.0`、JPEG `draft()`、原子寫入、單鍵鎖／併發節流與 200MB→150MB 頁面縮圖 LRU 淘汰 |
+| `backend/tags.py` | 標籤管理 | TagManager 雙檔案架構、`is_auto` 自動標籤支援、批次建立／寫入、CRUD + 匯出匯入 |
+| `backend/covers.py` | 自訂封面 | JSON 持久化、檔案複製與記憶體位元組寫入（`set_cover` / `set_cover_bytes`），失敗回滾 |
 | `backend/bookmarks.py` | 書籤管理 | JSON 持久化、set 資料結構 O(1) 查詢 |
-| `backend/settings.py` | 設定管理 | 預設 per_page=28、合併式載入 |
+| `backend/settings.py` | 設定管理 | 預設 `per_page=28`、OS 語系偵測、合併式載入 |
 | `backend/next_episode.py` | 下一話推薦 | 標題解析/精確匹配/模糊降級/評分，純邏輯模組（v0.6.1） |
 | `backend/scan_cache.py` | 掃描清單快取 | 漫畫中繼資料 + 頂層名稱持久化，啟動/換庫快速恢復與增量掃描（v0.7.0） |
-| `backend/pdf.py` | PDF 渲染 | pypdfium2 可選依賴，頁數取得與頁面 PNG 渲染（記憶體內，不落地，v0.5.5） |
+| `backend/pdf.py` | PDF 渲染 | pypdfium2 可選依賴，`_PDF_LOCK` 執行緒安全保護、頁數取得、頁面 PNG 與直通 PIL 縮圖渲染（記憶體內，不落地） |
 | `backend/logging_setup.py` | 應用程式日誌 | UTF-8 輪替檔案日誌（2MB×3）、安全終端機輸出、尾端讀取與清除（v0.7.11） |
+| `backend/win32_window.py` | Windows 原生視窗 | `AppUserModelID`、多解析度 `WM_SETICON`、`WM_NCCALCSIZE` Subclass 與 `HTCAPTION` 原生拖曳／Win11 貼齊列整合（v0.7.29） |
 | `backend/paths.py` | 路徑解析 | `get_base_dir()`：開發取原始碼根、Nuitka 編譯後取 exe 同層目錄 |
-| `backend/utils.py` | 共用工具 | safe_print()（日誌就緒後寫入 app.log，未就緒時安全列印） |
-| `frontend/index.html` | 主頁面 | 自繪標題列、搜尋框、網格容器、燈箱、封面模態框、設定模態框、日誌模態框、預覽頁、閱讀器、分頁器 |
-| `frontend/css/style.css` | 樣式 | 6 主題（CSS 變數 + `--icon-color`）、SVG 圖標系統、標籤徽章樣式、無封面卡片樣式、設定/日誌模態框樣式、閱讀器樣式、RWD |
-| `frontend/js/app.js` | 前端邏輯 | 全功能：掃描、搜尋、排序、分頁、書籤、燈箱、封面新增、設定管理、預覽頁、閱讀器、語言切換 |
-| `frontend/js/i18n.js` | 國際化 | 語言載入、DOM 翻譯、參數替換（v0.5.4-alpha） |
-| `frontend/js/tags.js` | 標籤前端 | 標籤徽章渲染、標籤選擇器下拉選單、標籤過濾（v1.5） |
-| `frontend/js/loading.js` | 載入模組 | 區域性載入覆蓋層、背景恢復輪詢（v1.5.2） |
-| `frontend/js/scan-progress.js` | 掃描進度條 | 輪詢 `/api/status` 顯示目前漫畫與完成比例（IIFE + 依賴注入，v0.7.10） |
-| `frontend/js/logs.js` | 日誌檢視 | 工具列「日誌」按鈕、日誌 modal、自動更新/重新整理/清除（IIFE + 依賴注入，v0.7.11） |
+| `backend/utils.py` | 共用工具 | `safe_print()`（日誌就緒後寫入 app.log，未就緒時安全列印） |
+| `frontend/index.html` | 主頁面 | 單層融合頂欄、頂部篩選面板、封面牆、統一雙欄詳情頁、純大圖燈箱、封面對話框、設定/日誌/改名/刪除/清快取/重置模態框、閱讀器、浮動分頁膠囊 |
+| `frontend/css/style.css` | 樣式 | 6 主題（深色／淺色／復古／午夜藍／黑曜石／稜鏡）、SVG 圖標系統、篩選面板、標題徽章、詳情頁、閱讀器與 RWD |
+| `frontend/js/app.js` | 前端邏輯 | 主程式：掃描、搜尋、排序、分頁、書籤、詳情頁、燈箱、設定管理、閱讀器、語言切換 |
+| `frontend/js/i18n.js` | 國際化 | 語言載入、DOM 翻譯、參數替換與陣列隨機多句支援（v0.7.27） |
+| `frontend/js/tags.js` | 標籤前端 | 詳情頁標籤徽章渲染、標籤選擇器下拉選單與設定頁標籤 CRUD |
+| `frontend/js/filter-panel.js` | 篩選面板 | 頂部全寬可折疊多維篩選面板與已啟用篩選條件列（v0.7.15） |
+| `frontend/js/card-badges.js` | 標題徽章 | 漫畫標題特殊標示偵測與單行 `+N` 摺疊徽章渲染（v0.7.17） |
+| `frontend/js/ui-shell.js` | 外殼互動 | 頂欄／排序／詳情彈出選單管理、三檔封面密度切換與主題色塊同步（v0.7.19） |
+| `frontend/js/cover-picker.js` | 內頁挑封面 | 封面對話框內載入漫畫內頁縮圖網格（5×3 分頁）供直接選設封面（v0.7.20） |
+| `frontend/js/reader-preloader.js` | 閱讀器預載 | 翻頁離屏解碼＋LRU 相鄰預載、長條大邊界前瞻預讀與 220ms 延遲佔位（v0.7.25） |
+| `frontend/js/reader-zoom.js` | 閱讀器縮放 | O(1) CSS 變數長條縮放、精準錨點換算、觸控板雙指捏合與頂部縮放控制組（v0.7.26） |
+| `frontend/js/loading.js` | 載入模組 | 區域性載入覆蓋層（180ms 延遲顯示防閃爍）與啟動恢復指示 |
+| `frontend/js/scan-progress.js` | 掃描進度條 | 串列 `setTimeout` 輪詢 `/api/status` 顯示目前漫畫與進度、掛載書架抽出 SVG 動畫 |
+| `frontend/js/logs.js` | 日誌檢視 | 頂欄「⋯」選單內的「日誌」項目、日誌 modal、自動更新/重新整理/清除（v0.7.11） |
+| `frontend/js/app-reset.js` | 本地重置 | 一鍵清除所有本地暫存與個人化資料的二次確認流程（v0.7.16） |
 | `frontend/js/context-menu.js` | 右鍵選單 | 漫畫卡片右鍵操作選單（修改標題/更換封面/刪除） |
-| `frontend/js/next-episode.js` | 下一話按鈕 | 燈箱「下一話」按鈕模組（IIFE + 依賴注入，v0.6.1） |
-| `frontend/js/titlebar.js` | 自繪標題列 | 無邊框視窗的拖曳區與最小化／最大化／關閉，經 `window.pywebview.api` 呼叫 `WindowControls`（IIFE，v0.7.7） |
-| `frontend/js/motion.js` | 動效模組 | 全站 overlay 的進場／退場生命週期、背景捲動鎖同步、`prefers-reduced-motion`（IIFE，v0.7.13） |
-| `tests/` | 單元測試 | pytest，92 個測試（`test_next_episode` 43、`test_managers_save` 12、`test_scan_cache` 10、`test_thumbnail_consistency` 8、`test_logging` 7、`test_scanner_incremental` 5、`test_scan_progress` 4、`test_restore_paths` 3） |
-| `frontend/lang/zh-TW.json` | 繁體中文語言包 | 206 個 key |
-| `frontend/lang/zh-CN.json` | 簡體中文語言包 | 206 個 key |
-| `frontend/lang/en.json` | 英文語言包 | 206 個 key |
-| `user_config/settings.json` | 應用設定 | 主題、語言、排序等偏好（v0.5.4-alpha 整合至 user_config/） |
+| `frontend/js/next-episode.js` | 下一話推薦 | 詳情頁下一話推薦卡片（`#preview-next-episode`）與閱讀器底部橫幅 |
+| `frontend/js/titlebar.js` | 自繪標題列 | 融合頂欄原生拖曳（3px 門檻）、非最大化頂緣縮放與最小化／最大化／關閉三鍵同步（v0.7.7 / v0.7.29） |
+| `frontend/js/motion.js` | 動效模組 | 全站 overlay 的進場／退場生命週期、背景捲動鎖同步、`prefers-reduced-motion`（v0.7.13） |
+| `tests/` | 單元測試 | pytest，127 個測試（14 個測試檔：`test_next_episode` 43、`test_managers_save` 12、`test_scan_cache` 10、`test_win32_window` 8、`test_preview_perf_p0` 8、`test_thumbnail_consistency` 8、`test_app_reset` 7、`test_logging` 7、`test_perf_p1` 6、`test_scanner_incremental` 5、`test_manga_filters` 4、`test_scan_progress` 4、`test_restore_paths` 3、`test_cover_from_page` 2） |
+| `frontend/lang/zh-TW.json` | 繁體中文語言包 | 269 個 key |
+| `frontend/lang/zh-CN.json` | 簡體中文語言包 | 269 個 key |
+| `frontend/lang/en.json` | 英文語言包 | 269 個 key |
+| `user_config/settings.json` | 應用設定 | 主題、語言、排序等偏好（v0.5.4-alpha 整合至 `user_config/`） |
 | `user_config/tag_definitions.json` | 標籤定義 | 可匯出/匯入 |
 | `user_config/manga_tags.json` | 漫畫標籤對應 | 漫畫 ID → 標籤 ID 對應表 |
 | `user_config/scan_cache.json` | 掃描清單快取 | 漫畫中繼資料 + 頂層名稱，供啟動快速恢復（v0.7.0；執行期資料，不進版控） |
-| `user_config/logs/app.log` | 應用程式日誌 | UTF-8、2MB × 3 份輪替；由「日誌」按鈕檢視／清除（v0.7.11；執行期資料，不進版控） |
-| `logo/sclogo.png` | 應用程式 Logo | Header 標題與瀏覽器 favicon |
-| `logo/sclogo.ico` | 視窗與 exe 圖示 | 標題欄、工作欄與執行檔圖示（v0.7.4） |
-| `icon/*.svg` | SVG 圖標 | 31 款，含 `languages.svg` 語言圖標 |
+| `user_config/logs/app.log` | 應用程式日誌 | UTF-8、2MB × 3 份輪替；由「⋯」更多選單「日誌」檢視／清除（v0.7.11；執行期資料，不進版控） |
+| `logo/sclogo.png` | 應用程式 Logo | 頂欄品牌圖示與瀏覽器 favicon |
+| `logo/sclogo.ico` | 視窗與 exe 圖示 | 16～256px 多解析度 `.ico`，供標題欄、工作列與執行檔圖示使用（v0.7.29 重製） |
+| `icon/*.svg` | SVG 圖標 | 30 款 Lucide 圖標 |
 
 ## 快速指令
 
@@ -116,7 +135,7 @@ pip install -r requirements.txt
 
 ## 相關文檔
 
-- [後端 API](02-backend-api.md) — 完整的 34 個 REST API 端點說明
+- [後端 API](02-backend-api.md) — 完整的 36 個 REST API 端點說明
 - [漫畫掃描器](03-scanner.md) — ID 系統、封面偵測、壓縮檔支援
 - [縮圖與快取](04-thumbnail.md) — 縮圖生成、快取策略
 - [資料管理器](05-data-managers.md) — CoverManager、BookmarkManager、SettingsManager
