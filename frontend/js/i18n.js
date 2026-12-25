@@ -1,7 +1,7 @@
 (function () {
     "use strict";
 
-    var LANG_ASSET_VERSION = "1.1";
+    var LANG_ASSET_VERSION = "1.2";
     var _translations = {};
     var _currentLang = "zh-TW";
     var _supported = { "zh-TW": true, "zh-CN": true, "en": true };
@@ -64,6 +64,17 @@
 
     function applyToDOM() {
         if (typeof document === "undefined") return;
+
+        if (document.documentElement) {
+            document.documentElement.lang = _currentLang;
+        }
+        var appTitle = t("app.title");
+        var appSubtitle = t("app.subtitle");
+        if (appTitle && appSubtitle) {
+            document.title = appTitle + " - " + appSubtitle;
+        } else if (appTitle) {
+            document.title = appTitle;
+        }
 
         var els = document.querySelectorAll("[data-i18n]");
         for (var i = 0; i < els.length; i++) {

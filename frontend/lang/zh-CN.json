@@ -155,6 +155,7 @@
   "grid.no_match": "找不到符合的漫画",
   "grid.no_manga": "没有漫画",
   "grid.no_name_match": "没有名称包含「{q}」的漫画，请尝试其他关键字",
+  "grid.no_filter_match": "没有符合当前筛选条件的漫画，请调整或清除筛选条件",
   "grid.select_folder_hint": "请选择包含漫画子文件夹的目录",
   "card.click_add_cover": "点击新增封面",
   "lightbox.open_archive": "打开压缩文件",

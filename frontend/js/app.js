@@ -541,6 +541,20 @@ function stopRestorePolling() {
 // ==================================================================
 
 /**
+ * 目前是否啟用了任何搜尋或篩選條件（搜尋、書籤、標籤、格式、無封面）
+ * @returns {boolean}
+ */
+function hasActiveFilters() {
+    return Boolean(
+        state.searchQuery ||
+        state.bookmarkFilter ||
+        (state.tagFilter && state.tagFilter.length > 0) ||
+        state.fileType ||
+        state.noCoverOnly
+    );
+}
+
+/**
  * 渲染漫畫封面網格
  * 使用 DocumentFragment 批次插入 DOM，避免多次回流 (reflow)
  */
@@ -549,18 +563,21 @@ function renderGrid() {
     const fragment = document.createDocumentFragment();
 
     if (state.mangaItems.length === 0) {
-        // 無漫畫時的提示
+        // 無漫畫時的提示：區分「搜尋／篩選無結果」與「尚未選擇目錄／目錄為空」
+        const filtering = hasActiveFilters();
         DOM.mangaGrid.style.display = "none";
         if (DOM.viewBar) DOM.viewBar.style.display = "none";
         DOM.emptyState.style.display = "flex";
         DOM.emptyState.querySelector("h2").textContent =
-            state.searchQuery ? _tt("grid.no_match", null, "找不到符合的漫畫") : _tt("grid.no_manga", null, "沒有漫畫");
+            filtering ? _tt("grid.no_match", null, "找不到符合的漫畫") : _tt("grid.no_manga", null, "沒有漫畫");
         DOM.emptyState.querySelector("p").textContent =
             state.searchQuery
                 ? _tt("grid.no_name_match", {q: state.searchQuery}, "沒有名稱包含「" + state.searchQuery + "」的漫畫，請嘗試其他關鍵字")
-                : _tt("grid.select_folder_hint", null, "請選擇包含漫畫子資料夾的目錄");
+                : filtering
+                    ? _tt("grid.no_filter_match", null, "沒有符合目前篩選條件的漫畫，請調整或清除篩選條件")
+                    : _tt("grid.select_folder_hint", null, "請選擇包含漫畫子資料夾的目錄");
         DOM.btnSelectFolderEmpty.style.display =
-            state.searchQuery ? "none" : "inline-flex";
+            filtering ? "none" : "inline-flex";
         DOM.appFooter.style.display = "none";
         return;
     }
@@ -850,11 +867,16 @@ async function goToPage(page) {
  */
 function handlePageInputCommit() {
     const val = parseInt(DOM.pageCurrent.value, 10);
-    if (Number.isNaN(val) || val < 1) {
+    if (Number.isNaN(val)) {
         DOM.pageCurrent.value = state.page;
         return;
     }
-    goToPage(val);
+    const clamped = Math.max(1, Math.min(val, state.totalPages));
+    if (clamped !== state.page) {
+        goToPage(clamped);
+    } else {
+        DOM.pageCurrent.value = state.page;
+    }
 }
 
 // ==================================================================
@@ -934,6 +956,7 @@ function handleSearchInput() {
 
 /** 清除搜尋內容 */
 function clearSearch(silent = false) {
+    const isSilent = silent === true;
     DOM.searchInput.value = "";
     DOM.searchClear.classList.remove("visible");
     state.searchQuery = "";
@@ -943,7 +966,7 @@ function clearSearch(silent = false) {
         clearTimeout(state.searchTimer);
     }
     if (window.FilterPanel) FilterPanel.syncExternalState();
-    if (!silent) {
+    if (!isSilent) {
         loadManga();
     }
 }
@@ -1332,13 +1355,12 @@ function updatePerPage() {
  * 載入快取統計資訊
  */
 async function loadCacheStats() {
-    const statsEl = document.getElementById("cache-stats-text");
+    const statsEl = DOM.cacheStatsText;
     if (!statsEl) return;
 
     try {
-        const response = await fetch(`${API_BASE}/cache/stats`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const stats = await response.json();
+        const stats = await apiCall("/cache/stats");
+        if (!stats) throw new Error("empty stats");
         statsEl.textContent = _tt("settings.cache_stats_detail", {count: stats.file_count, size: stats.total_size}, stats.file_count + " 個檔案，共 " + stats.total_size);
     } catch {
         statsEl.textContent = _tt("settings.cache_stats_unavailable", null, "無法取得統計");
@@ -1617,6 +1639,10 @@ function handleCoverApplySuccess(manga, result) {
     syncTarget(manga);
     const inList = state.mangaItems.find((item) => item.id === manga.id);
     if (inList && inList !== manga) syncTarget(inList);
+    if (state.previewManga && state.previewManga.id === manga.id) {
+        if (state.previewManga !== manga) syncTarget(state.previewManga);
+        DOM.previewCover.src = `${API_BASE}/thumbnail/${encodeURIComponent(manga.id)}?v=${rev}`;
+    }
 
     DOM.coverUploadStatus.style.display = "block";
     DOM.coverUploadStatus.textContent = _tt("modal.cover_success", null, "✅ 封面設定成功！");
@@ -1736,13 +1762,14 @@ async function handleRenameSubmit() {
         return;
     }
 
+    const oldId = state.renameManga.id;
     DOM.renameConfirmBtn.disabled = true;
     DOM.renameStatus.style.display = "block";
     DOM.renameStatus.textContent = _tt("modal.renaming", null, "⏳ 正在重新命名…");
     DOM.renameStatus.className = "cover-upload-status loading";
 
     try {
-        var data = await apiCall("/manga/" + encodeURIComponent(state.renameManga.id) + "/rename", {
+        var data = await apiCall("/manga/" + encodeURIComponent(oldId) + "/rename", {
             method: "PUT",
             body: JSON.stringify({ new_name: newName }),
         });
@@ -1751,6 +1778,10 @@ async function handleRenameSubmit() {
             showToast(_tt("toast.rename_done", {name: newName}, "✅ 已重新命名為「" + newName + "」"), "success");
             await loadManga(1);
             if (window.Tags) window.Tags.refreshAfterFolderScan();
+            // 若詳情頁仍開啟且為同一部漫畫，原地刷新為改名後的新資料
+            if (state.previewManga && state.previewManga.id === oldId && data.manga) {
+                openMangaPreview(data.manga);
+            }
         }
     } catch (err) {
         DOM.renameStatus.textContent = _tt("toast.rename_failed", {msg: (err.message || "未知錯誤")}, "❌ 重新命名失敗：" + (err.message || "未知錯誤"));
@@ -1796,6 +1827,9 @@ async function handleDeleteConfirm() {
         });
         if (data && data.ok) {
             closeDeleteModal();
+            if (state.previewManga && state.previewManga.id === id) {
+                closeMangaPreview();
+            }
             showToast(_tt("toast.delete_done", {name: name}, "🗑 已刪除「" + name + "」"), "success");
             await loadManga(1);
             if (window.Tags) window.Tags.refreshAfterFolderScan();
@@ -2068,7 +2102,7 @@ function readerNavigate(direction) {
  */
 function handleReaderPageCommit() {
     const val = parseInt(DOM.readerPageInput.value, 10);
-    if (Number.isNaN(val) || val < 1) {
+    if (Number.isNaN(val)) {
         DOM.readerPageInput.value = state.readerPageIndex + 1;
         return;
     }
@@ -2284,10 +2318,18 @@ function buildScrollStrip() {
  * @returns {number} 頁面索引（0-based）
  */
 function getScrollCurrentPageIndex() {
-    const wrappers = DOM.readerViewport.querySelectorAll(".reader-strip-wrapper[data-page-index]");
+    const vp = DOM.readerViewport;
+    const wrappers = vp.querySelectorAll(".reader-strip-wrapper[data-page-index]");
     if (wrappers.length === 0) return 0;
+
+    // 捲到底部時（例如最後一頁高度小於視窗高度或縮小檢視）直接視為最後一頁
+    const maxScrollTop = vp.scrollHeight - vp.clientHeight;
+    if (maxScrollTop > 0 && vp.scrollTop >= maxScrollTop - SCROLL_END_TOLERANCE_PX) {
+        return wrappers.length - 1;
+    }
+
     // +1px 容差：頁面頂部恰好與捲動位置壓線時視為進入該頁
-    const scrollTop = DOM.readerViewport.scrollTop + 1;
+    const scrollTop = vp.scrollTop + 1;
     let idx = 0;
     for (let i = 0; i < wrappers.length; i++) {
         if (wrappers[i].offsetTop <= scrollTop) {
@@ -2588,6 +2630,21 @@ function isClickInNavZone(e) {
 
 /** 重新掃描目前漫畫目錄 */
 async function rescanFolder() {
+    const prevShowGrid = DOM.mangaGrid.style.display !== "none" && state.mangaItems.length > 0;
+    const restorePreviousView = () => {
+        if (prevShowGrid) {
+            if (DOM.viewBar) DOM.viewBar.style.display = "flex";
+            DOM.mangaGrid.style.display = "grid";
+            DOM.appFooter.style.display = "flex";
+            DOM.emptyState.style.display = "none";
+        } else {
+            if (DOM.viewBar) DOM.viewBar.style.display = "none";
+            DOM.mangaGrid.style.display = "none";
+            DOM.appFooter.style.display = "none";
+            DOM.emptyState.style.display = "flex";
+        }
+    };
+
     stopRestorePolling();
     if (window.ScanProgress) {
         ScanProgress.start("loading-indicator");
@@ -2608,9 +2665,12 @@ async function rescanFolder() {
             await loadManga(1);
             showToast(_tt("toast.rescan_complete", {count: state.total}, "🔄 掃描完成，共 " + state.total + " 部漫畫"), "success");
             if (window.Tags) window.Tags.refreshAfterFolderScan();
+        } else {
+            restorePreviousView();
         }
     } catch {
-        // apiCall 已顯示錯誤提示
+        // apiCall 已顯示錯誤提示，還原先前畫面避免整頁變空白
+        restorePreviousView();
     } finally {
         DOM.loadingIndicator.style.display = "none";
         if (window.ScanProgress) {
@@ -2885,7 +2945,7 @@ function updateHeaderCount() {
     let text;
     if (state.total > 0) {
         text = _tt("header.manga_count", {count: state.total}, "共 " + state.total + " 部漫畫");
-    } else if (state.total === 0 && state.searchQuery) {
+    } else if (state.total === 0 && hasActiveFilters()) {
         text = _tt("header.no_results", null, "無搜尋結果");
     } else {
         text = _tt("header.no_folder", null, "尚未選擇目錄");
@@ -2961,7 +3021,7 @@ function bindEvents() {
 
     // --- 搜尋 ---
     DOM.searchInput.addEventListener("input", handleSearchInput);
-    DOM.searchClear.addEventListener("click", clearSearch);
+    DOM.searchClear.addEventListener("click", () => clearSearch());
     // ESC 鍵清除搜尋
     DOM.searchInput.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
@@ -3229,25 +3289,22 @@ function bindEvents() {
     if (DOM.previewChangeCover) {
         DOM.previewChangeCover.addEventListener("click", () => {
             if (!state.previewManga) return;
-            const manga = state.previewManga;
-            closeMangaPreview();
-            setTimeout(() => openCoverUploadModal(manga), MODAL_SWITCH_DELAY_MS);
+            if (window.UiShell) UiShell.closeAllMenus();
+            openCoverUploadModal(state.previewManga);
         });
     }
     if (DOM.previewRename) {
         DOM.previewRename.addEventListener("click", () => {
             if (!state.previewManga) return;
-            const manga = state.previewManga;
-            closeMangaPreview();
-            setTimeout(() => openRenameModal(manga), MODAL_SWITCH_DELAY_MS);
+            if (window.UiShell) UiShell.closeAllMenus();
+            openRenameModal(state.previewManga);
         });
     }
     if (DOM.previewDelete) {
         DOM.previewDelete.addEventListener("click", () => {
             if (!state.previewManga) return;
-            const manga = state.previewManga;
-            closeMangaPreview();
-            handleDeleteManga(manga.id, manga.name);
+            if (window.UiShell) UiShell.closeAllMenus();
+            handleDeleteManga(state.previewManga.id, state.previewManga.name);
         });
     }
 
@@ -3311,6 +3368,10 @@ function bindEvents() {
             await I18n.load(newLang);
             if (window.UiShell) UiShell.syncSort(state.sort);
             updateHeaderCount();
+            loadCacheStats();
+            if (window.Tags && typeof window.Tags.refreshSettingsList === "function") {
+                window.Tags.refreshSettingsList();
+            }
             apiCall("/settings", {
                 method: "PUT",
                 body: JSON.stringify({ lang: newLang }),
@@ -3344,21 +3405,11 @@ function bindEvents() {
     // --- 鍵盤快捷鍵 ---
     document.addEventListener("keydown", handleKeyboardShortcuts);
 
-    // 右鍵動作視為 ESC 鍵：依優先順序關閉最上層（大圖燈箱在詳情頁之上）
+    // 右鍵動作視為 ESC 鍵：依 z-index 由高到低關閉最上層
     document.addEventListener("contextmenu", (e) => {
         if (DOM.reader.style.display !== "none") {
             e.preventDefault();
             closeReader();
-            return;
-        }
-        if (DOM.lightbox.style.display !== "none") {
-            e.preventDefault();
-            closeLightbox();
-            return;
-        }
-        if (DOM.preview.style.display !== "none") {
-            e.preventDefault();
-            closeMangaPreview();
             return;
         }
         if (DOM.coverUploadModal.style.display !== "none") {
@@ -3394,6 +3445,16 @@ function bindEvents() {
         if (DOM.settingsModal.style.display !== "none") {
             e.preventDefault();
             closeSettingsModal();
+            return;
+        }
+        if (DOM.lightbox.style.display !== "none") {
+            e.preventDefault();
+            closeLightbox();
+            return;
+        }
+        if (DOM.preview.style.display !== "none") {
+            e.preventDefault();
+            closeMangaPreview();
             return;
         }
         // 右鍵選單由 context-menu.js 自行管理關閉
@@ -3437,21 +3498,11 @@ function handleKeyboardShortcuts(e) {
 
     switch (e.key) {
         case "Escape":
-            // ESC：一次只關閉最上層（v0.7.13 修正：原本缺少 break，
-            // 會一次收掉所有模態框，加入退場動效後會變成多個框同時淡出）
+            // ESC：依 z-index 由高到低一次只關閉最上層（v0.7.13 / v0.7.28 修正：
+            // 對話框 z-index 1700 在詳情頁 1500 之上，必須優先關閉對話框）
             if (DOM.reader.style.display !== "none") {
                 e.preventDefault();
                 closeReader();
-                break;
-            }
-            if (DOM.lightbox.style.display !== "none") {
-                e.preventDefault();
-                closeLightbox();
-                break;
-            }
-            if (DOM.preview.style.display !== "none") {
-                e.preventDefault();
-                closeMangaPreview();
                 break;
             }
             if (DOM.coverUploadModal.style.display !== "none") {
@@ -3487,6 +3538,16 @@ function handleKeyboardShortcuts(e) {
             if (DOM.settingsModal.style.display !== "none") {
                 e.preventDefault();
                 closeSettingsModal();
+                break;
+            }
+            if (DOM.lightbox.style.display !== "none") {
+                e.preventDefault();
+                closeLightbox();
+                break;
+            }
+            if (DOM.preview.style.display !== "none") {
+                e.preventDefault();
+                closeMangaPreview();
                 break;
             }
             if (window.UiShell && UiShell.hasOpenMenu()) {

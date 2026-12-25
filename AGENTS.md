@@ -15,7 +15,7 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.27-alpha
+- **當前版本**：v0.7.29-alpha
 - **平台**：Windows 11（也支援 macOS/Linux）
 - **語言**：程式註解與文件使用繁體中文
 
@@ -30,7 +30,7 @@ pip install -r requirements.txt            # 安裝依賴
 ```
 
 - **沒有 lint、沒有 CI** — 此專案目前無自動化驗證基礎設施
-- 測試框架為 pytest（`tests/` 共 **119 個**）
+- 測試框架為 pytest（`tests/` 共 **127 個**）
 - 僅有的語法檢查是 ad-hoc 的 `python -m py_compile backend/module.py` 和 `node --check frontend/js/app.js`（新模組亦需 `node --check`）
 
 ## 技術架構
@@ -76,6 +76,7 @@ pip install -r requirements.txt            # 安裝依賴
 │  │  - next_episode.py (下一話)       │  │
 │  │  - pdf.py (PDF 渲染)              │  │
 │  │  - logging_setup.py (日誌)        │  │
+│  │  - win32_window.py (Win 原生視窗) │  │
 │  │  - paths.py (路徑)                │  │
 │  │  - utils.py (safe_print)          │  │
 │  └───────────────────────────────────┘  │
@@ -89,7 +90,7 @@ pip install -r requirements.txt            # 安裝依賴
 - **頁面縮圖快取採容量上限 LRU 持久化**（v0.7.24）：`_clean_page_thumbs_cache()` 在啟動時呼叫 `thumbnail_mgr.prune_page_thumbs()`（超過 200MB 才淘汰最舊檔案至 150MB），命中前以來源 `mtime` 驗證新鮮度。
 - **前端 JS 為原生模組**（無框架）：10 個 JS 檔案以 IIFE 封裝，`apiCall()` 是統一的 fetch wrapper（FormData 上傳除外），DOM 元素引用快取在 `DOM.*` 物件中。`app.js` 約 3200 行 — 是已知的技術債巨石。**動效（進場/退場）統一由 `js/motion.js` 管理**，`window.Motion` 提供 `exit` / `enter` / `abort` / `syncScrollLock`。
 - **多語言**：`frontend/lang/` 下有 zh-TW、zh-CN、en 三個 JSON 語言包，`data-i18n` 屬性驅動前端翻譯。
-- **視窗是無邊框的**（v0.7.7）：`run.py` 以 `frameless=True` 建立視窗，原生標題列隱藏，改由 `frontend/js/titlebar.js` 與 `#custom-titlebar` 自繪。`run.py` 的 `WindowControls` 經 `js_api` 暴露 `minimize` / `toggle_maximize` / `close_window` / `is_maximized` / `viewport_ready`；只有 `.pywebview-drag-region` 區域可拖曳視窗。
+- **視窗是無邊框的**（v0.7.7／v0.7.29 Windows 原生升級）：Windows 端透過 `backend/win32_window.py`（`SetCurrentProcessExplicitAppUserModelID` + 多解析度 `sclogo.ico` `WM_SETICON` + `SetWindowSubclass` 攔截 `WM_NCCALCSIZE`）保留原生視窗樣式並僅隱藏標題列高度，原生支援 Win11 貼齊列（Snap Layouts）、Aero Snap、邊緣縮放與不蓋工作列的原生最大化；前端 `#app-header` 非互動區改走 `WindowControls.start_drag()` 觸發 `WM_NCLBUTTONDOWN(HTCAPTION)`。非 Windows 平台仍以 `frameless=True` 與 `.pywebview-drag-region` 運作。
 - **日誌與終端機**：`backend/logging_setup.py` 將 `_safe_print`、`uvicorn.error` 與未捕獲例外寫入 `user_config/logs/app.log`（UTF-8、2MB × 3 份輪替）；`setup_logging()` 在 `run.py` 與 FastAPI lifespan 各呼叫一次（冪等）。`run.bat`（`pythonw`）與 `build_nuitka.py`（`--windows-console-mode=disable`）已隱藏終端機視窗，無主控台下 `run.py` 透過 `log_config=None` 避開 Uvicorn `isatty()` 崩潰，前端工具列「日誌」按鈕可即時檢視／清除。測試未呼叫 `setup_logging()` 時 `_safe_print` 仍走終端機，避免污染使用者日誌。
 - **設定與快取皆為本機檔案**：`user_config/`（JSON 持久化，含 `settings.json`、`bookmarks.json`、`scan_cache.json`、`logs/app.log` 等）、`.thumb_cache/`（JPEG 縮圖快取）。`user_config/` 與 `.thumb_cache/` **整個目錄**皆在 `.gitignore` 中（內含使用者漫畫庫的絕對路徑，不可進版控）。
 
@@ -102,7 +103,7 @@ pip install -r requirements.txt            # 安裝依賴
 5. **RAR 支援是可選的** — 系統若無 `unrar` 命令列工具，`rarfile` 匯入會失敗，`_RARFILE_AVAILABLE` 設為 `False`，CBR/RAR 檔案直接跳過。不要假設 RAR 一定可用。
 6. **`save()` 一律回傳 boolean，且失敗要回滾** — `settings.py`、`bookmarks.py`、`covers.py` 自 v0.7.6 起不再靜默吞錯；API 端點收到 `False` 要回 500，批次流程記錄後繼續。新增 manager 時比照辦理，不要只 `_safe_print()`。
 7. **縮圖一律走 `ThumbnailManager._process_and_save()`** — 封面／頁面 × 檔案／位元組四條路徑共用同一管線（v0.7.6 修復了 `generate_from_bytes()` 對小圖塞進 400×400 方框的不一致）。新增變體時不要自己寫 resize。
-8. **無邊框視窗不能用 `maximized=True`** — WinForms 的 frameless 表單進入最大化會蓋住工作列（實測視窗 2880×1800，工作區只有 2880×1736），且最大化狀態下拖曳失效。改用「工作區矩形 move + resize」；另外內容區會比要求尺寸小約 13×36 CSS px，要靠 `viewport_ready()` 補償，否則四周留縫。
+8. **Windows 無邊框視窗不可用 `FormBorderStyle.None` + JS 拖曳** — v0.7.29 起 Windows 改採 `frameless=False` 搭配 `backend/win32_window.py` 在 `before_show` 攔截 `WM_NCCALCSIZE` 移除原生標題列、停用 `customize.js` 的 `SetWindowPos` 拖曳，改以 `PostMessageW` → `WM_NCLBUTTONDOWN(HTCAPTION)` 拖曳，同時在啟動最前面呼叫 `SetCurrentProcessExplicitAppUserModelID` 並套用多解析度 `logo/sclogo.ico`（否則啟動時工作列會顯示 Python 預設圖示，且拉到頂端無法觸發 Win11 貼齊列）。注意 pywebview 事件回呼參數名稱必須叫 `window` 才會傳入視窗物件。
 
 > 完整陷阱清單與歷史案例見 [`docs/09-pitfalls.md`](docs/09-pitfalls.md)。
 

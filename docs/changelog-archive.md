@@ -1,10 +1,99 @@
 # SC-Viewer 版本更新歷史（封存）
 
-> **封存檔** — 收錄 v0.7.17-alpha 及更早版本的更新記錄。
+> **封存檔** — 收錄 v0.7.19-alpha 及更早版本的更新記錄。
 > 僅在排查歷史回歸 Bug、需要查閱舊版行為時才閱讀。
 > 現行版本請看 [`changelog.md`](changelog.md)。
 >
 > 本檔舊條目提到的 `agent.md` 是合併前的歷史檔名，內容現已整合進 [`AGENTS.md`](../AGENTS.md)。
+
+---
+
+## v0.7.19-alpha — 前端版面與互動架構全面重構（單層融合頂欄、海報級封面牆、合併詳情頁、桌面緊湊對話框）
+
+**日期**：2026-12-19
+
+### 功能說明
+
+繼 v0.7.18 完成配色與特效收斂後，本版從版面骨架與互動路徑著手消除拼裝感與多餘操作層級：
+
+- **單層融合式頂部導覽列**：桌面無邊框模式下將 `#custom-titlebar` 視窗三鍵與 `.pywebview-drag-region` 拖曳區整合進 `#app-header` 同一層（54px），消除雙層頂欄厚重感；右側改為無邊框 Ghost Icon，低頻維護工具（重新掃描、檢視日誌）收納進 `⋯` 更多選單；搜尋框整合清除鈕、`Ctrl F` 提示與篩選開關
+- **統一對齊基準線＋視圖微條（`#view-bar`）**：頂欄內層、展開的 A+ 篩選面板、已啟用篩選列、視圖微條與封面牆共用 `--container-max: 1640px`；封面牆上方新增視圖微條，提供美化**自訂排序選單**、升降冪按鈕與**三檔封面密度切換**（緊湊 148px / 標準 186px / 大封面 238px）
+- **海報級封面卡片**：移除厚重外盒，統一兩行標題高度讓每排對齊；格式角標移至封面左上角毛玻璃膠囊，右上角改為可一鍵切換收藏的毛玻璃書籤星號鈕（不吃亮色封面）；不加入多餘的 hover 播放按鈕
+- **合併 Lightbox 與 Preview → 單一雙欄漫畫詳情頁**：點擊封面卡片或隨機按鈕直接開啟統一詳情頁，整合閱讀模式、書籤、開啟資料夾、管理選單（更換封面／修改標題／刪除）、正式化標籤區（移除虛線預留框）、下一話推薦卡片與頁面縮圖總覽；原 `#lightbox` 精簡為純封面大圖賞析（僅在詳情頁點擊封面時開啟，`z-index: 1650`）
+- **統一線條圖示與桌面緊湊對話框**：分頁改為輕量浮動膠囊，全站分頁、閱讀器與關閉鈕改用 Lucide SVG（移除 `⏮ ◀ ▶ ⏭ ✕` 字元混搭）；設定／日誌／封面／改名／刪除／清快取／重置對話框全面改為左上標題＋右上關閉的緊湊桌面抬頭，設定頁主題改以六色色塊選擇器呈現
+
+### 技術決策
+
+- **獨立介面外殼模組（AGENTS.md J1 / J2 / J5 / G1）**：新建 `frontend/js/ui-shell.js`（IIFE，暴露 `window.UiShell`），集中管理頂欄更多選單、自訂排序選單、詳情管理選單、封面密度切換與設定頁主題色塊同步，避免繼續堆疊 `app.js`
+- **保留全部既有相容契約**：保留隱藏的 `#sort-select`、`#theme-select` 與所有 `filter-panel.js` / `tags.js` / `titlebar.js` / `logs.js` / `app-reset.js` / `motion.js` DOM 掛點；`next-episode.js` 改掛詳情頁 `#preview-next-episode` 推薦卡片並保留閱讀器底部橫幅
+- **ESC／右鍵優先順序同步調整**：純大圖 `#lightbox` 位於 `#manga-preview` 之上，按一次 ESC／右鍵先關大圖回到詳情頁，再按一次才關詳情頁；無開啟模態框時按 ESC 依序關閉 `UiShell` 彈出選單與篩選面板
+
+### 驗證
+
+- `node --check`（`ui-shell.js` / `next-episode.js` / `app.js`）全部通過
+- Python 腳本交叉比對三語 JSON 鍵值同步與所有 JS `getElementById`  literal ID 皆存在於 `index.html`（0 缺失）
+- `python -m pytest tests/ -q` 全部 103 個測試通過
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/js/ui-shell.js` | 新增獨立介面外殼模組（選單生命週期、封面密度、排序與主題色塊同步） |
+| `frontend/js/next-episode.js` | 詳情頁下一話改為 `#preview-next-episode` 推薦卡片並新增 `clearPreview()` |
+| `frontend/index.html` | 單層融合頂欄、視圖微條、統一雙欄詳情頁、純大圖燈箱、緊湊對話框與全 Lucide SVG |
+| `frontend/css/style.css` | 全面重構版面樣式與六大主題（含黑曜石與黑白漫畫高對比適配） |
+| `frontend/js/app.js` | 接入 `UiShell`、合併卡片點擊直達詳情頁、封面書籤一鍵切換、純大圖燈箱與優先順序調整 |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | 新增 10 組頂欄／視圖密度／詳情頁／設定分類三語翻譯鍵 |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 更新架構文檔、版本號與封存 v0.7.9 |
+
+---
+
+## v0.7.18-alpha — 重新調色全部主題、移除森林主題、新增「黑曜石效果」主題，並收斂封面牆的過度特效
+
+**日期**：2026-12-19
+
+### 功能說明
+
+前端畫面「土」的主因是預設配色沿用常見模板色票（深海軍藍 `#1a1a2e` ＋ 桃紅 `#e94560`）、hover 特效疊加過多、徽章彩虹化。本版只動視覺層（方案 A），不改版面結構：
+
+- **五個主題重新調色**：
+  - 深色（預設）：中性石墨灰 `#111113` ＋ 番茄紅 `#e5533a`，底色去除藍色偏，讓彩色封面成為主角
+  - 淺色：中性白 `#f7f7f8` ＋ 藍 `#3b5bdb`，邊框淡化
+  - 復古：米白紙 `#f3ede2` ＋ 赤陶 `#b5542c`，降低彩度
+  - 午夜藍：墨水藍 `#0b0f1a` ＋ 長春花藍 `#6878f0`，去除霓虹感
+  - 黑白漫畫：維持原樣
+- **移除森林主題**；舊設定檔中的 `forest` 會在載入時自動回退為 `dark` 並寫回設定
+- **新增「黑曜石效果」主題（`theme-obsidian`）**：近純黑底＋紫晶強調色，背景帶極淡的紫／青光暈；Header／Footer／篩選面板／模態框／預覽頁／右鍵選單／Toast 為霧面黑玻璃；卡片頂部有細高光，hover 時一道斜向反光掃過；主要按鈕為帶光澤的紫晶漸層
+- **收斂特效**：
+  - 封面卡片 hover 由「上浮 6px＋強調色邊框＋彩色光暈＋封面放大 1.08」改為「上浮 3px＋陰影加深」
+  - 所有主題的陰影改為中性黑，不再發出彩色光暈
+  - `.icon-btn` hover 不再放大、邊框改用次要文字色；`.btn-primary` hover 不再位移
+- **徽章去彩虹**：8 種標題特殊徽章統一為中性低調樣式，只有「全彩」「無修」帶當前主題的強調色；ZIP/PDF 格式徽章在淺色主題下也看得見
+- **深色系圖示柔化**：`filter: invert(1)` 純白 → `invert(0.78)` 淺灰，不再比文字更亮
+
+### 技術決策
+
+- **主題清單集中定義（J5）**：`app.js` 新增 `AVAILABLE_THEMES` / `DEFAULT_THEME` 常數，`applyTheme()` 以清單移除舊 class 並驗證輸入（J8），取代原本寫死的 class 字串
+- **徽章配色改用 `color-mix()`**：以主題的 `--text-primary` / `--accent` 調出半透明底，一組規則適配全部主題，刪除淺色／復古專用的 8 組覆寫（約 60 行）；pywebview 在 Windows 使用 WebView2（Chromium），支援 `color-mix()`
+- **黑曜石卡片不使用 `backdrop-filter`**：一頁 28 張卡片同時模糊會拖慢捲動，改用漸層底色模擬玻璃；反光動畫在 `prefers-reduced-motion` 時關閉
+- `.manga-card` 新增 `position: relative`，供黑曜石主題的 `::after` 反光層定位
+
+### 驗證
+
+- `node --check frontend/js/app.js` 通過；三語 JSON 以 `json.load` 驗證通過
+- `python -m pytest tests/ -q` 全部通過
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/css/style.css` | 五主題重新調色、移除 `theme-forest`、新增 `theme-obsidian` 變數與末尾「黑曜石主題特效」區段、卡片／按鈕 hover 收斂、徽章統一配色、深色系圖示濾鏡柔化 |
+| `frontend/js/app.js` | 新增 `AVAILABLE_THEMES` / `DEFAULT_THEME`；`applyTheme()` 未知主題回退 |
+| `frontend/index.html` | 主題選單移除森林、新增黑曜石效果；`style.css` 版本號 `v=2.4` |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | `settings.theme_forest` → `settings.theme_obsidian` |
+| `backend/settings.py`、`README.md` | 主題清單註解／說明更新 |
+| `tests/test_app_reset.py` | 測試用主題值 `forest` → `obsidian` |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md` | 更新主題表、圖示配色、徽章配色說明；封存 v0.7.5～v0.7.8 |
 
 ---
 

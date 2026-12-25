@@ -401,7 +401,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SC-Viewer API",
     description="本機漫畫管理工具後端服務",
-    version="0.5.4-alpha",
+    version="0.7.29-alpha",
     lifespan=lifespan,
 )
 

@@ -291,32 +291,19 @@ except ImportError:
 
 ---
 
-## 陷阱 21：無邊框視窗的最大化與內容區落差（v0.7.7）
+## 陷阱 21：Windows 無邊框視窗、工作列圖示與 Win11 貼齊列（v0.7.7 → v0.7.29 升級）
 
-❌ **錯誤做法**：`webview.create_window(..., frameless=True, maximized=True)`。
+❌ **錯誤做法**：
+1. 直接用 `webview.create_window(..., frameless=True, maximized=True)`：WinForms 會把 `FormBorderStyle` 設為 `None`、移除 `WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX`，導致最大化蓋住工作列、無法拖邊緣縮放，且 pywebview 內建 `.pywebview-drag-region` 僅以 JS `mousemove` 呼叫 `SetWindowPos`，**永遠無法觸發 Windows 11 頂端貼齊列（Snap Layouts）或 Aero Snap**。
+2. 未呼叫 `SetCurrentProcessExplicitAppUserModelID` 或 `.ico` 僅含單一 32×32 尺寸：以 `python.exe` / `pythonw.exe` 啟動時 Windows 11 工作列會歸類到 Python 並顯示 Python 預設圖示。
 
-實測（2880×1800、200% DPI）：
-
-| 狀態 | 視窗矩形 | 結果 |
-|------|----------|------|
-| `maximized=True` | `(0, 0, 2880, 1800)` | 連工作列一起蓋住 |
-| 工作區 `SPI_GETWORKAREA` | `(0, 0, 2880, 1736)` | 正確的可視範圍 |
-
-另外，最大化狀態下 `pywebviewMoveWindow`（`easy_drag` / drag region 的拖曳）會失效。
-
-✅ **必須**：
-- 以工作區矩形 `move + resize` 模擬最大化，狀態由 `WindowControls._maximized` 自己記
-  （不要呼叫 `window.maximize()`）
-- **內容區會比要求尺寸小**（本機 200% DPI 下約 13×36 CSS px）：建立視窗後由前端回報
-  `window.innerWidth / innerHeight`，`viewport_ready()` 量出差值補在後續 `resize()`
-  上並重貼一次，否則四周會留縫
-- 工作區座標必須用**邏輯像素**：`SPI_GETWORKAREA` 回傳物理像素，需除以
-  `GetDpiForSystem() / 96`；前端端則直接用 `screen.avail*`（CSS 像素）最準確，
-  也能正確處理多螢幕
-- 拖曳只能靠 `.pywebview-drag-region`（`easy_drag=False`），否則整個視窗都會被誤拖
-
-⚠ **已知限制**：`frameless` 會把 `FormBorderStyle` 設為 `None`，原生縮放邊框消失，
-`resizable=True` 不再生效；螢幕邊緣的 Aero Snap 也不適用。
+✅ **正確做法（v0.7.29 `backend/win32_window.py`）**：
+- **啟動最前面先設 AppUserModelID**：在建立任何視窗前呼叫 `set_app_user_model_id("SCViewer.Desktop.App")`，並將 `logo/sclogo.ico` 維持多解析度（16～256px），於 `before_show` 中以 DPI 對應尺寸送 `WM_SETICON`（`ICON_BIG` & `ICON_SMALL`）；`HICON` 須保留參考直到 `WM_NCDESTROY` 才 `DestroyIcon`。
+- **以 `WM_NCCALCSIZE` 取代 `FormBorderStyle.None`**：Windows 設 `frameless=False`，在 `before_show` 以 `comctl32.SetWindowSubclass` 攔截 `WM_NCCALCSIZE`（保留 `DefSubclassProc` 的左右下 DWM 縮放邊框，僅把正常狀態 `top` 改回 `original_top`、最大化狀態內縮 `bottom_frame`），實測 2880×1800 200% DPI 下最大化客戶區為 `(0, 0, 2880, 1736)`，與 `MONITORINFO.rcWork` 逐像素完全一致。
+- **原生拖曳不得與 pywebview JS 拖曳搶事件**：Windows 啟動前覆寫 `webview.settings["DRAG_REGION_SELECTOR"]` 停用 `customize.js` 的 `SetWindowPos` 迴圈；前端改在達 3px 門檻後呼叫 `start_drag()`，後端以非阻塞 `PostMessageW` 派發至 GUI 執行緒執行 `ReleaseCapture() + SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lparam)`（不可在 JS Bridge 執行緒用阻塞 `Invoke` 呼叫 `SendMessageW`，會卡死 modal move loop）。
+- **pywebview `Event` 回呼參數名陷阱**：`webview/event.py` 僅在函式參數名稱**精確為 `window`** 時才會傳入視窗物件；若寫成 `def on_before_show(win):` 會拋 `TypeError`。
+- **SetWindowPos 後才設初始最大化**：在 `before_show` 呼叫 `SetWindowPos(..., SWP_FRAMECHANGED)` 後須重新設定 `window.native.WindowState = Maximized`，否則首幀會以未最大化狀態開啟。
+- **64 位元 ctypes 簽章不可省略**：所有 `HWND` / `HICON` / `LRESULT` / `WPARAM` / `LPARAM` 皆須顯式設定 `argtypes` / `restype`（`c_ssize_t` / `c_size_t` / `wintypes.HANDLE`），並使用 `Handle.ToInt64()`，避免 64 位元指標截斷。
 
 ---
 
