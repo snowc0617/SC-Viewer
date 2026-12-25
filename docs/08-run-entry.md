@@ -17,8 +17,9 @@
 
 ```
 main()
-  ├── setup_logging()          # 初始化檔案日誌（v0.7.11，冪等）
-  ├── install_exception_hooks()# 攔截未捕獲例外並寫入 app.log（v0.7.14）
+  ├── setup_logging()               # 初始化檔案日誌（v0.7.11，冪等）
+  ├── install_exception_hooks()     # 攔截未捕獲例外並寫入 app.log（v0.7.14）
+  ├── set_app_user_model_id()       # Windows：設定獨立 AppUserModelID（v0.7.29，避開 Python 預設工作列圖示）
   ├── 步驟 1：背景 daemon thread 啟動 FastAPI (uvicorn)
   │     └── start_server()
   │           ├── setup_static_files()       # 掛載前端資源
@@ -27,18 +28,15 @@ main()
   ├── 步驟 2：等待伺服器就緒（最多 10 秒；若伺服器執行緒提前結束則立即回傳）
   │     └── wait_for_server(url, server_thread=...)
   │           └── 輪詢 GET /api/status（每 0.3 秒）
-  ├── 步驟 3：建立 pywebview 桌面視窗（無邊框，v0.7.7）
-  │     ├── _get_primary_work_area()  # 主螢幕工作區（不含工作列，邏輯像素）
-  │     └── webview.create_window(
-  │           title="SC-Viewer - 本機漫畫管理工具",
-  │           url=server_url,
-  │           x, y, width, height,    # 以工作區矩形開場＝貼齊螢幕
-  │           min_size=(800, 500),
-  │           frameless=True,          # 隱藏原生標題列
-  │           easy_drag=False,         # 只有 .pywebview-drag-region 可拖曳
-  │           text_select=True,
-  │           js_api=WindowControls(), # 前端可呼叫視窗控制
-  │         )
+  ├── 步驟 3：建立 pywebview 桌面視窗（v0.7.29 Windows 原生無邊框 + 貼齊列）
+  │     ├── Windows：建立 Win32WindowController(icon_path=logo/sclogo.ico)
+  │     │     ├── 停用 pywebview 內建 JS 拖曳（DRAG_REGION_SELECTOR）
+  │     │     ├── create_window(frameless=False, maximized=True, js_api=WindowControls)
+  │     │     └── window.events.before_show += win32_ctrl.attach(window, start_maximized=True)
+  │     │           ├── SetWindowSubclass 攔截 WM_NCCALCSIZE（隱藏原生標題列、保留 DWM 縮放邊框與貼齊列）
+  │     │           ├── LoadImageW + WM_SETICON 顯式套用多解析度 ICON_BIG / ICON_SMALL
+  │     │           └── SetWindowPos(SWP_FRAMECHANGED) + FormWindowState.Maximized
+  │     └── 非 Windows：沿用 _get_primary_work_area() + frameless=True + .pywebview-drag-region
   └── 步驟 4：啟動桌面應用程式（阻塞式）
         └── webview.start(debug, private_mode=True, icon=logo/sclogo.ico)
 ```
@@ -55,31 +53,33 @@ main()
   `start_server()` 透過 `configure_uvicorn_logging()` + `log_config=None` 避開 Uvicorn
   預設 formatter 的 `sys.stdout.isatty()` 崩潰，並將 `uvicorn.error` 一併寫入 `app.log`
 - 以 `python run.py` 從命令列執行時仍保留終端機輸出（`_SafeStreamHandler` 會處理 cp950 無法編碼的字元）
-- 前端工具列「日誌」按鈕可檢視／清除，詳見 [前端架構](06-frontend.md)
+- 前端頂欄「⋯」更多選單中的「日誌」項目可檢視／清除，詳見 [前端架構](06-frontend.md)
 
-## 無邊框視窗與自繪標題列（v0.7.7）
+## 無邊框視窗、工作列圖示與 Win11 貼齊列（v0.7.7 / v0.7.29）
 
-Windows 的原生標題列由 `frameless=True` 移除，改由前端 `#custom-titlebar` 提供
-（HTML/CSS 樣式與互動見 [前端架構](06-frontend.md)）。`run.py` 只負責視窗本身。
+原生標題列由程式隱藏，改由前端單層融合頂欄 `#app-header` 與 `#custom-titlebar` 提供
+（HTML/CSS 樣式與互動見 [前端架構](06-frontend.md)）。Windows 端由 `backend/win32_window.py`
+搭配 `run.py` 實作真正的原生無邊框整合。
 
-### 為什麼不用 `maximized=True`
+### 為什麼啟動時工作列曾顯示 Python 圖示（v0.7.29 修復）
 
-實測（2880×1800、200% DPI）：無邊框表單進入 `WindowState.Maximized` 後
-視窗矩形會變成 `(0, 0, 2880, 1800)`，**連工作列一起蓋住**；而且在最大化狀態下
-`pywebviewMoveWindow` 的拖曳會失效。因此改為「把工作區矩形套到視窗上」：
+1. **AppUserModelID**：以 `python.exe` / `pythonw.exe` 啟動時，Windows 11 工作列預設將視窗歸入 Python 行程並顯示 Python 預設圖示。現在 `main()` 在建立視窗前呼叫 `set_app_user_model_id("SCViewer.Desktop.App")`，讓工作列獨立識別本專案。
+2. **多解析度 `.ico` 與 `WM_SETICON`**：原 `logo/sclogo.ico` 僅含單一 32×32 圖層，現已由 `logo/sclogo.png` 重製為包含 `16/24/32/48/64/128/256` 七種解析度的標準 `.ico`；並在 `window.events.before_show` 中以 DPI 對應尺寸呼叫 `LoadImageW` + `SendMessageW(WM_SETICON, ICON_BIG / ICON_SMALL)` 顯式綁定至視窗 HWND（視窗跨 DPI 螢幕移動時於 `WM_DPICHANGED` 自動刷新，銷毀時於 `WM_NCDESTROY` 釋放 `HICON`）。
 
-```
-工作區（SPI_GETWORKAREA）→ 物理像素 ÷ DPI 縮放 → 邏輯像素
-  └── create_window(x, y, width, height)
-```
+### Windows 原生無邊框與貼齊列機制（`WM_NCCALCSIZE` + `HTCAPTION`）
 
-### 外框差距補償（`viewport_ready`）
+過去以 `frameless=True`（`FormBorderStyle.None`）移除標題列時，視窗同時失去 `WS_CAPTION` /
+`WS_THICKFRAME` / `WS_MAXIMIZEBOX`，導致最大化會蓋住工作列、無法拖邊緣縮放，且 pywebview
+內建的 `.pywebview-drag-region` 僅以 JS `mousemove` 重複呼叫 `SetWindowPos` 模擬移動，完全無法觸發
+Windows 11 頂端貼齊列（Snap Layouts）與 Aero Snap。
 
-Windows 建立無邊框視窗時，實際內容區會比要求尺寸略小（本機 200% DPI 下約
-13×36 CSS px），導致「貼齊工作區」仍留一圈縫。前端載入後回報
-`window.innerWidth / innerHeight`，`WindowControls.viewport_ready()` 以
-「要求尺寸 − 實際內容區」量出差距，補在之後的 `resize()` 上並立即重貼一次。
-量到的差距 > 200px 視為時機不對（頁面尚未套用尺寸），直接忽略。
+v0.7.29 起 Windows 改採標準原生框架整合（與 Edge / VS Code / Chrome 相同機制）：
+
+1. **保留標準視窗樣式**：建立視窗時設 `frameless=False, maximized=True`，保留 `WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU`、Win11 圓角與陰影。
+2. **`before_show` 攔截 `WM_NCCALCSIZE`**：透過 `comctl32.SetWindowSubclass` 先交由 `DefSubclassProc` 計算標準左／右／下不可見 DWM 縮放邊框，再依最大化狀態覆寫 `rgrc[0].top`：
+   - 正常／貼齊狀態：`top = original_top`（消除原生標題列、左右下邊緣與貼齊對齊皆精準無縫）
+   - 最大化狀態（`IsZoomed`）：`top = original_top + bottom_frame`（客戶區與 `MONITORINFO.rcWork` 逐像素完全一致，0px 裁切、不蓋工作列、無需 `viewport_ready` 外框補償）
+3. **原生拖曳與頂緣縮放**：停用 pywebview 內建 JS 拖曳（`DRAG_REGION_SELECTOR`），改由前端在頂欄空白／品牌區拖曳達 3px 門檻時呼叫 `start_drag()`，透過非阻塞 `PostMessageW` 派發至 GUI 執行緒執行 `ReleaseCapture() + SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lparam)`。拉至螢幕頂端即可觸發 **Win11 貼齊列**，並同步支援 Aero Snap、拖曳取消最大化、Win+方向鍵與頂緣／四邊縮放。
 
 ### `WindowControls`（js_api）
 
@@ -87,17 +87,19 @@ Windows 建立無邊框視窗時，實際內容區會比要求尺寸略小（本
 
 | 方法 | 說明 |
 |------|------|
+| `has_native_drag()` | 是否啟用 Windows 原生拖曳／貼齊列模式 |
+| `start_drag()` | 發起 Windows 原生 `HTCAPTION` 拖曳（觸發 Win11 貼齊列與 Aero Snap） |
+| `start_resize(edge)` | 發起非最大化狀態下的頂緣／上角縮放（`"top"` / `"top-left"` / `"top-right"`） |
 | `minimize()` | 最小化 |
-| `toggle_maximize(x, y, width, height)` | 切換最大化／還原，回傳切換後狀態；矩形由前端 `screen.avail*` 提供（可正確處理多螢幕） |
+| `toggle_maximize(x, y, width, height)` | 切換最大化／還原；Windows 端走原生 `ShowWindow`，其他平台沿用工作區 `move + resize` |
 | `close_window()` | 關閉視窗 |
-| `is_maximized()` | 目前是否為最大化（前端據此切換圖示） |
-| `viewport_ready(width, height)` | 回報內容區尺寸以校正外框差距 |
+| `is_maximized()` | 查詢目前是否為最大化（Windows 端讀原生 `IsZoomed(hwnd)`） |
+| `viewport_ready(width, height)` | 非 Windows 無邊框平台回報內容區尺寸以校正外框差距（Windows 原生模式為 no-op） |
 
-### 已知限制
+### 跨平台降級說明
 
-- **無法拖邊緣縮放**：`frameless` 會把 `FormBorderStyle` 設為 `None`，原生縮放邊框
-  一併消失（`resizable=True` 在此情況下不生效）。目前只能透過最大化／還原切換尺寸。
-- 最大化不是原生狀態，因此不支援 Aero Snap 的貼邊手勢。
+- **Windows**：完整支援原生最大化（不蓋工作列）、Win11 貼齊列、Aero Snap、Win+方向鍵與四邊縮放。
+- **macOS / Linux**：保留原本 `frameless=True`、`.pywebview-drag-region` 與工作區模擬最大化流程。
 
 ## 靜態檔案掛載 (`setup_static_files()`)
 
@@ -106,6 +108,8 @@ Windows 建立無邊框視窗時，實際內容區會比要求尺寸略小（本
 app.mount("/css", ...)     # → frontend/css/
 app.mount("/js", ...)      # → frontend/js/
 app.mount("/logo", ...)    # → logo/
+app.mount("/icon", ...)    # → icon/
+app.mount("/lang", ...)    # → frontend/lang/
 ```
 
 所有前端資源透過 FastAPI StaticFiles 掛載，無需額外 web server。

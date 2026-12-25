@@ -155,6 +155,7 @@
   "grid.no_match": "No matching manga",
   "grid.no_manga": "No manga",
   "grid.no_name_match": "No manga named \"{q}\", try different keywords",
+  "grid.no_filter_match": "No manga match the current filters. Try adjusting or clearing them.",
   "grid.select_folder_hint": "Select a folder with manga subdirectories",
   "card.click_add_cover": "Click to add cover",
   "lightbox.open_archive": "Open Archive",

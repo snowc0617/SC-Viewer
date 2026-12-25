@@ -26,7 +26,7 @@
 ```
 儲存書籤的漫畫 ID 列表，使用 Python `set` 做 O(1) 查詢。
 
-### `custom_covers.json`
+### `user_config/custom_covers.json`
 ```json
 {
   "covers": {
@@ -36,7 +36,7 @@
 ```
 漫畫 ID → 自訂封面圖片路徑的對應表。
 
-### `tag_definitions.json`（v0.5.0-alpha 新增）
+### `user_config/tag_definitions.json`（v0.5.0-alpha 新增）
 ```json
 {
   "tags": [
@@ -47,7 +47,7 @@
 ```
 使用者自訂的標籤定義，包含 ID、名稱、顏色。**此檔案可匯出/匯入**，方便跨裝置共用標籤庫。
 
-### `manga_tags.json`（v0.5.0-alpha 新增）
+### `user_config/manga_tags.json`（v0.5.0-alpha 新增）
 ```json
 {
   "mappings": {
@@ -59,7 +59,7 @@
 漫畫 ID → 標籤 ID 列表的對應表。**此檔案不可匯出/匯入**，因為漫畫 ID 與本機資料夾綁定，跨裝置無效。
 掃描時的自動標籤（`[xxx]` 檔名解析）改為**批次寫入**：整個掃描結束後僅寫入一次，且僅在標記有實際變更時才寫入。
 
-### `scan_cache.json`（v0.7.0-alpha 新增）
+### `user_config/scan_cache.json`（v0.7.0-alpha 新增）
 ```json
 {
   "roots": {
@@ -74,7 +74,7 @@
 掃描清單快取（manifest）：完整掃描結束後將漫畫中繼資料與頂層項目名稱持久化，
 第二次啟動時僅以**一次頂層列舉**驗證清單是否仍有效，一致即直接載入，跳過整個 NAS/SMB 重新掃描。
 
-- 驗證規則：頂層項目名稱集合完全一致才有效；任一新增/刪除即觸發完整重掃
+- 驗證規則：頂層項目名稱集合完全一致即直接載入；頂層有新增或刪除時改走**增量掃描**（只掃新增項目並剔除已刪除項目）；快取結構無效或缺少快取時才執行完整掃描
 - 最多保留 5 個根目錄的快取（`MAX_ROOTS`）
 - 重新命名/刪除漫畫時會同步更新快取；外部（檔案總管）直接變更資料夾內內容時，需手動「重新掃描」才會反映
 - 封面縮圖採**惰性過期驗證**：啟動不逐部 stat，僅在 `/api/thumbnail/{id}` 被前端請求時比對封面 mtime，過期才重新生成
@@ -96,7 +96,7 @@ user_config/logs/
 - 寫入來源：所有 `backend` 的 `_safe_print()`、`uvicorn.error`（伺服器啟動／綁定失敗／ASGI 錯誤）與未捕獲例外（`sys.excepthook` / `threading.excepthook`）；`run.py` 與 FastAPI lifespan 會呼叫
   `setup_logging()`（冪等）
 - 等級：預設 INFO，可用環境變數 `SCVIEWER_LOG_LEVEL=DEBUG` 調整
-- 檢視：前端工具列「日誌」按鈕（每 2 秒自動更新，可重新整理／清除）
+- 檢視：前端頂欄「⋯」更多選單 →「日誌」（每 2 秒自動更新，可重新整理／清除）
 - 清除：`DELETE /api/logs` 同時刪除 `app.log.1` ~ `.3`
 - 日誌系統未初始化（例如單元測試直接呼叫模組）時，`_safe_print()` 仍走安全終端機輸出
 
@@ -160,9 +160,10 @@ SC-Viewer 在 `setup_static_files()` 中掛載以下靜態目錄：
 |------|----------|------|
 | `/css` | `frontend/css/` | 前端樣式表 |
 | `/js` | `frontend/js/` | 前端 JavaScript |
-| `/logo` | `logo/` | 應用程式 Logo（`sclogo.png`） |
-| `/icon` | `icon/` | SVG 圖標（12 款，含 `funnel.svg` 標籤過濾圖標，v1.5） |
+| `/logo` | `logo/` | 應用程式 Logo（`sclogo.png`、`sclogo.ico`、`sclogo.svg`） |
+| `/icon` | `icon/` | Lucide SVG 圖標（30 款） |
+| `/lang` | `frontend/lang/` | 多語言 JSON 語言包（`zh-TW`、`zh-CN`、`en`） |
 
 ### SVG 圖標配色
 
-圖標使用 CSS `--icon-color` 變數控制顏色，各主題獨立定義。深色／午夜藍模式以 CSS `filter: brightness(0) invert(1)` 強制白色渲染。詳見 [前端架構／SVG 圖標系統](06-frontend.md#svg-圖標系統v141)。
+圖標使用 CSS `--icon-color` 變數控制顏色，各主題獨立定義。深色／午夜藍／黑曜石主題以 CSS `filter: brightness(0) invert(0.78)` 渲染為柔和淺灰（v0.7.18 起不再使用純白 `invert(1)`）；淺色／復古／稜鏡不套用反相濾鏡。詳見 [前端架構／SVG 圖標系統](06-frontend.md#svg-圖標系統v141)。

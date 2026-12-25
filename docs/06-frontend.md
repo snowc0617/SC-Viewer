@@ -255,13 +255,13 @@ async function apiCall(endpoint, options = {})
   - **特典**（`.card-badge-bonus`）：`特典`、`特別收錄`、`特別収録`、`限定版` 等
   - **單行本**（`.card-badge-tankobon`）：`單行本`、`单行本`、`単行本`
   - **單行防變形與 `+N` 摺疊**：`.card-badges` 採 `flex-wrap: nowrap; overflow: hidden;`，有 ZIP/PDF 格式徽章時最多顯示 2 個特殊徽章、資料夾漫畫最多顯示 3 個，超出時以 `.card-badge-more`（`+N`）摺疊並在 tooltip 列出其餘完整項目；支援 `data-i18n` 三語即時切換
-  - **配色（v0.7.18 起）**：所有 `.card-special-badge` 統一為中性低調樣式（`color-mix()` 以 `--text-primary` 調半透明底），只有「全彩」「無修」帶強調色（`--accent` 16% 底＋`--accent-hover` 字），自動適配所有主題；黑白漫畫主題保留獨立的黑底／白底規則。舊版「8 色彩虹＋淺色／復古專用覆寫」已移除
+  - **配色（v0.7.18 起）**：所有 `.card-special-badge` 統一為中性低調樣式（`color-mix()` 以 `--text-primary` 調半透明底），只有「全彩」「無修」帶強調色（`--accent` 16% 底＋`--accent-hover` 字），自動適配全部六種主題。舊版「8 色彩虹＋淺色／復古專用覆寫」已移除
 
 ### 延遲載入（Intersection Observer）
 - `imageObserver` — 監控 `data-src` 屬性，進入可視區域才載入
 - rootMargin: 200px（提前載入）
 - `gridMutationObserver` — 自動觀測新增的圖片
-- `stripObserver` — 長條閱讀模式的頁面延遲載入觀察器（rootMargin 800px、前 5 頁 eager-load）。
+- `stripObserver` — 長條閱讀模式的頁面延遲載入觀察器（v0.7.25 起採動態垂直邊界 `Math.max(2800, 3 × viewportHeight) px 0px`、前 6 頁 eager-load，並搭配 `ReaderPreloader.preloadStripAround()` 前瞻預讀）。
   `buildScrollStrip()` 重建前與 `closeReader()` 關閉時都會 `disconnect()`；**修正於 v0.7.6**，
   原本每次重建都留下一個未釋放的觀察器（切換閱讀模式反覆操作會持續累積）
 
@@ -304,10 +304,11 @@ async function apiCall(endpoint, options = {})
 
 | 快捷鍵 | 功能 |
 |--------|------|
-| `ESC` | 關閉最上層：閱讀器 → 預覽頁 → 燈箱 → 封面模態框 → 改名 → 刪除 → 清快取 → 日誌 → 設定（**一次只關一個**，v0.7.13 修正：原本缺少 `break`，會一次收掉所有模態框） |
+| `ESC` | 依 z-index 由高到低一次只關最上層（v0.7.13 / v0.7.28）：閱讀器 → 對話框（封面／改名／刪除／重置／清快取／日誌／設定）→ 純大圖燈箱 → 詳情頁 → 彈出選單 → 篩選面板 |
 | `右鍵` | 與 ESC 行為完全一致（阻止瀏覽器原生右鍵選單） |
 | `←` / `→` | 閱讀器翻頁/捲動，否則分頁切換 |
 | `Home` / `End` | 閱讀器第一/最後頁，否則分頁第一/最後 |
+| `+` / `-` / `0` | 閱讀器放大／縮小／重設為 100%（支援 `Ctrl`/`Cmd` 組合與小鍵盤，v0.7.26） |
 | `Ctrl+F` | 聚焦搜尋框 |
 | `Ctrl+R` | 重新掃描 |
 | `Ctrl+Shift+O` | 更換漫畫目錄 |
@@ -322,45 +323,41 @@ window.addEventListener("beforeunload", () => {
 });
 ```
 
-## 自繪標題列 — titlebar.js（v0.7.7）
+## 自繪標題列 — titlebar.js（v0.7.7 / v0.7.29）
 
-`frontend/js/titlebar.js` 是遵循 J1 慣例的獨立模組。桌面模式以 pywebview 的
-`frameless` 視窗執行，原生標題列被隱藏，改由 `index.html` 的 `#custom-titlebar` 提供：
+`frontend/js/titlebar.js` 是遵循 J1 慣例的獨立模組。桌面模式下原生標題列已隱藏，
+視窗三鍵融合在單層頂欄 `#app-header` 最右側的 `#custom-titlebar`：
 
-```
-┌────────────────────────────────────────────────────────────┐
-│ [logo] SC-Viewer                     ─        □/❐        ✕ │  ← #custom-titlebar（32px）
-├────────────────────────────────────────────────────────────┤
-│ [大 logo] SC-Viewer  搜索框 …                                │  ← #app-header
-```
-
-- **拖曳區**：`.titlebar-drag` 帶 `.pywebview-drag-region`，由 pywebview 內建邏輯處理拖曳
-  （`easy_drag=False`，所以視窗其他區域不會被誤拖）
+- **Windows 原生拖曳與貼齊列（v0.7.29）**：偵測 `has_native_drag() === true` 後，於 `#app-header`
+  非互動區域（品牌區、彈性留白與頂欄背景，排除按鈕、搜尋框、彈出選單與三鍵）按下左鍵並移動達
+  `DRAG_THRESHOLD_PX`（3px）時呼叫 `window.pywebview.api.start_drag()`，交由 Win32 原生
+  `WM_NCLBUTTONDOWN(HTCAPTION)` 拖曳，支援 Win11 頂端貼齊列、Aero Snap 與拖曳取消最大化。
+- **非最大化頂緣縮放**：視窗未最大化時，頂欄最上方 `TOP_RESIZE_EDGE_PX`（5px）顯示對應縮放游標，
+  按下即呼叫 `start_resize("top" | "top-left" | "top-right")`（左／右／下三邊由 DWM 原生處理）。
+- **非 Windows 平台**：沿用 `.pywebview-drag-region` 與 `viewport_ready()` 外框補償。
 - **視窗按鈕**：`#titlebar-min` / `#titlebar-max` / `#titlebar-close` → `window.pywebview.api.*`
-- **瀏覽器模式**：沒有 `window.pywebview` 時整條標題列維持 `hidden`，由瀏覽器自己的外框負責
-- **版面**：標題列為 `position: sticky; top: 0`，出現時在 `<body>` 加上 `has-titlebar`，
-  `#app-header` 的 `top` 隨之改為 `--titlebar-height`，捲動時兩層不會互相遮蓋
+- **瀏覽器模式**：沒有 `window.pywebview` 時 `#custom-titlebar` 維持 `hidden`，由瀏覽器外框負責。
 
-### 狀態與校正
+### 狀態與同步
 
 - `renderState()` 依 `is_maximized()` 切換圖示（`.titlebar-icon-max` / `.titlebar-icon-restore`）
-  與提示文字（`titlebar.maximize` / `titlebar.restore`，三語皆有）
-- `calibrate()` 在載入後與每次最大化後呼叫 `viewport_ready(innerWidth, innerHeight)`，
-  修正 Windows 無邊框視窗「內容區比要求尺寸小」的落差（見 [桌面進入點](08-run-entry.md)）
-- 雙擊拖曳區＝切換最大化（與原生標題列一致）
+  與提示文字（`titlebar.maximize` / `titlebar.restore`，三語皆有）。
+- 監聽 `window` 的 `resize` 事件（80ms 防抖）呼叫 `syncState()`，確保使用者透過 Win11 貼齊列、
+  Aero Snap、拖曳取消最大化或 `Win+方向鍵` 改變視窗狀態後，最大化／還原按鈕圖示即時同步。
+- 雙擊 `#app-header` 非互動區域＝切換最大化（與原生標題列一致）。
 
 ### 生命週期
 
-- 初始化時機：`window.pywebview` 已存在則直接初始化，否則等 `pywebviewready`（只綁一次）
-- 沒有 Observer／計時器，只有按鈕事件與 `setTimeout` 校正輪次（上限兩輪，不累積）
+- 初始化時機：`window.pywebview` 已存在則直接初始化，否則等 `pywebviewready`（只綁一次）。
+- 拖曳門檻監聽器由 `clearPendingDrag()` 統一於觸發拖曳、`mouseup` 或 `blur` 時解除綁定（J3），不殘留。
 
 ---
 
-## 下一話推薦 — next-episode.js（v0.6.1）
+## 下一話推薦 — next-episode.js（v0.6.1 / v0.7.19）
 
 `frontend/js/next-episode.js` 是遵循 J1 慣例的獨立模組，負責兩處「下一話」入口：
 
-1. **燈箱按鈕**（`#lightbox-next-episode`）：開啟燈箱時查詢，有推薦才顯示
+1. **詳情頁推薦卡片**（`#preview-next-episode`）：開啟統一雙欄詳情頁時查詢，有推薦才顯示（v0.7.19 自原燈箱按鈕整合移入）
 2. **閱讀器底部橫幅**（`#reader-next-banner`）：翻到最後一頁時顯示
    （⚠ 橫幅為初步呈現方式，後期可能改為 Toast 等，修改範圍僅限本模組與 index.html 橫幅區塊）
 
@@ -368,15 +365,15 @@ window.addEventListener("beforeunload", () => {
 
 - **IIFE 包裝**：內部狀態與方法封裝在立即執行函數內，僅以 `window.NextEpisode` 暴露公開方法
 - **依賴注入**：`NextEpisode.init({ apiCall, tt, closeLightbox, openMangaPreview, closeReader })` 由 `app.js` 在 `bindEvents()` 傳入，不直接依賴 app.js 全域符號
-- **錯誤隔離**：API 查詢失敗僅隱藏按鈕/橫幅，不干擾使用者
+- **錯誤隔離**：API 查詢失敗僅隱藏卡片/橫幅，不干擾使用者
 - **去重查詢**：閱讀器同一本漫畫只查詢一次（`readerCheckedMangaId` 標記），關閉閱讀器時重置
 
 ### 公開方法
 
 | 方法 | 說明 |
 |------|------|
-| `init(deps)` | 快取燈箱按鈕與閱讀器橫幅 DOM 並綁定點擊事件（null guard） |
-| `check(manga)` | 燈箱開啟時查詢；有推薦則顯示按鈕並以候選名稱設 title |
+| `init(deps)` | 快取詳情頁推薦卡片與閱讀器橫幅 DOM 並綁定點擊事件（null guard） |
+| `check(manga)` | 詳情頁開啟時查詢；有推薦則顯示推薦卡片並顯示候選標題 |
 | `onReaderPageChange(manga, current, total)` | 閱讀器翻頁時呼叫；最後一頁顯示橫幅（文字 `reader.next_episode_banner`），其他頁隱藏。長條模式由 `updateScrollIndicator()` 捲到底部（30px 容差）時觸發 |
 | `hideReaderBanner()` | 關閉閱讀器時隱藏橫幅並重置查詢狀態 |
 
@@ -421,7 +418,7 @@ window.addEventListener("beforeunload", () => {
 
 - **快捷鍵**：無其他模態框開啟時按 `ESC` 可收合 `#filter-panel`
 - **六主題相容**：全走 CSS 變數，並支援 `theme-obsidian` 與 `theme-prism` 毛玻璃浮層適配
-- **`tags.js` 職責精簡**：移除原 popup 邏輯後降至 500 行以內（符合 J1），`loadDefinitions()` 與預覽頁點擊標籤改為同步通知 `FilterPanel`
+- **`tags.js` 職責精簡**：移除原 Header popup 邏輯，改專注於詳情頁標籤區與設定頁標籤管理，`loadDefinitions()` 與詳情頁點擊標籤改為同步通知 `FilterPanel`
 
 ### 預覽頁標籤交互
 
@@ -660,7 +657,7 @@ function findMangaById(mangaId) {
 
 ---
 
-## 背景恢復輪詢機制（v1.5.4）
+## 背景恢復輪詢機制（v1.5.4；v0.7.24 整併與提速）
 
 ### 流程
 
@@ -668,7 +665,7 @@ function findMangaById(mangaId) {
 initApp() → loadSettings() → checkExistingScan()
   ├── 後端已就緒 → loadManga(1)
   ├── scan_state === "restoring" → showRestore() + startRestorePolling()
-  └── 輪詢偵測到 idle → stopRestorePolling() → loadManga(1)
+  └── ScanProgress 串列輪詢偵測到 idle → onIdle() → stopRestorePolling() → loadManga(1)
 ```
 
 ### loadManga 中的狀態檢查
@@ -681,46 +678,24 @@ if (data.status === "restoring") {
 }
 ```
 
-### 輪詢生命週期管理（遵守 J3）
+### 單一輪詢生命週期管理（遵守 J3，v0.7.24 整併）
 
-```javascript
-let _restorePollTimer = null;
-const RESTORE_POLL_INTERVAL_MS = 1500;
-
-function startRestorePolling() {
-    stopRestorePolling();  // 先清除舊計時器
-    _restorePollTimer = setInterval(async () => {
-        const status = await apiCall("/status");
-        if (status.scan_state === "idle") {
-            stopRestorePolling();
-            Loading.hideRestore();
-            await loadManga(1);
-        }
-    }, RESTORE_POLL_INTERVAL_MS);
-}
-```
-
-### 輪詢中斷時機
-
-- `beforeunload`：視窗關閉前釋放計時器
-- `selectAndScanFolder()` / `rescanFolder()`：使用者手動觸發掃描時中斷
-- `stopRestorePolling()`（v0.7.10）同時呼叫 `ScanProgress.stop()`，恢復完成或切換掃描來源時
-  不會殘留進度條輪詢
+- `app.js` 定義 `RESTORE_POLL_INTERVAL_MS = 250`（由舊版 1500ms 縮短為 250ms），並不再另開獨立 `setInterval`
+- `startRestorePolling()` 直接委派 `ScanProgress.start("restore-indicator", { stopOnIdle: true, pollIntervalMs: RESTORE_POLL_INTERVAL_MS, onIdle })`，同時更新進度條與偵測 `idle`，消除雙輪詢重複請求與重疊競爭
+- `beforeunload`、`selectAndScanFolder()`、`rescanFolder()` 會呼叫 `stopRestorePolling()` 轉呼叫 `ScanProgress.stop()` 立即釋放計時器
 
 ### Loading.js 擴充
 
 ```javascript
-showRestore: function () { _show("restore-indicator"); },
-hideRestore: function () { _hide("restore-indicator"); },
+showRestore: function () { _show("restore-indicator", 0); },
+hideRestore: function (instant) { _hide("restore-indicator", instant); },
 ```
 
 ---
 
-## 掃描進度條 — scan-progress.js（v0.7.10）
+## 掃描進度條 — scan-progress.js（v0.7.10 / v0.7.24）
 
-`frontend/js/scan-progress.js` 是遵循 J1 慣例的獨立模組。掃描期間輪詢
-`GET /api/status` 的 `scan_progress`，把「目前掃描到哪一部」與百分比畫在載入指示器內，
-解決過去只有「掃描漫畫中…」一行字、使用者無法得知進度的問題。
+`frontend/js/scan-progress.js` 是遵循 J1 慣例的獨立模組。掃描期間以**串列 `setTimeout`**（上一輪回應完成才排程下一輪，避免請求堆疊）輪詢 `GET /api/status` 的 `scan_progress`，把「目前掃描到哪一部」與百分比畫在載入指示器內。
 
 ### DOM 結構
 
@@ -746,21 +721,22 @@ SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定�
 | 方法 | 說明 |
 |------|------|
 | `init({ apiCall, tt })` | 由 `app.js` 的 `bindEvents()` 注入依賴（J4：統一 API 錯誤處理） |
-| `start(indicatorId, { stopOnIdle })` | 開始輪詢；`stopOnIdle: true` 用於啟動恢復，`scan_state` 回到 `idle` 時自動停止 |
+| `start(indicatorId, { stopOnIdle, pollIntervalMs, onIdle })` | 開始串列輪詢；支援自訂輪詢間隔（預設 600ms，最小 100ms），`stopOnIdle: true` 時於 `scan_state === "idle"` 自動停止並觸發 `onIdle` 回呼 |
 | `stop()` | 清除輪詢計時器並隱藏進度條（J3：計時器生命週期） |
+| `mountBookLoaders()` | 冪等掛載書架抽出 SVG 載入動畫至所有 `[data-book-loader]` 插槽（v0.7.21） |
 
 ### 顯示規則
 
 - `total > 0`：顯示百分比與 `目前：{name}`；名稱以 `text-overflow: ellipsis` 截斷
 - `total === 0`：尚未列舉完項目，顯示不確定進度動畫（`is-indeterminate`）
-- 每次輪詢間隔 600ms（`POLL_INTERVAL_MS`）；單次請求失敗只略過該輪，不中斷
+- 手動掃描預設輪詢間隔 600ms（`POLL_INTERVAL_MS`），啟動恢復由 `app.js` 傳入 250ms；單次請求失敗只略過該輪，不中斷
 - 翻譯 key：`loading.scan_progress`、`loading.scan_current`、`loading.scan_preparing`（三語皆有）
 
 ### 與掃描流程的整合
 
 | 觸發點 | 使用的指示器 | 停止時機 |
 |--------|-------------|---------|
-| `checkExistingScan()` 偵測到 `restoring` | `#restore-indicator` | `stopOnIdle` 自動停止 |
+| `checkExistingScan()` 偵測到 `restoring` | `#restore-indicator` | `stopOnIdle` 自動停止並觸發 `onIdle` |
 | `loadManga()` 收到 `status === "restoring"` | `#restore-indicator` | 同上 |
 | `rescanFolder()` | `#loading-indicator` | `finally` 呼叫 `ScanProgress.stop()` |
 | `selectAndScanFolder()` | `#loading-indicator` | `finally` 呼叫 `ScanProgress.stop()` |
@@ -772,7 +748,7 @@ SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定�
 
 ## 日誌檢視 — logs.js（v0.7.11）
 
-`frontend/js/logs.js` 是遵循 J1 慣例的獨立模組，對應工具列的「日誌」按鈕
+`frontend/js/logs.js` 是遵循 J1 慣例的獨立模組，對應頂欄「⋯」更多工具選單中的「日誌」項目
 （`#btn-logs`），開啟 `#logs-modal` 顯示後端 `user_config/logs/app.log` 的最近內容。
 
 ### 公開 API
@@ -804,6 +780,25 @@ SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定�
 
 `header.logs`、`logs.title`、`logs.desc`、`logs.refresh`、`logs.clear`、`logs.close`、
 `logs.empty`、`logs.cleared`、`logs.load_failed`、`logs.clear_failed`（三語皆有）。
+
+---
+
+## 本地資料重置 — app-reset.js（v0.7.16）
+
+`frontend/js/app-reset.js` 是遵循 J1 慣例的獨立 IIFE 模組（暴露 `window.AppReset`），負責設定對話框「重置所有本地資料」按鈕（`#btn-reset-app`）與二次確認模態框（`#app-reset-modal`）的完整流程：
+
+### 公開 API
+
+| 方法 | 說明 |
+|------|------|
+| `init({ apiCall, tt, openOverlay, closeOverlay, onResetSuccess })` | 注入依賴、單次快取對話框 DOM 並綁定事件 |
+| `open()` | 重設狀態文字與按鈕後開啟 `#app-reset-modal`（走 `openOverlay`） |
+| `close()` | 關閉確認對話框（走 `closeOverlay`；重置請求進行中不可關閉） |
+| `isOpen()` | 供 `app.js` 的 ESC／右鍵關閉優先序判斷使用 |
+
+### 行為
+
+- 確認後呼叫 `POST /api/app/reset`，停用按鈕並顯示進行中狀態；完成後通知 `onResetSuccess`（`handleAppResetComplete()`）重置前端狀態、篩選條件、主題／語言並回到初始歡迎畫面（保證不觸碰使用者的漫畫檔案）。
 
 ---
 
@@ -852,7 +847,7 @@ function _tt(key, params, fallback) {
 
 - `t()` 找不到 key 時回傳 `null`，`_tt()` 退回使用 fallback（原始中文）
 - 確保語言檔載入失敗時 UI 不會顯示 raw key
-- **189 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags）
+- **269 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags、filter、cover_picker、badges 等）
 
 ### 語言偵測流程
 

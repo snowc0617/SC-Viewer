@@ -145,9 +145,34 @@
             if (!data) { containerEl.innerHTML = ""; return; }
             var tags = data.tags || [];
             var autoTags = data.auto_tags || [];
-            tags.forEach(function (t) { containerEl.appendChild(_createBadge(t, true, false)); });
-            autoTags.forEach(function (n) { containerEl.appendChild(_createBadge({ name: n }, false, true)); });
-            if (tags.length === 0 && autoTags.length === 0) {
+            var userTags = [];
+            var autoBadges = [];
+            var seenAutoNames = {};
+
+            // 後端 /api/manga/{id}/tags 回傳的 tags 已含 is_auto 定義；
+            // 分離使用者標籤與自動標籤並依名稱去重，避免自動標籤重複渲染兩次
+            tags.forEach(function (t) {
+                if (t && t.is_auto) {
+                    var key = String(t.name || "").toLowerCase();
+                    if (key && !seenAutoNames[key]) {
+                        seenAutoNames[key] = true;
+                        autoBadges.push(t);
+                    }
+                } else if (t) {
+                    userTags.push(t);
+                }
+            });
+            autoTags.forEach(function (n) {
+                var key = String(n || "").toLowerCase();
+                if (key && !seenAutoNames[key]) {
+                    seenAutoNames[key] = true;
+                    autoBadges.push({ name: n });
+                }
+            });
+
+            userTags.forEach(function (t) { containerEl.appendChild(_createBadge(t, true, false)); });
+            autoBadges.forEach(function (a) { containerEl.appendChild(_createBadge(a, false, true)); });
+            if (userTags.length === 0 && autoBadges.length === 0) {
                 var hint = document.createElement("span");
                 hint.style.cssText = "font-size:0.8rem;color:var(--text-muted);font-style:italic;";
                 hint.textContent = _tt("tags.no_tags", null, "尚無標籤");
@@ -298,6 +323,7 @@
         if (userTags.length === 0) {
             var empty = document.createElement("span");
             empty.className = "tags-manage-empty";
+            empty.setAttribute("data-i18n", "tags.no_custom");
             empty.textContent = _tt("tags.no_custom", null, "尚無自訂標籤");
             _dom.tagsManageList.appendChild(empty);
             return;
@@ -428,13 +454,37 @@
             });
         }
 
-        // 預覽頁 combobox — 聚焦展開、輸入過濾
+        // 預覽頁 combobox — 聚焦展開、輸入過濾、Enter 直接套用、失焦收合
         if (_dom.previewTagsCombo && !_dom.previewTagsCombo._bound) {
             _dom.previewTagsCombo._bound = true;
             _dom.previewTagsCombo.addEventListener("focus", function () { openComboDropdown(); });
             _dom.previewTagsCombo.addEventListener("input", function () { _filterComboOptions(); });
+            _dom.previewTagsCombo.addEventListener("blur", function () { closeComboDropdown(); });
             _dom.previewTagsCombo.addEventListener("keydown", function (e) {
-                if (e.key === "Escape") closeComboDropdown();
+                if (e.key === "Escape") {
+                    e.stopPropagation();
+                    closeComboDropdown();
+                    _dom.previewTagsCombo.blur();
+                    return;
+                }
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    var combo = _dom.previewTagsCombo;
+                    var kw = (combo.value || "").trim().toLowerCase();
+                    var currentIds = combo._currentIds || [];
+                    var candidates = _definitions.filter(function (t) {
+                        if (t.is_auto) return false;
+                        if (currentIds.indexOf(t.id) >= 0) return false;
+                        if (kw && t.name.toLowerCase().indexOf(kw) < 0) return false;
+                        return true;
+                    });
+                    if (candidates.length === 0) return;
+                    var exact = kw
+                        ? candidates.find(function (t) { return t.name.toLowerCase() === kw; })
+                        : null;
+                    var chosen = exact || candidates[0];
+                    _addTagAndRefresh(combo._mangaId, chosen.id);
+                }
             });
         }
     }
@@ -485,6 +535,7 @@
     // ==================================================================
     window.Tags = {
         initSettingsPanel: initSettingsPanel,
+        refreshSettingsList: _renderTagManageList,
         refreshAfterFolderScan: refreshAfterFolderScan,
         renderMangaTags: renderMangaTags,
         _buildComboBox: _buildComboBox,

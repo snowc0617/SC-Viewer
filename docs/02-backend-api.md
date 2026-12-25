@@ -59,7 +59,7 @@ app.add_middleware(CORSMiddleware,
 | DELETE | /api/logs | 清除應用程式日誌與輪替備份（v0.7.11） |
 | POST | /api/select-folder | 選取漫畫根目錄 |
 | POST | /api/rescan | 重新掃描漫畫目錄 |
-| GET | /api/manga | 取得漫畫清單（支援分頁、搜尋、排序、書籤過濾、標籤過濾 tag_id） |
+| GET | /api/manga | 取得漫畫清單（支援分頁、搜尋、排序、書籤／多標籤 `tag_ids` + `tag_mode`／檔案類型／無封面過濾） |
 | GET | /api/thumbnail/{manga_id} | 取得漫畫封面縮圖 |
 | POST | /api/open/{manga_id} | 以系統程式開啟漫畫 |
 | GET | /api/random | 隨機選取一部漫畫 |
@@ -468,26 +468,25 @@ def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[byte
   "tags": [{"id": "tag_1", "name": "...", "color": "..."}, ...]
 }
 ```
-- ⚠ 每次調用會完全取代舊有的標記，不支援增量新增/刪除。前端需先 GET 取得現有標記，修改後再 PUT 整組
-- 傳入空陣列 `"tag_ids": []` 可清除該漫畫所有標記
-- 傳入不存在的 tag_id 會回傳 400 錯誤
+- ⚠ 每次調用會完全取代舊有的標記，不支援增量新增/刪除。前端需先 GET 取得現有標記，修改後再 POST 整組
+- 傳入空陣列 `[]` 可清除該漫畫所有標記
+- 寫入 `manga_tags.json` 失敗會回傳 500 錯誤
 
 ---
 
 ### GET /api/tags/definitions — 取得所有標籤定義
 
-回傳 `tag_definitions.json` 中所有使用者自訂的標籤定義。
+回傳 `tag_definitions.json` 中所有標籤定義（含使用者自訂與自動標籤），並附帶目前漫畫庫中各標籤對應的漫畫數 `count`。
 
 - **回傳**：
 ```json
 {
   "tags": [
-    {"id": "tag_1", "name": "連載中", "color": "#ff0000", "description": "仍在連載的作品"},
-    {"id": "tag_2", "name": "已完結", "color": "#00ff00", "description": ""}
+    {"id": "tag_1", "name": "連載中", "color": "#ff0000", "is_auto": false, "count": 12},
+    {"id": "tag_2", "name": "已完結", "color": "#00ff00", "is_auto": false, "count": 8}
   ]
 }
 ```
-- 依 `name` 字母序排列
 
 ---
 

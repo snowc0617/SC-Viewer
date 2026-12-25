@@ -33,6 +33,7 @@ from backend.logging_setup import (
 )
 from backend.paths import get_base_dir
 from backend.utils import safe_print as _safe_print
+from backend.win32_window import Win32WindowController, set_app_user_model_id
 
 # 專案基準目錄：開發環境為原始碼根目錄，編譯後（Nuitka standalone）為 .exe 同層目錄。
 # 集中由 backend.paths 解析，避免相對 __file__ 在編譯後定位錯誤。
@@ -219,10 +220,12 @@ def _get_primary_work_area() -> Optional[tuple[int, int, int, int]]:
 
 class WindowControls:
     """
-    無邊框視窗的控制介面（v0.7.7）
-    =================================
-    frameless 視窗沒有原生標題列，最小化／最大化／關閉改由前端自繪的按鈕，
+    無邊框視窗的控制介面（v0.7.7 / v0.7.29 Windows 原生增強）
+    ======================================================
+    桌面模式隱藏原生標題列，最小化／最大化／關閉改由前端自繪按鈕，
     透過 pywebview 的 js_api 呼叫本類別（`window.pywebview.api.*`）。
+    Windows 平台透過 Win32WindowController 保留原生貼齊列（Snap Layouts）、
+    Aero Snap、原生最大化與邊緣縮放；非 Windows 平台維持工作區模擬最大化。
     以底線開頭的成員不會被暴露給前端。
     """
 
@@ -230,8 +233,10 @@ class WindowControls:
         self,
         default_size: tuple[int, int],
         work_area: Optional[tuple[int, int, int, int]] = None,
+        win32_ctrl: Optional[Win32WindowController] = None,
     ) -> None:
         self._window = None
+        self._win32 = win32_ctrl
         self._maximized = work_area is not None
         self._restore_bounds: Optional[tuple[int, int, int, int]] = None
         self._default_size = default_size
@@ -247,11 +252,32 @@ class WindowControls:
         self._window = window
         self._requested_outer = (int(size[0]), int(size[1]))
 
+    def _has_win32_native(self) -> bool:
+        return self._win32 is not None and self._win32.is_attached
+
     # ------------------------------------------------------------------
     # 暴露給前端的方法
     # ------------------------------------------------------------------
+    def has_native_drag(self) -> bool:
+        """目前是否啟用 Windows 原生標題列拖曳與貼齊列支援"""
+        return self._has_win32_native()
+
+    def start_drag(self) -> bool:
+        """發起 Windows 原生視窗拖曳（觸發 Win11 貼齊列與 Aero Snap）"""
+        if not self._has_win32_native():
+            return False
+        return self._win32.start_drag()
+
+    def start_resize(self, edge: str) -> bool:
+        """發起 Windows 原生頂緣／上角縮放（最大化狀態自動略過）"""
+        if not self._has_win32_native() or not isinstance(edge, str):
+            return False
+        return self._win32.start_resize(edge)
+
     def is_maximized(self) -> bool:
-        """目前是否為（自繪的）最大化狀態，供前端決定按鈕圖示"""
+        """目前是否為最大化狀態，供前端決定按鈕圖示"""
+        if self._has_win32_native():
+            return self._win32.is_maximized()
         return self._maximized
 
     def minimize(self) -> bool:
@@ -268,16 +294,18 @@ class WindowControls:
         self._window.destroy()
         return True
 
-    def toggle_maximize(self, x: int, y: int, width: int, height: int) -> bool:
+    def toggle_maximize(
+        self, x: int = 0, y: int = 0, width: int = 0, height: int = 0
+    ) -> bool:
         """
         切換最大化／還原，回傳切換後是否為最大化。
 
-        :param x: 目前螢幕工作區左緣（CSS 像素＝邏輯像素）
-        :param y: 目前螢幕工作區上緣
-        :param width: 工作區寬度
-        :param height: 工作區高度
-        :return: 切換後是否為最大化
+        Windows 平台直接呼叫原生 ShowWindow（支援 Win11 貼齊列與工作列避讓）；
+        其他平台沿用目前螢幕工作區矩形做 move + resize。
         """
+        if self._has_win32_native():
+            return self._win32.toggle_maximize()
+
         if self._window is None:
             return self._maximized
 
@@ -303,14 +331,12 @@ class WindowControls:
         """
         前端回報 WebView 內容區尺寸（`window.innerWidth` / `window.innerHeight`）。
 
-        Windows 建立無邊框視窗時，實際內容區會比要求的尺寸略小（本機在 200% DPI
-        下約 13×36 CSS px），導致「貼齊工作區」實際上留了一圈縫。這裡以
-        「要求尺寸 − 實際內容區」量出外框差距，之後的要求一併補上並立即重貼。
-
-        :param width: 內容區寬度（CSS 像素）
-        :param height: 內容區高度
-        :return: 是否因此重新貼齊了工作區（需要時前端可再回報一次收斂）
+        Windows 原生 WM_NCCALCSIZE 模式由系統精準對齊工作區，無需額外補償；
+        其他無邊框平台以此量出外框差距並重貼工作區。
         """
+        if self._has_win32_native():
+            return False
+
         if self._window is None or self._requested_outer is None:
             return False
 
@@ -365,6 +391,9 @@ def main():
     setup_logging()
     install_exception_hooks()
 
+    # Windows：在建立任何視窗前設定獨立 AppUserModelID，避免工作列顯示 Python 預設圖示
+    set_app_user_model_id()
+
     server_url = f"http://{args.host}:{args.port}"
 
     # --- 步驟 1：在背景執行緒啟動 FastAPI ---
@@ -378,20 +407,33 @@ def main():
     # --- 步驟 2：等待伺服器就緒 ---
     wait_for_server(server_url, server_thread=server_thread)
 
-    # --- 步驟 3：建立 pywebview 桌面視窗（無邊框 + 自繪標題列，v0.7.7）---
+    # --- 步驟 3：建立 pywebview 桌面視窗 ---
     window_title = "SC-Viewer - 本機漫畫管理工具"
+    icon_path = PROJECT_ROOT / "logo" / "sclogo.ico"
+    use_win32_native = sys.platform == "win32"
 
-    # 能以工作區開場就貼齊工作區（等同最大化，但不會蓋住工作列）
-    work_area = _get_primary_work_area()
-    if work_area:
-        win_x, win_y, win_width, win_height = work_area
-    else:
+    win32_ctrl: Optional[Win32WindowController] = None
+    work_area = None
+    if use_win32_native:
+        # Windows：保留標準視窗樣式，於 before_show 透過 WM_NCCALCSIZE 移除原生標題列，
+        # 藉此支援 Win11 貼齊列、Aero Snap、邊緣縮放與不蓋工作列的原生最大化；
+        # 並停用 pywebview 內建的 JS SetWindowPos 拖曳，改由前端呼叫原生 start_drag()。
+        win32_ctrl = Win32WindowController(icon_path=icon_path)
+        webview.settings["DRAG_REGION_SELECTOR"] = ".pywebview-native-drag-disabled"
         win_x, win_y = None, None
         win_width, win_height = args.window_width, args.window_height
+    else:
+        work_area = _get_primary_work_area()
+        if work_area:
+            win_x, win_y, win_width, win_height = work_area
+        else:
+            win_x, win_y = None, None
+            win_width, win_height = args.window_width, args.window_height
 
     window_controls = WindowControls(
         default_size=(args.window_width, args.window_height),
         work_area=work_area,
+        win32_ctrl=win32_ctrl,
     )
 
     window = webview.create_window(
@@ -404,18 +446,25 @@ def main():
         min_size=(800, 500),
         resizable=True,
         fullscreen=False,
-        frameless=True,    # 隱藏原生標題列，改用前端自繪的標題列
-        easy_drag=False,   # 只有 .pywebview-drag-region 區域可拖曳視窗
+        maximized=use_win32_native,
+        frameless=not use_win32_native,  # Windows 改由 WM_NCCALCSIZE 移除標題列
+        easy_drag=False,
         text_select=True,
         js_api=window_controls,
     )
     window_controls._bind(window, (win_width, win_height))
 
+    if win32_ctrl is not None:
+        # 注意：pywebview Event 依參數名稱 'window' 傳入視窗物件
+        def _on_before_show(window):
+            win32_ctrl.attach(window, start_maximized=True)
+
+        window.events.before_show += _on_before_show
+
     # --- 步驟 4：啟動桌面應用程式（阻塞式） ---
     _safe_print(f"[桌面] 開啟 SC-Viewer 視窗 → {server_url}")
 
     # 視窗標題欄與工作欄圖示：優先使用專案 logo（開發與編譯後皆由 logo/ 目錄提供）
-    icon_path = PROJECT_ROOT / "logo" / "sclogo.ico"
     webview.start(
         debug=args.debug,
         private_mode=True,
