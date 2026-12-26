@@ -6,7 +6,7 @@
  *
  * 結構重點（v0.7.19 版面重構）：
  *   - 單層融合式頂部導覽列（整合無邊框桌面視窗按鈕）+ Ghost Icon 減壓
- *   - 頂欄 / 篩選面板 / 視圖微條 / 封面牆共用 --container-max 對齊基準線
+ *   - 頂欄採滿版寬度（v0.7.30），篩選面板 / 視圖微條 / 封面牆共用 --container-max 對齊基準線
  *   - 海報級封面卡片（書籤毛玻璃膠囊、統一兩行標題、三檔密度切換）
  *   - 統一雙欄漫畫詳情頁（合併原 Lightbox 與 Preview；Lightbox 專職封面大圖）
  *   - 緊湊桌面對話框（取消 4rem 置中大圖示模板）與全站 Lucide 線條圖示
@@ -371,14 +371,18 @@ body.theme-prism {
 
 .header-inner {
     width: 100%;
-    max-width: var(--container-max);
-    margin: 0 auto;
     padding: 0 var(--gutter);
     height: 100%;
     display: grid;
     grid-template-columns: 1fr minmax(260px, 500px) 1fr;
     align-items: center;
     gap: 16px;
+}
+
+/* 桌面無邊框模式下將品牌與視窗三鍵貼近視窗左右兩緣，符合原生標題列操作習慣 */
+body.has-titlebar .header-inner {
+    padding-left: 18px;
+    padding-right: 12px;
 }
 
 .header-left {

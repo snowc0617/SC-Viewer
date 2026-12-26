@@ -15,8 +15,8 @@
 
 - **用途**：管理本機漫畫資料夾，透過封面牆瀏覽漫畫
 - **運行方式**：`python run.py` → 啟動 FastAPI 後端 (port 8765) + pywebview 桌面視窗
-- **當前版本**：v0.7.29-alpha
-- **平台**：Windows 11（也支援 macOS/Linux）
+- **當前版本**：v0.8.0-beta
+- **平台**：Windows 10 / 11（後續更新計畫支援 macOS / Linux）
 - **語言**：程式註解與文件使用繁體中文
 
 ## 快速指令

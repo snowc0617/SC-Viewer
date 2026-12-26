@@ -44,20 +44,30 @@ RUNTIME_DATA_DIRS = ("user_config", ".thumb_cache")
 
 def check_optional_packages() -> list:
     """
-    檢查可選依賴是否安裝，回傳可加入命令列的 --include-package 參數。
+    檢查可選依賴是否安裝，回傳可加入命令列的 --include-package / --include-package-data 參數。
 
-    rarfile（RAR/CBR）與 natsort（自然排序）在原始碼中皆為 try/except
-    保護的可選依賴：打包環境有裝，產物就支援；沒裝則產物自動降級跳過。
+    pypdfium2（PDF）、rarfile（RAR/CBR）與 natsort（自然排序）在原始碼中皆為
+    try/except 保護的可選依賴：打包環境有裝，產物就支援；沒裝則自動降級跳過。
     """
     extra = []
-    for name in ("rarfile", "natsort"):
+    optional_specs = (
+        ("pypdfium2", "PDF 漫畫閱讀支援", True),
+        ("rarfile", "RAR/CBR 壓縮檔（需目標機另有 unrar 命令）", False),
+        ("natsort", "檔名自然排序", False),
+    )
+    for name, desc, include_data in optional_specs:
         if importlib.util.find_spec(name) is None:
-            print(f"[build] ! 未安裝 {name}：產物將不支援 "
-                  f"{'RAR/CBR 壓縮檔（需目標機另有 unrar 命令）' if name == 'rarfile' else '檔名自然排序'}。")
+            print(f"[build] ! 未安裝 {name}：產物將不支援 {desc}。")
             print(f"[build]   需要支援時請先執行：pip install {name}")
         else:
             # 注意：Nuitka 的 --include-package 僅接受等號形式（--include-package=xxx）
             extra.append(f"--include-package={name}")
+            if include_data:
+                extra.append(f"--include-package-data={name}")
+            # pypdfium2 v4 將 pdfium 原生 DLL 放在獨立套件 pypdfium2_raw 中
+            if name == "pypdfium2" and importlib.util.find_spec("pypdfium2_raw") is not None:
+                extra.append("--include-package=pypdfium2_raw")
+                extra.append("--include-package-data=pypdfium2_raw")
     return extra
 
 
@@ -92,6 +102,8 @@ def build() -> int:
 
         # --- 前端靜態資源與圖示（完整複製整個目錄）---
         "--include-data-dir=frontend=frontend",
+        # 排除本地設計草稿（.gitignore 忽略項），不隨發布包散佈
+        "--noinclude-data-files=frontend/concept-*.html",
         "--include-data-dir=logo=logo",
         "--include-data-dir=icon=icon",
 
@@ -151,10 +163,7 @@ def build() -> int:
 
         # --- 可選依賴（存在才有意義，缺少不影響核心）---
         "--include-package=multipart",   # python-multipart（檔案上傳）
-        # pypdfium2：PDF 漫畫支援（含 pdfium 原生 DLL，須打包資料檔）
-        "--include-package=pypdfium2",
-        "--include-package-data=pypdfium2",
-        # rarfile / natsort：可選依賴，依打包環境是否安裝動態加入
+        # pypdfium2 / rarfile / natsort：可選依賴，依打包環境是否安裝動態加入
         *check_optional_packages(),
 
         # --- 控制台視窗（隱藏黑窗）---
@@ -172,8 +181,8 @@ def build() -> int:
         "--product-name=SC-Viewer",
         # Nuitka 規定：只要給了 company/product name，就必須一併提供版本號，
         # 否則會 FATAL 中止。版本號須為純數字（不可含 -alpha 等字尾）。
-        "--file-version=0.7.3",
-        "--product-version=0.7.3",
+        "--file-version=0.8.0",
+        "--product-version=0.8.0",
         # exe 圖示（logo/sclogo.ico 存在時套用）
         "--windows-icon-from-ico=logo/sclogo.ico",
 

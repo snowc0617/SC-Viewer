@@ -1,10 +1,80 @@
 # SC-Viewer 版本更新歷史（封存）
 
-> **封存檔** — 收錄 v0.7.19-alpha 及更早版本的更新記錄。
+> **封存檔** — 收錄 v0.7.21-alpha 及更早版本的更新記錄。
 > 僅在排查歷史回歸 Bug、需要查閱舊版行為時才閱讀。
 > 現行版本請看 [`changelog.md`](changelog.md)。
 >
 > 本檔舊條目提到的 `agent.md` 是合併前的歷史檔名，內容現已整合進 [`AGENTS.md`](../AGENTS.md)。
+
+---
+
+## v0.7.21-alpha — 掃描載入動畫改為「書架抽出」純 SVG＋CSS 動畫
+
+**日期**：2026-12-19
+
+### 功能說明
+
+將漫畫庫掃描與啟動恢復時的圓圈 `.spinner` 替換為更具漫畫／書架意象的「書架抽出（Bookshelf Pull）」純 SVG＋CSS 動畫：
+
+- **適用範圍**：涵蓋手動掃描／重新掃描（`#loading-indicator`）與背景啟動恢復（`#restore-indicator`）兩處掃描指示器；封面牆、閱讀器、燈箱與預覽縮圖等一般覆蓋層維持既有 `.spinner`
+- **六主題自適應**：SVG 線條採 `stroke: currentColor` 搭配 `var(--accent)`，深色／淺色／復古／午夜藍／黑曜石／黑白漫畫皆自動對應強調色
+- **無障礙支援**：掃描指示器補上 `role="status"`、裝飾性 SVG 設 `aria-hidden="true"`（沿用多語言狀態文字），並在 `@media (prefers-reduced-motion: reduce)` 下停用書本動畫
+
+### 技術決策
+
+- **單一範本避免重複標記（AGENTS.md G5）**：於 `frontend/index.html` 定義單一 `<template id="book-loader-template">`，透過 `frontend/js/scan-progress.js` 的 `mountBookLoaders()` 冪等克隆至 `[data-book-loader]` 插槽（避開 SVG `<use>` 封閉 Shadow DOM 導致外部 CSS keyframes 失效的問題）
+
+### 驗證
+
+- `node --check frontend/js/scan-progress.js` 通過
+- `python -m pytest tests/ -q` 全部 **105 passed**
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/index.html` | 新增 `<template id="book-loader-template">`，將 `#restore-indicator` 與 `#loading-indicator` 內的 `.spinner` 改為 `[data-book-loader]` 插槽並更新靜態資源版本參數 |
+| `frontend/js/scan-progress.js` | 新增 `mountBookLoaders()` 冪等掛載書架抽出 SVG 範本 |
+| `frontend/css/style.css` | 新增 `.book-loader` / `.l-pull` / `@keyframes anim-pull` 樣式與 `prefers-reduced-motion` 規則 |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新前端文檔、版本歷史與封存 v0.7.11 |
+
+---
+
+## v0.7.20-alpha — 新增介面內「從漫畫內頁挑選封面」功能，並修復更換封面對話框選擇器失效
+
+**日期**：2026-12-19
+
+### 功能說明
+
+過去更換封面需彈出作業系統檔案對話框盲找圖片，且壓縮檔（ZIP/CBZ/RAR/CBR）與 PDF 無法直接從內頁挑選封面。本版讓使用者直接在前端 UI 視覺化挑頁設為封面，並同步修復 v0.7.19 更換封面無效的回歸問題：
+
+- **UI 內頁縮圖挑選器**：開啟「設定／更換封面」對話框時直接載入該漫畫的內頁縮圖網格（5×3 分頁），單擊選中並顯示頁碼提示、雙擊直接套用；同時支援資料夾、壓縮檔與 PDF
+- **保留外部圖片選項**：左下角保留「從本機選擇圖片」按鈕，想用電腦裡其他外部圖片時仍可走原本檔案選取流程
+- **即時刷新封面快取**：套用完成後為漫畫附加 `_coverRev` 時間戳避開瀏覽器快取，封面牆與詳情頁立即顯示新封面
+- **修復回歸**：修復 v0.7.19 移除 `.modal-icon` 後 `openCoverUploadModal()` 查詢 `null` 導致點擊更換封面無效的問題
+
+### 技術決策
+
+- **後端共用提交與記憶體寫入（AGENTS.md P1 / P3）**：`CoverManager` 抽取 `_commit_cover_tmp()` 並新增 `set_cover_bytes()`（原子替換、失敗回滾並清理不同副檔名的舊自訂封面）；`main.py` 抽取 `_finalize_custom_cover()` 與 `_apply_custom_cover_bytes()`，新增 `POST /api/manga/{manga_id}/cover-from-page`（壓縮檔維持記憶體讀取不解壓）
+- **前端獨立模組（AGENTS.md J1 / J4 / J6）**：新建 `frontend/js/cover-picker.js`（IIFE、`window.CoverPicker`）管理內頁縮圖網格、分頁、選取狀態與請求序號防競態
+
+### 驗證
+
+- `python -m py_compile backend/covers.py backend/main.py` 與 `node --check`（`cover-picker.js` / `app.js`）通過
+- 三語 JSON 與所有 JS `getElementById` 交叉檢查 0 缺失
+- `python -m pytest tests/ -q` 全部 **105 passed**（含新增 `tests/test_cover_from_page.py` 2 個整合／回滾測試）
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/covers.py` | 抽取 `_commit_cover_tmp()`、新增 `set_cover_bytes()` 並清理舊副檔名封面 |
+| `backend/main.py` | 抽取 `_finalize_custom_cover()` / `_apply_custom_cover_bytes()` / `_get_folder_image_list()`，新增 `POST /api/manga/{manga_id}/cover-from-page` |
+| `frontend/js/cover-picker.js` | 新增獨立內頁封面挑選模組（`window.CoverPicker`） |
+| `frontend/index.html`、`frontend/css/style.css`、`frontend/js/app.js` | 封面對話框整合內頁縮圖挑選與外部圖片並存、補齊 `_coverRev` 防快取與修復 `.modal-icon` 空參考 |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | 新增 `cover_picker.*` 三語翻譯鍵 |
+| `tests/test_cover_from_page.py` | 新增資料夾／壓縮檔內頁設封面與失敗回滾測試 |
+| `docs/02-backend-api.md`、`docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新 API、前端模組與版本歷史 |
 
 ---
 

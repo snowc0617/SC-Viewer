@@ -6,7 +6,7 @@
 
 ```
 <body>
-  ├── <header> #app-header（v0.7.19 單層融合式頂欄，54px）
+  ├── <header> #app-header（v0.7.19 單層融合式頂欄，54px；v0.7.30 改為滿版全寬，桌面模式左右緊貼視窗邊緣）
   │   ├── .header-left（品牌與桌面拖曳區 .titlebar-drag、整合目錄切換與計數 #btn-change-folder）
   │   ├── .header-center（整合式搜尋膠囊：搜尋框、清除鈕、Ctrl F 提示、篩選開關 #btn-tag-filter）
   │   └── .header-right（彈性拖曳區、Ghost Icon：書籤／隨機／更多選單⋯（重掃・日誌）／設定、桌面視窗三鍵 #custom-titlebar）
