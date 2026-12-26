@@ -69,7 +69,9 @@
 |------|------|----------|
 | `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗（Windows 端結合 `win32_window.py` 實作原生無邊框、工作列圖示與 Win11 貼齊列；非 Windows 沿用 frameless）；掛載 `/css`、`/js`、`/logo`、`/icon`、`/lang` 靜態資源 |
 | `run.bat` | Windows 啟動檔 | 雙擊以 `pythonw run.py` 無終端機啟動（找不到 `pythonw` 時退回 `python`） |
-| `build_nuitka.py` | 打包腳本 | Nuitka standalone 編譯；隱藏主控台視窗（`--windows-console-mode=disable`）、清理執行期個人資料、可選依賴條件式納入、exe 圖示 |
+| `build_nuitka.py` | 打包腳本 | Nuitka standalone 編譯（輸出 `SC-Viewer.exe` 與 `SC-Viewer.exe.config`）；隱藏主控台視窗（`--windows-console-mode=disable`）、清理執行期個人資料、可選依賴條件式納入、exe 圖示 |
+| `build_installer.py` | 安裝檔腳本 | 搭配 `installer/SC-Viewer.iss` 與 Inno Setup 6 將 `dist/run.dist/` 封裝為免管理員安裝檔 `dist/installer/SC-Viewer-<version>-Setup.exe` |
+| `installer/SC-Viewer.iss` | Inno Setup 腳本 | 免 UAC（`PrivilegesRequired=lowest`）、預設安裝至 `{localappdata}\Programs\SC-Viewer`、三語精靈、覆蓋升級與卸載保留 `user_config/` |
 | `backend/main.py` | API 路由 | 36 個 API 端點（含 `cover-from-page`、`app/reset`、`manga/pages`、`next-episode`、`cache/*`、`logs`），lifespan 三階段恢復（快取 → 增量 → 完整），媒體／縮圖端點多核並行 |
 | `backend/scanner.py` | 漫畫掃描 | MD5 ID、`_safe_print`、單次 `os.scandir()` + Map-Reduce 多執行緒掃描、壓縮檔與 PDF 支援、自動標籤批次寫入 |
 | `backend/page_cache.py` | 頁面清單快取 | 執行緒安全 LRU 快取（資料夾／壓縮檔／PDF 頁面清單），以 `(st_mtime_ns, st_size)` 指紋自動失效（v0.7.23） |

@@ -430,6 +430,27 @@ html {
 
 ---
 
+## 陷阱 28：Nuitka 產物缺少 `SC-Viewer.exe.config` 時，低完整性目錄或未解除封鎖的 ZIP 會導致 `clr_loader` 無法載入 `Python.Runtime.dll`
+
+❌ **問題**：在帶有 Windows `Low Mandatory Level` 的目錄（例如特定開發／沙盒工作區）或從網路下載後未手動「解除封鎖（Mark of the Web / `Zone.Identifier`）」的 ZIP 解壓目錄下直接執行 `dist/run.dist/SC-Viewer.exe`（舊版為 `run.exe`）時，後端能正常啟動，但進入 `webview.start()` 載入 `winforms` 後端會立即拋出：
+```text
+RuntimeError: Failed to resolve Python.Runtime.Loader.Initialize from ...\pythonnet\runtime\Python.Runtime.dll
+```
+原因是 .NET Framework 4.x 預設禁止 CLR 從不可信／低完整性來源解析託管組件入口點。
+
+✅ **修法**：`build_nuitka.py` 於編譯完成後呼叫 `write_dotnet_config()`，在 `SC-Viewer.exe` 同層寫入標準 .NET 應用程式組態檔 `SC-Viewer.exe.config`：
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true" />
+  </runtime>
+</configuration>
+```
+發布 ZIP 或透過 `installer/SC-Viewer.iss` 打包安裝檔時，必須保留 `SC-Viewer.exe.config` 與 `SC-Viewer.exe` 同層，確保終端使用者直接啟動即可正常運行。
+
+---
+
 ## 相關文檔
 
 - [漫畫掃描器](03-scanner.md) — ID 系統與 safe_print 詳細說明

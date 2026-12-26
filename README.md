@@ -25,16 +25,15 @@ SC-Viewer 是一款專為本機漫畫庫打造的桌面管理工具。透過封�
 
 ## 快速開始
 
-### 方式一：下載免安裝 ZIP（Windows 推薦）
+### 方式一：下載 Windows 安裝版或免安裝 ZIP（推薦）
 
-無需安裝 Python 或任何環境依賴，下載解壓即可使用：
+無需安裝 Python 或任何環境依賴，前往 [**Releases 頁面**](https://github.com/snowc0617/SC-viewer/releases) 擇一下載：
 
-1. 前往 [**Releases 頁面**](https://github.com/snowc0617/SC-viewer/releases) 下載最新版本的 `.zip` 壓縮檔。
-2. 將壓縮檔完整解壓縮至任意資料夾。
-3. 進入解壓後的資料夾，雙擊執行 **`run.exe`** 即可啟動應用程式。
+- **安裝版（`SC-Viewer-<version>-Setup.exe`）**：免系統管理員權限、不跳 UAC，預設安裝至 `%LOCALAPPDATA%\Programs\SC-Viewer`，支援繁中／簡中／英文精靈、開始功能表與可選桌面捷徑、覆蓋升級，解除安裝時預設保留 `user_config/`。
+- **免安裝 ZIP（`.zip`）**：將壓縮檔完整解壓至任意資料夾後，雙擊執行 **`SC-Viewer.exe`** 即可啟動。
 
 > [!TIP]
-> - 打包版本採用獨立資料夾（Standalone）模式，啟動快速且不易觸發防毒軟體誤報。**請保留資料夾內所有檔案結構，勿將 `run.exe` 單獨移出執行**（可建立桌面捷徑）。
+> - 打包版本採用獨立資料夾（Standalone）模式，啟動快速且不易觸發防毒軟體誤報。**請保留資料夾內所有檔案結構（含 `SC-Viewer.exe.config`），勿將 `SC-Viewer.exe` 單獨移出執行**（可建立桌面捷徑）。
 > - 首次啟動時會在程式同層自動建立 `user_config/`（設定、書籤、標籤、日誌）與 `.thumb_cache/`（縮圖快取）。更新版本時只要保留 `user_config/` 即可延續個人設定。
 
 ### 方式二：從原始碼執行（開發者）
@@ -56,7 +55,7 @@ python run.py
   python run.py --debug               # 開發模式（保留終端機，右鍵 → Inspect 開啟 DevTools）
   python run.py --window-width 1600   # 自訂初始視窗寬度
   ```
-- **自行打包 Windows 版**：安裝 `pip install nuitka zstandard` 後執行 `python build_nuitka.py`，產物位於 `dist/run.dist/`（執行檔為 `run.exe`）。
+- **自行打包 Windows 版**：安裝 `pip install nuitka zstandard` 後執行 `python build_nuitka.py`，產物位於 `dist/run.dist/`（執行檔為 `SC-Viewer.exe`）；若已安裝 Inno Setup 6，接著執行 `python build_installer.py` 即可輸出安裝檔 `dist/installer/SC-Viewer-<version>-Setup.exe`。
 
 ---
 
@@ -111,7 +110,7 @@ python run.py
 
 ## 故障排除與日誌檢視
 
-打包版 `run.exe` 與 `run.bat` 預設**會隱藏終端機視窗**，執行狀態與錯誤皆寫入日誌檔：
+打包版 `SC-Viewer.exe` 與 `run.bat` 預設**會隱藏終端機視窗**，執行狀態與錯誤皆寫入日誌檔：
 
 1. **在應用程式內檢視**：點擊右上角工具列 **「⋯」** → **「日誌」**，即可即時檢視最近 300 筆執行紀錄（支援自動更新與清除）。
 2. **無法啟動或閃退時**：開啟程式目錄下的 `user_config/logs/app.log`（UTF-8 純文字，單檔上限 2MB，最多保留 3 份輪替備份 `app.log.1` ~ `app.log.3`），可查看埠號佔用（預設 `8765`）或例外堆疊；回報問題時建議附上相關片段。
@@ -169,7 +168,9 @@ python -m pytest tests/ -v
 mangabu/
 ├── run.py                    # 桌面應用進入點（uvicorn + pywebview）
 ├── run.bat                   # Windows 雙擊啟動（透過 pythonw 隱藏終端機）
-├── build_nuitka.py           # Nuitka standalone 打包腳本
+├── build_nuitka.py           # Nuitka standalone 打包腳本（輸出 SC-Viewer.exe）
+├── build_installer.py        # Inno Setup 安裝檔建置腳本
+├── installer/                # Inno Setup 腳本（SC-Viewer.iss）與繁／簡中語言檔
 ├── requirements.txt          # Python 依賴
 ├── README.md                 # 繁體中文說明（本文件）
 ├── README.zh-CN.md           # 簡體中文說明

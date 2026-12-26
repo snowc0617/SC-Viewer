@@ -15,16 +15,18 @@
 ### 變更項目
 
 - **升版至第一次 Beta 公開測試版本（`v0.8.0-beta`）**：同步更新 FastAPI `version`（`0.8.0-beta`）、Nuitka 編譯檔／產品版本號（`0.8.0`）與專案文檔版本資訊
-- **三語 README 與 GitHub 語言切換**：重構 `README.md`（繁體中文）並新增 `README.zh-CN.md`（簡體中文）與 `README.en.md`（英文），頂部提供 GitHub 原生三語切換列、免安裝 ZIP（直接執行 `run.exe`）快速開始指南、分類核心功能、折疊式開發者專案結構與 API 列表，以及文末 AI 輔助開發工具聲明區塊
+- **Nuitka 輸出改名與 Inno Setup 安裝版（`SC-Viewer-0.8.0-Setup.exe`）**：將 `build_nuitka.py` 輸出執行檔改為 `SC-Viewer.exe`（同步更新 `SC-Viewer.exe.config` 並清理舊版殘留檔）；新增 `installer/SC-Viewer.iss`、`build_installer.py` 與完整對齊 Inno Setup 6.5.0+ 的繁中／簡中語言檔（`installer/languages/`），以 `PrivilegesRequired=lowest`（免管理員、免 UAC）預設安裝至 `{localappdata}\Programs\SC-Viewer`，具備固定 AppId 支援覆蓋升級與 `CloseApplications=yes`、套用 `logo/sclogo.ico` 與 `AppUserModelID`、開始功能表／可選桌面捷徑、解除安裝預設保留 `user_config/`（可選清除），並輸出至 `dist/installer/SC-Viewer-0.8.0-Setup.exe`
+- **三語 README 與 GitHub 語言切換**：重構 `README.md`（繁體中文）並新增 `README.zh-CN.md`（簡體中文）與 `README.en.md`（英文），頂部提供 GitHub 原生三語切換列、安裝版與免安裝 ZIP（`SC-Viewer.exe`）快速開始指南、分類核心功能、折疊式開發者專案結構與 API 列表，以及文末 AI 輔助開發工具聲明區塊
 
 ### 修改檔案
 
 | 檔案 | 變更 |
 |------|------|
-| `README.md`、`README.zh-CN.md`、`README.en.md` | 重構為三語可切換 README，補齊免安裝 ZIP 啟動說明與開發工具聲明 |
+| `README.md`、`README.zh-CN.md`、`README.en.md` | 重構為三語可切換 README，補齊安裝版／免安裝 ZIP 啟動說明與開發工具聲明 |
 | `backend/main.py` | 同步 FastAPI `version` 至 `0.8.0-beta` |
-| `build_nuitka.py` | 同步 `--file-version` 與 `--product-version` 至 `0.8.0` |
-| `AGENTS.md`、`docs/01-overview.md`、`docs/changelog.md`、`docs/changelog-archive.md` | 同步版本號至 `v0.8.0-beta` 並封存 `v0.7.21-alpha` |
+| `build_nuitka.py` | 同步 `--file-version` 與 `--product-version` 至 `0.8.0`，輸出檔名改為 `SC-Viewer.exe` 與 `SC-Viewer.exe.config` |
+| `installer/SC-Viewer.iss`、`installer/languages/*.isl`、`build_installer.py` | **新增**；Inno Setup 6 免 UAC 三語安裝腳本、繁／簡中語言包與自動化建置包裝腳本 |
+| `AGENTS.md`、`docs/01-overview.md`、`docs/09-pitfalls.md`、`docs/changelog.md`、`docs/changelog-archive.md` | 同步版本號至 `v0.8.0-beta`、更新打包／安裝檔與陷阱 28 說明並封存 `v0.7.21-alpha` |
 
 ---
 

@@ -25,17 +25,16 @@ SC-Viewer is a desktop application for organizing and reading your local manga c
 
 ## Quick Start
 
-### Option 1: Portable ZIP Package (Recommended for Windows)
+### Option 1: Windows Installer or Portable ZIP (Recommended)
 
-No Python installation or environment setup required:
+No Python installation or environment setup required. Download from the [**Releases page**](https://github.com/snowc0617/SC-viewer/releases):
 
-1. Download the latest `.zip` archive from the [**Releases page**](https://github.com/snowc0617/SC-viewer/releases).
-2. Extract the entire archive to any folder.
-3. Open the extracted folder and double-click **`run.exe`** to launch SC-Viewer.
+- **Installer (`SC-Viewer-<version>-Setup.exe`)**: Per-user install with no admin/UAC prompt, installs to `%LOCALAPPDATA%\Programs\SC-Viewer` by default, supports Traditional Chinese / Simplified Chinese / English UI, Start Menu & optional Desktop shortcuts, in-place upgrades, and preserves `user_config/` on uninstall by default.
+- **Portable ZIP (`.zip`)**: Extract the entire archive to any folder and double-click **`SC-Viewer.exe`** to launch.
 
 > [!TIP]
-> - The release is built in Standalone folder mode for faster startup and fewer antivirus false positives. **Keep all files in the extracted folder intact — do not move `run.exe` out by itself** (creating a desktop shortcut is fine).
-> - On first launch, `user_config/` (settings, bookmarks, tags, logs) and `.thumb_cache/` (thumbnail cache) are created automatically beside `run.exe`. Keep `user_config/` when upgrading to preserve your settings.
+> - The release is built in Standalone folder mode for faster startup and fewer antivirus false positives. **Keep all files in the extracted folder intact (including `SC-Viewer.exe.config`) — do not move `SC-Viewer.exe` out by itself** (creating a desktop shortcut is fine).
+> - On first launch, `user_config/` (settings, bookmarks, tags, logs) and `.thumb_cache/` (thumbnail cache) are created automatically beside `SC-Viewer.exe`. Keep `user_config/` when upgrading to preserve your settings.
 
 ### Option 2: Run from Source (Developers)
 
@@ -56,7 +55,7 @@ python run.py
   python run.py --debug               # Debug mode (keeps console, right-click → Inspect for DevTools)
   python run.py --window-width 1600   # Custom initial window width
   ```
-- **Build Windows standalone package yourself**: Install `pip install nuitka zstandard` and run `python build_nuitka.py`. Output will be in `dist/run.dist/` (executable: `run.exe`).
+- **Build Windows standalone package & installer yourself**: Install `pip install nuitka zstandard` and run `python build_nuitka.py` (outputs `dist/run.dist/SC-Viewer.exe`). With Inno Setup 6 installed, run `python build_installer.py` to build `dist/installer/SC-Viewer-<version>-Setup.exe`.
 
 ---
 
@@ -111,7 +110,7 @@ python run.py
 
 ## Troubleshooting & Logs
 
-Both the packaged `run.exe` and `run.bat` **hide the console window by default**. Runtime output and errors are recorded in log files:
+Both the packaged `SC-Viewer.exe` and `run.bat` **hide the console window by default**. Runtime output and errors are recorded in log files:
 
 1. **View inside the app**: Click **`⋯`** in the top-right toolbar → **`Logs`** to view the latest 300 lines (auto-refreshes every 2 seconds, with manual refresh and clear).
 2. **If the app fails to start or crashes**: Open `user_config/logs/app.log` in the application folder (UTF-8 plain text, 2MB per file with up to 3 rotated backups `app.log.1`–`app.log.3`). Check for port conflicts (default `8765`) or exception tracebacks, and attach relevant snippets when reporting issues.
@@ -169,7 +168,9 @@ Detailed module documentation is available in [`docs/`](docs/) (Traditional Chin
 mangabu/
 ├── run.py                    # Desktop entry point (uvicorn + pywebview)
 ├── run.bat                   # Windows launcher (hides console via pythonw)
-├── build_nuitka.py           # Nuitka standalone build script
+├── build_nuitka.py           # Nuitka standalone build script (outputs SC-Viewer.exe)
+├── build_installer.py        # Inno Setup installer build wrapper
+├── installer/                # Inno Setup script (SC-Viewer.iss) & Chinese language packs
 ├── requirements.txt          # Python dependencies
 ├── README.md                 # Traditional Chinese README
 ├── README.zh-CN.md           # Simplified Chinese README
