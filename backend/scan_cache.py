@@ -31,21 +31,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from .paths import BASE_DIR
+from .paths import CONFIG_DIR
 from .scanner import MangaScanner
-from .utils import safe_print as _safe_print
+from .utils import atomic_write_json, safe_print as _safe_print
 
-SCAN_CACHE_FILE = BASE_DIR / "user_config" / "scan_cache.json"
+SCAN_CACHE_FILE = CONFIG_DIR / "scan_cache.json"
 MAX_ROOTS = 5  # 最多保留幾個根目錄的快取（避免檔案無限增長）
 
 
 class ScanCacheManager:
-    """管理掃描結果快取的讀寫與頂層驗證"""
+    """管理掃描結果快取的讀寫與頂層驗證（執行緒安全 + 原子寫入）"""
 
     def __init__(self, cache_file: Optional[Path] = None) -> None:
         self.cache_file = cache_file or SCAN_CACHE_FILE
         self._data: dict[str, Any] = {"roots": {}}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.load()
 
     # ------------------------------------------------------------------
@@ -64,15 +64,14 @@ class ScanCacheManager:
                 self._data = {"roots": {}}
 
     def save(self) -> bool:
-        """將快取資料寫回 scan_cache.json"""
-        try:
-            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.cache_file, "w", encoding="utf-8") as f:
-                json.dump(self._data, f, ensure_ascii=False, indent=2)
-            return True
-        except OSError as e:
-            _safe_print(f"[scan-cache] write failed: {e}")
-            return False
+        """將快取資料原子寫回 scan_cache.json"""
+        with self._lock:
+            try:
+                atomic_write_json(self.cache_file, self._data)
+                return True
+            except OSError as e:
+                _safe_print(f"[scan-cache] write failed: {e}")
+                return False
 
     # ------------------------------------------------------------------
     # 查詢與儲存單一根目錄的快取

@@ -26,15 +26,38 @@
 ```
 儲存書籤的漫畫 ID 列表，使用 Python `set` 做 O(1) 查詢。
 
+## 環境變數（Linux NAS / Docker 覆寫）
+
+| 變數名稱 | 預設值 | 說明 |
+|----------|--------|------|
+| `SCVIEWER_CONFIG_DIR` | `<BASE_DIR>/user_config` | 持久化設定、書籤、標籤、掃描快取、日誌與 `custom_covers/` 目錄 |
+| `SCVIEWER_CACHE_DIR` | `<BASE_DIR>/.thumb_cache` | 封面與頁面縮圖快取目錄（可丟棄重建） |
+| `SCVIEWER_MANGA_DIR` | 無 | 伺服器指定的漫畫根目錄（啟動時自動載入，並作為網頁目錄選擇器的沙盒上限） |
+| `SCVIEWER_LOCK_MANGA_DIR` | `0` | 設為 `1` / `true` 且已設定 `SCVIEWER_MANGA_DIR` 時，鎖定漫畫目錄並隱藏切換按鈕 |
+| `SCVIEWER_HEADLESS` | 自動偵測 | Windows/macOS 預設 `0`；Linux 無 `DISPLAY`/`WAYLAND_DISPLAY` 時預設 `1`；`server.py` 預設 `1` |
+| `SCVIEWER_READ_ONLY` | `0` | 設為 `1` / `true` 時啟用唯讀模式（禁止刪除與重新命名漫畫檔案，隱藏前端對應按鈕） |
+| `SCVIEWER_AUTH_USER` | `admin` | 登入帳號（僅在設定 `SCVIEWER_AUTH_PASS` 時生效） |
+| `SCVIEWER_AUTH_PASS` | 無 | 登入密碼（設定後即啟用 HttpOnly Cookie 認證保護所有非白名單 `/api/*`） |
+| `SCVIEWER_AUTH_SECRET` | 自動生成 | HMAC Session 簽章金鑰（未設時自動生成並保存於 `<CONFIG_DIR>/.auth_secret`） |
+| `SCVIEWER_COOKIE_SECURE` | `0` | HTTPS 反向代理下建議設為 `1`，讓 Session Cookie 僅透過 HTTPS 傳送 |
+| `SCVIEWER_SESSION_TTL_SEC` | `604800` | Session 有效秒數（預設 7 天） |
+| `SCVIEWER_CORS_ORIGINS` | 依模式決定 | 逗號分隔允許來源；無頭或認證模式預設空（僅同源），本機桌面預設 `*` |
+| `SCVIEWER_PAGE_THUMB_MAX_MB` | `200` | 頁面縮圖 LRU 淘汰高水位（MB，下限 10；低水位為 75%） |
+| `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC` | `1800` | 長期運行背景定期清理頁面縮圖間隔秒數（設 `0` 停用） |
+| `SCVIEWER_HOST` | `server.py`: `0.0.0.0` / `main.py`: `127.0.0.1` | HTTP 監聽位址 |
+| `SCVIEWER_PORT` | `8765` | HTTP 監聽埠號 |
+
+---
+
 ### `user_config/custom_covers.json`
 ```json
 {
   "covers": {
-    "abc123def456": ".thumb_cache/custom_covers/abc123def456.jpg"
+    "abc123def456": "abc123def456.jpg"
   }
 }
 ```
-漫畫 ID → 自訂封面圖片路徑的對應表。
+漫畫 ID → 自訂封面相對檔名對應表（圖片實體存放於 `user_config/custom_covers/`；舊版 `.thumb_cache/custom_covers/` 的絕對路徑紀錄會在啟動載入時自動遷移）。
 
 ### `user_config/tag_definitions.json`（v0.5.0-alpha 新增）
 ```json
@@ -109,14 +132,13 @@ user_config/logs/
 ├── abc123def456.jpg              # 封面縮圖（400px 寬，JPEG 75%）
 ├── def789ghi012.jpg              # 命名：{manga_id}.jpg
 ├── ...
-├── custom_covers/                # 使用者上傳的自訂封面原圖
-│   ├── abc123def456.jpg          # 命名：{manga_id}.{ext}
-│   └── ...
 └── page_thumbs/                  # 頁面預覽縮圖（跨重啟保留，200MB LRU 淘汰，v0.7.24）
     ├── abc123def456_0.jpg        # 命名：{manga_id}_{page_index}.jpg
     ├── abc123def456_1.jpg        # 200px 寬，JPEG 60%
     └── ...
 ```
+
+> 自訂封面原圖已遷至 `user_config/custom_covers/`（持久化設定目錄），不再存放於 `.thumb_cache/`。
 
 ### 封面縮圖
 - 生成時機：掃描漫畫時自動生成

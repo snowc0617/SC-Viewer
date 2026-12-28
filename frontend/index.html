@@ -80,6 +80,10 @@
                             <img src="/icon/file-text.svg" class="icon-svg-sm" alt="">
                             <span data-i18n="header.logs">檢視日誌</span>
                         </button>
+                        <button id="btn-logout" class="popover-menu-item" type="button" role="menuitem" hidden>
+                            <svg class="ui-svg ui-svg-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                            <span data-i18n="auth.logout">登出</span>
+                        </button>
                     </div>
                 </div>
 
@@ -904,6 +908,64 @@
         </div>
     </div>
 
+    <!-- 網頁版目錄選擇器對話框（無頭／Docker 模式使用） -->
+    <div id="folder-browser-modal" class="cover-upload-modal" style="display: none;">
+        <div class="modal-backdrop" id="folder-browser-backdrop"></div>
+        <div class="modal-content folder-browser-modal-content">
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/icon/folder.svg" class="icon-svg" alt="">
+                    <h2><span data-i18n="folder_browser.title">選擇伺服器漫畫目錄</span></h2>
+                </div>
+                <button id="folder-browser-close" class="dialog-close-btn" type="button" title="關閉" data-i18n-title="settings.close">
+                    <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="dialog-body">
+                <div class="folder-browser-toolbar">
+                    <button id="folder-browser-up" class="btn-subtle btn-compact" type="button" disabled>
+                        <img src="/icon/arrow-left.svg" class="icon-svg-sm" alt=""><span data-i18n="folder_browser.up">上一層</span>
+                    </button>
+                    <div id="folder-browser-path" class="folder-browser-path"></div>
+                </div>
+                <div id="folder-browser-list" class="folder-browser-list"></div>
+                <div id="folder-browser-status" class="cover-upload-status" style="display: none;"></div>
+            </div>
+            <div class="dialog-foot">
+                <button id="folder-browser-cancel" class="btn-secondary" type="button" data-i18n="folder_browser.cancel">取消</button>
+                <button id="folder-browser-confirm" class="btn-primary" type="button" disabled>
+                    <img src="/icon/check.svg" class="icon-svg-sm" alt=""><span data-i18n="folder_browser.select_current">選擇此目錄</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 登入驗證對話框（僅在後端設定 SCVIEWER_AUTH_PASS 時啟用，不可略過） -->
+    <div id="auth-login-modal" class="cover-upload-modal auth-login-modal" style="display: none;">
+        <div class="modal-backdrop"></div>
+        <div class="modal-content auth-login-modal-content">
+            <div class="dialog-head">
+                <div class="dialog-head-title">
+                    <img src="/logo/sclogo.png" class="icon-svg" alt="">
+                    <h2><span data-i18n="auth.title">登入 SC-Viewer</span></h2>
+                </div>
+            </div>
+            <form id="auth-login-form" class="dialog-body auth-form">
+                <p class="modal-description" data-i18n="auth.desc">此伺服器已啟用存取保護，請輸入帳號與密碼。</p>
+                <label class="auth-form-label" for="auth-username" data-i18n="auth.username">帳號</label>
+                <input type="text" id="auth-username" class="rename-input" autocomplete="username" required>
+                <label class="auth-form-label" for="auth-password" data-i18n="auth.password">密碼</label>
+                <input type="password" id="auth-password" class="rename-input" autocomplete="current-password" required>
+                <div id="auth-status" class="cover-upload-status" style="display: none;"></div>
+                <div class="modal-actions">
+                    <button id="auth-submit-btn" class="btn-primary" type="submit">
+                        <span data-i18n="auth.login">登入</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- ============================================================
     通知提示 (Toast)
     ============================================================ -->
@@ -926,6 +988,8 @@
     <script src="js/card-badges.js?v=1.0"></script>
     <script src="js/ui-shell.js?v=1.0"></script>
     <script src="js/cover-picker.js?v=1.0"></script>
+    <script src="js/folder-browser.js?v=1.0"></script>
+    <script src="js/auth.js?v=1.0"></script>
     <script src="js/app.js?v=3.7"></script>
 </body>
 </html>

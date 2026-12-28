@@ -8,6 +8,26 @@
 
 ---
 
+## 未發布 — Linux NAS / Docker P0 基礎抽離（無頭模式、目錄分離與網頁版目錄選擇器）
+
+**日期**：2026-12-28
+
+### 變更項目
+
+- **環境變數與路徑集中解析（`backend/paths.py`）**：支援 `SCVIEWER_CONFIG_DIR`、`SCVIEWER_CACHE_DIR`、`SCVIEWER_MANGA_DIR`、`SCVIEWER_LOCK_MANGA_DIR`、`SCVIEWER_HEADLESS`，並保留 Windows 桌面預設行為 100% 不變
+- **自訂封面遷移至持久化設定目錄（`backend/covers.py`）**：預設存放於 `user_config/custom_covers/`，`custom_covers.json` 改存相對檔名，並於載入時安全單向遷移舊版 `.thumb_cache/custom_covers/` 絕對路徑紀錄
+- **純伺服器啟動器與靜態資源抽離**：將靜態檔案掛載集中至 `backend/main.py` 的 `mount_static_files()`（冪等）；新增無桌面依賴入口 `server.py` 與精簡依賴檔 `requirements-server.txt`
+- **無頭模式與網頁版目錄選擇器**：新增 `GET /api/folders` 與 `POST /api/select-folder-path`（含 `SCVIEWER_MANGA_DIR` 沙盒與鎖定 403 保護），`/api/status` 回傳環境能力旗標；`POST /api/open/{id}` 改用 `subprocess.Popen` 參數清單避免 Shell 注入；前端新增 `frontend/js/folder-browser.js` 並自動隱藏桌面專屬操作與切換為瀏覽器檔案上傳
+- **測試覆蓋**：新增 `tests/test_server_p0.py` 驗證環境變數、封面遷移、靜態掛載、無頭防護、目錄沙盒／鎖定與 `server.py` 無桌面依賴匯入
+- **P1 安全加固、資料可靠性與長運行穩定性**：
+  - 新增零依賴認證模組 `backend/auth.py` 與前端 `frontend/js/auth.js`（`SCVIEWER_AUTH_PASS` 未設時完全停用；啟用後保護 `/api/*`、改密碼舊 Cookie 失效、內建 IP 滑動視窗限流）
+  - 新增唯讀模式（`SCVIEWER_READ_ONLY` / `--read-only`）與動態 CORS 策略（無頭／認證模式預設僅同源）
+  - 修補 `POST /api/apply-cover/{id}`（改為單次核發白名單防 LFI，無頭模式回 400）與 `PUT /api/manga/{id}/rename`（阻擋 `/`、`\`、`..`、控制字元與跨目錄）
+  - 所有 JSON 資料管理器加上 `threading.RLock()` 與 `backend.utils.atomic_write_json()` 原子寫入；掃描器與目錄瀏覽器統一過濾 `@eaDir`、`#recycle`、`@Recycle`、`lost+found` 等 NAS 系統目錄
+  - `lifespan` 新增背景定期頁面縮圖 LRU 淘汰任務（支援 `SCVIEWER_PAGE_THUMB_MAX_MB` 與 `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC`），並新增 `tests/test_security_p1.py`
+
+---
+
 ## v0.8.0-beta — 進入第一次 Beta 公開測試版本（三語 README 重構與版本升版）
 
 **日期**：2026-12-26

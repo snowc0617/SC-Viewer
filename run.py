@@ -70,45 +70,11 @@ def parse_args():
 
 def setup_static_files():
     """
-    設定前端靜態檔案路由
-    將 frontend 目錄掛載到 FastAPI app 上，
-    並設定根路徑指向 index.html
+    設定前端靜態檔案路由（委派給 backend.main.mount_static_files，冪等不重複掛載）
     """
-    from fastapi.staticfiles import StaticFiles
-    from fastapi.responses import FileResponse
-    from backend.main import app
+    from backend.main import app, mount_static_files
 
-    frontend_dir = PROJECT_ROOT / "frontend"
-
-    # 根路由：提供 index.html
-    @app.get("/")
-    async def serve_index():
-        """提供 SC-Viewer 前端主頁面"""
-        index_path = frontend_dir / "index.html"
-        if not index_path.is_file():
-            return FileResponse(index_path, status_code=404)
-        return FileResponse(
-            index_path,
-            media_type="text/html; charset=utf-8",
-        )
-
-    # 掛載靜態資源（CSS、JS、Logo、Icon、Lang）
-    # 防呆：目錄不存在時 StaticFiles 會於掛載階段拋 RuntimeError，
-    # 故先檢查存在性，缺漏時僅警告而不讓整個應用啟動失敗。
-    mounts = {
-        "/css": frontend_dir / "css",
-        "/js": frontend_dir / "js",
-        "/logo": PROJECT_ROOT / "logo",
-        "/icon": PROJECT_ROOT / "icon",
-        "/lang": frontend_dir / "lang",
-    }
-    for route, directory in mounts.items():
-        if directory.is_dir():
-            app.mount(route, StaticFiles(directory=directory), name=route.strip("/"))
-        else:
-            _safe_print(f"[前端] ⚠️ 靜態資源目錄不存在，略過掛載：{route} -> {directory}")
-
-    _safe_print(f"[前端] 靜態檔案目錄：{frontend_dir}")
+    mount_static_files(app)
 
 
 def start_server(host: str, port: int):

@@ -1,0 +1,254 @@
+"""
+Linux NAS / Docker P1 安全加固、資料可靠性與長運行穩定性測試
+============================================================
+涵蓋：
+1. 認證模組與中介層（未啟用放行、未登入 401、登入/Cookie/登出、改密碼舊 Cookie 失效、429 限流）
+2. 唯讀模式 SCVIEWER_READ_ONLY（狀態旗標、刪除/改名 403 且原檔完好）
+3. apply-cover 單次白名單防 LFI 與無頭模式禁用
+4. rename 路徑穿越與非法字元防護
+5. JSON 原子寫入與多執行緒併發讀寫無損毀
+6. NAS 系統隱藏目錄過濾（@eaDir / #recycle / @Recycle / lost+found 等）
+7. 頁面縮圖上限與背景定期清理間隔環境變數解析
+"""
+
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend import auth as auth_mod
+from backend import bookmarks as bookmarks_mod
+from backend import covers as covers_mod
+from backend import main as main_mod
+from backend import paths as paths_mod
+from backend import scan_cache as scan_cache_mod
+from backend import settings as settings_mod
+from backend import tags as tags_mod
+from backend.bookmarks import BookmarkManager
+from backend.covers import CoverManager
+from backend.scan_cache import ScanCacheManager
+from backend.scanner import MangaScanner
+from backend.settings import SettingsManager
+from backend.tags import TagManager
+from backend.thumbnail import ThumbnailManager
+
+
+# ----------------------------------------------------------------------
+# 1. 認證模組與 HTTP 中介層
+# ----------------------------------------------------------------------
+def test_auth_flow_cookie_password_rotation_and_rate_limit(monkeypatch, tmp_path):
+    monkeypatch.setenv("SCVIEWER_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("SCVIEWER_AUTH_USER", "reader")
+    monkeypatch.setenv("SCVIEWER_AUTH_PASS", "s3cr3t!")
+    monkeypatch.setattr(main_mod, "auth_mgr", auth_mod.AuthManager())
+
+    client = TestClient(main_mod.app)
+
+    # 靜態首頁與認證狀態端點維持公開
+    assert client.get("/").status_code == 200
+    st = client.get("/api/auth/status").json()
+    assert st == {"enabled": True, "authenticated": False, "username": None}
+
+    # 未登入存取受保護 API → 401
+    assert client.get("/api/status").status_code == 401
+    assert client.get("/api/manga").status_code == 401
+
+    # 錯誤密碼 → 401
+    assert client.post("/api/auth/login", json={"username": "reader", "password": "wrong"}).status_code == 401
+
+    # 正確帳密登入 → 取得 HttpOnly Cookie 並放行 API
+    r_ok = client.post("/api/auth/login", json={"username": "reader", "password": "s3cr3t!"})
+    assert r_ok.status_code == 200
+    assert auth_mod.SESSION_COOKIE_NAME in client.cookies
+    assert client.get("/api/auth/status").json()["authenticated"] is True
+    assert client.get("/api/status").status_code == 200
+
+    # 更換密碼後，既有 Cookie 指紋不符應立即失效 → 401
+    monkeypatch.setenv("SCVIEWER_AUTH_PASS", "new-password-456")
+    assert client.get("/api/status").status_code == 401
+
+    # 登出清除 Cookie
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.get("/api/auth/status").json()["authenticated"] is False
+
+    # 連續失敗達上限後觸發 429 限流
+    for _ in range(auth_mod.RATE_LIMIT_MAX_ATTEMPTS):
+        res = client.post("/api/auth/login", json={"username": "reader", "password": "bad"})
+        assert res.status_code == 401
+    res_limited = client.post("/api/auth/login", json={"username": "reader", "password": "bad"})
+    assert res_limited.status_code == 429
+
+
+# ----------------------------------------------------------------------
+# 2. 唯讀模式與檔案操作安全檢查
+# ----------------------------------------------------------------------
+def test_read_only_mode_blocks_delete_and_rename(monkeypatch, tmp_path):
+    root = tmp_path / "manga"
+    book = root / "作品A"
+    book.mkdir(parents=True)
+    (book / "001.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+
+    monkeypatch.setenv("SCVIEWER_READ_ONLY", "1")
+    monkeypatch.setattr(main_mod, "_current_root", str(root))
+    monkeypatch.setattr(
+        main_mod,
+        "_manga_list",
+        [{"id": "book_a", "name": "作品A", "type": "folder", "full_path": str(book)}],
+    )
+
+    client = TestClient(main_mod.app)
+    status = client.get("/api/status").json()
+    assert status["read_only"] is True
+    assert status["can_modify_files"] is False
+
+    assert client.delete("/api/manga/book_a").status_code == 403
+    assert client.put("/api/manga/book_a/rename", json={"new_name": "作品B"}).status_code == 403
+    assert book.is_dir() and (book / "001.jpg").is_file()
+
+
+def test_apply_cover_whitelist_and_rename_validation(monkeypatch, tmp_path):
+    root = tmp_path / "manga"
+    book = root / "作品A"
+    book.mkdir(parents=True)
+    img = tmp_path / "cover.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    cfg = tmp_path / "cfg"
+    monkeypatch.setattr(covers_mod, "USER_CONFIG_DIR", cfg)
+    monkeypatch.setattr(covers_mod, "COVERS_FILE", cfg / "custom_covers.json")
+    monkeypatch.setattr(covers_mod, "CUSTOM_COVERS_DIR", cfg / "custom_covers")
+    monkeypatch.setattr(main_mod, "cover_mgr", CoverManager())
+    monkeypatch.setattr(main_mod, "thumbnail_mgr", ThumbnailManager(cache_dir=tmp_path / "cache"))
+    monkeypatch.setattr(main_mod, "_current_root", str(root))
+    monkeypatch.setattr(
+        main_mod,
+        "_manga_list",
+        [{"id": "book_a", "name": "作品A", "type": "folder", "full_path": str(book)}],
+    )
+    monkeypatch.delenv("SCVIEWER_READ_ONLY", raising=False)
+    monkeypatch.setenv("SCVIEWER_HEADLESS", "0")
+
+    client = TestClient(main_mod.app)
+
+    # 未經 pick-cover-file 核發的任意路徑 → 403
+    assert client.post("/api/apply-cover/book_a", json={"path": str(img)}).status_code == 403
+
+    # 核發後允許單次消費，第二次重放應拒絕 → 403
+    main_mod._picked_covers.register("book_a", img)
+    assert client.post("/api/apply-cover/book_a", json={"path": str(img)}).status_code == 200
+    assert client.post("/api/apply-cover/book_a", json={"path": str(img)}).status_code == 403
+
+    # 無頭模式一律拒絕 apply-cover → 400
+    monkeypatch.setenv("SCVIEWER_HEADLESS", "1")
+    assert client.post("/api/apply-cover/book_a", json={"path": str(img)}).status_code == 400
+
+    # rename 阻擋所有非法路徑字元
+    for bad_name in ("", "..", ".", "../evil", "a/b", "a\\b", "bad\x00name"):
+        resp = client.put("/api/manga/book_a/rename", json={"new_name": bad_name})
+        assert resp.status_code == 400, f"expected 400 for {bad_name!r}, got {resp.status_code}"
+
+
+# ----------------------------------------------------------------------
+# 3. 執行緒安全與原子寫入壓力測試
+# ----------------------------------------------------------------------
+def test_concurrent_json_managers_remain_valid_and_clean(monkeypatch, tmp_path):
+    cfg = tmp_path / "cfg"
+    monkeypatch.setattr(settings_mod, "USER_CONFIG_DIR", cfg)
+    monkeypatch.setattr(settings_mod, "SETTINGS_FILE", cfg / "settings.json")
+    monkeypatch.setattr(bookmarks_mod, "USER_CONFIG_DIR", cfg)
+    monkeypatch.setattr(bookmarks_mod, "BOOKMARKS_FILE", cfg / "bookmarks.json")
+    monkeypatch.setattr(tags_mod, "USER_CONFIG_DIR", cfg)
+    monkeypatch.setattr(tags_mod, "TAG_DEFINITIONS_FILE", cfg / "tag_definitions.json")
+    monkeypatch.setattr(tags_mod, "MANGA_TAGS_FILE", cfg / "manga_tags.json")
+    monkeypatch.setattr(scan_cache_mod, "SCAN_CACHE_FILE", cfg / "scan_cache.json")
+
+    sm = SettingsManager()
+    bm = BookmarkManager()
+    tm = TagManager()
+    scm = ScanCacheManager(cache_file=cfg / "scan_cache.json")
+    tag = tm.add_definition("併發標籤", "#6366f1")
+    assert tag is not None
+
+    def worker(idx: int) -> None:
+        assert sm.set("last_page", idx) is True
+        assert bm.add(f"m_{idx}") is True
+        assert tm.set_manga_tags(f"m_{idx}", [tag["id"]]) is True
+        assert scm.store(f"/root/{idx % 3}", [f"book_{idx}"], [{"id": str(idx)}]) is True
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(worker, range(40)))
+
+    # 所有 JSON 檔案皆可正常解析且無 .tmp 暫存檔殘留
+    for name in ("settings.json", "bookmarks.json", "tag_definitions.json", "manga_tags.json", "scan_cache.json"):
+        data = json.loads((cfg / name).read_text(encoding="utf-8"))
+        assert isinstance(data, dict)
+    assert list(cfg.glob("*.tmp")) == []
+    assert len(bm.get_all()) == 40
+
+
+# ----------------------------------------------------------------------
+# 4. NAS 系統隱藏目錄過濾與快取上限設定
+# ----------------------------------------------------------------------
+def test_nas_system_dirs_filtered_in_scanner_and_folder_browser(monkeypatch, tmp_path):
+    root = tmp_path / "nas_share"
+    valid = root / "正常漫畫"
+    noise_dirs = [
+        ".hidden",
+        "__MACOSX",
+        "@eaDir",
+        "#recycle",
+        "@Recycle",
+        ".@__thumb",
+        "lost+found",
+        "$RECYCLE.BIN",
+        "System Volume Information",
+    ]
+    valid.mkdir(parents=True)
+    for name in noise_dirs:
+        (root / name).mkdir(parents=True)
+
+    subdirs, archives, pdfs = MangaScanner.collect_root_entries(root)
+    assert [p.name for p in subdirs] == ["正常漫畫"]
+    assert archives == [] and pdfs == []
+
+    monkeypatch.setenv("SCVIEWER_HEADLESS", "1")
+    monkeypatch.setenv("SCVIEWER_MANGA_DIR", str(root))
+    monkeypatch.delenv("SCVIEWER_LOCK_MANGA_DIR", raising=False)
+    monkeypatch.delenv("SCVIEWER_AUTH_PASS", raising=False)
+
+    client = TestClient(main_mod.app)
+    r = client.get("/api/folders")
+    assert r.status_code == 200
+    assert [f["name"] for f in r.json()["folders"]] == ["正常漫畫"]
+
+
+def test_cache_prune_env_and_watermarks(monkeypatch, tmp_path):
+    monkeypatch.setenv("SCVIEWER_PAGE_THUMB_MAX_MB", "5")
+    assert paths_mod.get_page_thumb_max_mb() == 10  # 強制下限保護
+
+    monkeypatch.setenv("SCVIEWER_PAGE_THUMB_MAX_MB", "100")
+    monkeypatch.setenv("SCVIEWER_CACHE_PRUNE_INTERVAL_SEC", "600")
+    assert paths_mod.get_page_thumb_max_mb() == 100
+    assert paths_mod.get_cache_prune_interval_sec() == 600
+
+    monkeypatch.setenv("SCVIEWER_CACHE_PRUNE_INTERVAL_SEC", "0")
+    assert paths_mod.get_cache_prune_interval_sec() == 0
+
+    # 驗證 _clean_page_thumbs_cache() 會依照環境變數呼叫 prune_page_thumbs
+    tm = ThumbnailManager(cache_dir=tmp_path / "cache")
+    captured = {}
+
+    def fake_prune(max_bytes, target_bytes):
+        captured["max_bytes"] = max_bytes
+        captured["target_bytes"] = target_bytes
+        return (0, 0)
+
+    monkeypatch.setattr(tm, "prune_page_thumbs", fake_prune)
+    monkeypatch.setattr(main_mod, "thumbnail_mgr", tm)
+    monkeypatch.setenv("SCVIEWER_PAGE_THUMB_MAX_MB", "50")
+    main_mod._clean_page_thumbs_cache()
+    assert captured["max_bytes"] == 50 * 1024 * 1024
+    assert captured["target_bytes"] == int(50 * 1024 * 1024 * 0.75)

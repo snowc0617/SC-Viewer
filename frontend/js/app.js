@@ -100,6 +100,18 @@ const state = {
     readerDragStartY: 0,      // 拖曳起始 Y（螢幕座標）
     readerPanStartX: 0,       // 拖曳開始時的平移 X
     readerPanStartY: 0,       // 拖曳開始時的平移 Y
+
+    /** 伺服器環境能力旗標（由 /api/status 同步，相容無頭／Docker 模式） */
+    serverCapabilities: {
+        headless: false,
+        canOpenFolder: true,
+        canChangeFolder: true,
+        useWebFolderPicker: false,
+        mangaBaseDir: null,
+        readOnly: false,
+        canModifyFiles: true,
+        authEnabled: false,
+    },
 };
 
 // 背景恢復輪詢計時器（v1.5.4，v0.7.24 縮短間隔並整併至 ScanProgress 單一輪詢）
@@ -353,6 +365,9 @@ async function apiCall(endpoint, options = {}) {
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
+            if (response.status === 401 && window.Auth && !endpoint.startsWith("/auth/")) {
+                Auth.requireLogin();
+            }
             throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
         }
 
@@ -1122,13 +1137,18 @@ async function openMangaPreview(manga) {
         '<span class="preview-meta-chip">' + typeIconHtml + " " + typeText + "</span>" +
         '<span class="preview-meta-chip"><img src="/icon/image.svg" class="icon-svg-sm" alt=""> ' + (manga.file_count || 0) + "</span>";
 
-    // 更新「開啟資料夾 / 壓縮檔 / PDF」按鈕
+    // 更新「開啟資料夾 / 壓縮檔 / PDF」按鈕（無頭模式隱藏）
     if (DOM.previewOpenFolder) {
-        DOM.previewOpenFolder.innerHTML = isArchive
-            ? '<img src="/icon/package.svg" class="icon-svg-sm" alt=""><span>' + _tt("lightbox.open_archive", null, "開啟壓縮檔") + "</span>"
-            : isPdf
-                ? '<img src="/icon/file-text.svg" class="icon-svg-sm" alt=""><span>' + _tt("lightbox.open_pdf", null, "開啟 PDF") + "</span>"
-                : '<img src="/icon/folder.svg" class="icon-svg-sm" alt=""><span>' + _tt("lightbox.open_folder", null, "開啟資料夾") + "</span>";
+        if (!state.serverCapabilities.canOpenFolder) {
+            DOM.previewOpenFolder.style.display = "none";
+        } else {
+            DOM.previewOpenFolder.style.display = "";
+            DOM.previewOpenFolder.innerHTML = isArchive
+                ? '<img src="/icon/package.svg" class="icon-svg-sm" alt=""><span>' + _tt("lightbox.open_archive", null, "開啟壓縮檔") + "</span>"
+                : isPdf
+                    ? '<img src="/icon/file-text.svg" class="icon-svg-sm" alt=""><span>' + _tt("lightbox.open_pdf", null, "開啟 PDF") + "</span>"
+                    : '<img src="/icon/folder.svg" class="icon-svg-sm" alt=""><span>' + _tt("lightbox.open_folder", null, "開啟資料夾") + "</span>";
+        }
     }
 
     updatePreviewBookmarkButton();
@@ -1557,6 +1577,13 @@ function closeCoverUploadModal() {
 async function triggerFileSelect() {
     const manga = state.coverUploadManga;
     if (!manga) return;
+
+    // 無頭模式直接使用瀏覽器檔案上傳，略過原生 tkinter 對話框 API
+    if (state.serverCapabilities.headless) {
+        DOM.coverFileInput.click();
+        return;
+    }
+
     const title = _tt("modal.cover_pick_title", null, "請選擇封面圖片");
 
     // 原生對話框選取 → 顯示預覽 → 確認後套用
@@ -1731,6 +1758,10 @@ function findMangaById(mangaId) {
 }
 
 function openRenameModal(manga) {
+    if (!state.serverCapabilities.canModifyFiles) {
+        showToast(_tt("toast.read_only_mode", null, "唯讀模式已啟用，無法修改或刪除漫畫檔案"), "warning");
+        return;
+    }
     state.renameManga = manga;
     DOM.renameTitle.textContent = _tt("modal.rename_title_inline", null, "修改標題");
     DOM.renameDesc.textContent = _tt("modal.rename_current", {name: manga.name}, "當前名稱：" + manga.name);
@@ -1842,6 +1873,10 @@ async function handleDeleteConfirm() {
 }
 
 function handleDeleteManga(mangaId, mangaName) {
+    if (!state.serverCapabilities.canModifyFiles) {
+        showToast(_tt("toast.read_only_mode", null, "唯讀模式已啟用，無法修改或刪除漫畫檔案"), "warning");
+        return;
+    }
     openDeleteModal(mangaId, mangaName);
 }
 
@@ -2683,8 +2718,51 @@ async function rescanFolder() {
 // 操作：選擇漫畫資料夾 (Select Folder)
 // ==================================================================
 
-/** 開啟資料夾選擇對話框並進行初始掃描 */
-async function selectAndScanFolder() {
+/** 依後端 /api/status 回傳的能力旗標調整桌面專屬 UI */
+function applyServerCapabilities(status) {
+    if (!status || typeof status !== "object") return;
+    const caps = state.serverCapabilities;
+    caps.headless = Boolean(status.headless);
+    caps.canOpenFolder = status.can_open_folder !== false;
+    caps.canChangeFolder = status.can_change_folder !== false;
+    caps.useWebFolderPicker = Boolean(status.use_web_folder_picker);
+    caps.mangaBaseDir = status.manga_base_dir || null;
+    caps.readOnly = Boolean(status.read_only);
+    caps.canModifyFiles = status.can_modify_files !== false;
+    caps.authEnabled = Boolean(status.auth_enabled);
+
+    if (DOM.previewOpenFolder) {
+        DOM.previewOpenFolder.style.display = caps.canOpenFolder ? "" : "none";
+    }
+    if (DOM.btnChangeFolder) {
+        DOM.btnChangeFolder.disabled = !caps.canChangeFolder;
+        if (!caps.canChangeFolder) {
+            DOM.btnChangeFolder.setAttribute("data-i18n-title", "toast.folder_locked");
+            DOM.btnChangeFolder.title = _tt("toast.folder_locked", null, "漫畫目錄已由伺服器鎖定");
+        } else {
+            DOM.btnChangeFolder.setAttribute("data-i18n-title", "header.change_folder");
+            DOM.btnChangeFolder.title = _tt("header.change_folder", null, "更換目錄");
+        }
+    }
+    if (DOM.btnSelectFolderEmpty) {
+        DOM.btnSelectFolderEmpty.style.display = caps.canChangeFolder ? "" : "none";
+    }
+
+    // 唯讀模式隱藏修改標題與刪除操作（詳情頁選單 + 右鍵選單）
+    const modifyDisplay = caps.canModifyFiles ? "" : "none";
+    ["preview-rename", "preview-delete", "ctx-rename", "ctx-delete"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = modifyDisplay;
+    });
+    const previewMoreMenu = document.getElementById("preview-more-menu");
+    if (previewMoreMenu) {
+        const sep = previewMoreMenu.querySelector(".popover-menu-sep");
+        if (sep) sep.style.display = modifyDisplay;
+    }
+}
+
+/** 執行選定漫畫目錄後的統一掃描與畫面更新流程 */
+async function _runFolderSelection(requestFn) {
     stopRestorePolling();
     Loading.hideRestore();
     if (window.ScanProgress) {
@@ -2697,14 +2775,14 @@ async function selectAndScanFolder() {
     DOM.appFooter.style.display = "none";
 
     try {
-        const data = await apiCall("/select-folder", { method: "POST" });
+        const data = await requestFn();
 
         if (data && !data.cancelled) {
             state.page = 1;
             state.total = data.total || 0;
             state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
-            // 從設定載入上次的排序與主題偏好
-            await loadSettings();
+            // 從設定載入上次的排序與主題偏好（剛掃描完成，略過重複檢查掃描狀態）
+            await loadSettings({ skipScanCheck: true });
             await loadManga(1);
             showToast(_tt("toast.scan_complete", {count: state.total}, "✅ 掃描完成，共 " + state.total + " 部漫畫"), "success");
             if (window.Tags) window.Tags.refreshAfterFolderScan();
@@ -2726,6 +2804,30 @@ async function selectAndScanFolder() {
             ScanProgress.stop();
         }
     }
+}
+
+/** 透過伺服器端路徑選擇漫畫資料夾（網頁版目錄選擇器回呼） */
+async function selectFolderByPath(folderPath) {
+    if (!folderPath) return;
+    await _runFolderSelection(() =>
+        apiCall("/select-folder-path", {
+            method: "POST",
+            body: JSON.stringify({ path: folderPath }),
+        })
+    );
+}
+
+/** 開啟資料夾選擇對話框並進行初始掃描（桌面原生 / 無頭網頁版自動分流） */
+async function selectAndScanFolder() {
+    if (!state.serverCapabilities.canChangeFolder) {
+        showToast(_tt("toast.folder_locked", null, "漫畫目錄已由伺服器鎖定，無法變更"), "warning");
+        return;
+    }
+    if (state.serverCapabilities.useWebFolderPicker && window.FolderBrowser) {
+        FolderBrowser.open();
+        return;
+    }
+    await _runFolderSelection(() => apiCall("/select-folder", { method: "POST" }));
 }
 
 // ==================================================================
@@ -2786,7 +2888,7 @@ function applyTheme(themeName, persist = true) {
 // ==================================================================
 
 /** 從後端載入使用者設定並套用 */
-async function loadSettings() {
+async function loadSettings(options = {}) {
     try {
         const settings = await apiCall("/settings");
         if (!settings) return;
@@ -2837,8 +2939,21 @@ async function loadSettings() {
             state.page = settings.last_page;
         }
 
-        // 若已設定根目錄，自動檢查狀態
-        if (settings.root_folder) {
+        // 同步伺服器執行環境能力（無頭模式 / 目錄鎖定），並決定是否自動恢復掃描
+        let status = null;
+        try {
+            status = await apiCall("/status");
+            applyServerCapabilities(status);
+        } catch {
+            // 忽略單次狀態查詢失敗，維持預設能力旗標
+        }
+
+        // 若已設定根目錄或伺服器透過 SCVIEWER_MANGA_DIR 啟動掃描，自動檢查狀態
+        if (
+            !options.skipScanCheck &&
+            (settings.root_folder ||
+                (status && (status.root_folder || status.scan_state !== "idle")))
+        ) {
             checkExistingScan();
         }
     } catch {
@@ -3469,6 +3584,7 @@ function bindEvents() {
 
     // --- 視窗關閉前儲存設定 ---
     window.addEventListener("beforeunload", () => {
+        if (window.Auth && Auth.isOpen()) return;
         stopRestorePolling();
         if (window.Logs) {
             Logs.close();
@@ -3492,6 +3608,10 @@ function bindEvents() {
  * @param {KeyboardEvent} e
  */
 function handleKeyboardShortcuts(e) {
+    // 登入驗證視窗開啟時停用所有全域快捷鍵
+    if (window.Auth && Auth.isOpen()) {
+        return;
+    }
     // 若焦點在輸入框中，不觸發快捷鍵（ESC 除外）
     const tag = document.activeElement ? document.activeElement.tagName : "";
     const isInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
@@ -3508,6 +3628,11 @@ function handleKeyboardShortcuts(e) {
             if (DOM.coverUploadModal.style.display !== "none") {
                 e.preventDefault();
                 closeCoverUploadModal();
+                break;
+            }
+            if (window.FolderBrowser && FolderBrowser.isOpen()) {
+                e.preventDefault();
+                FolderBrowser.close();
                 break;
             }
             if (DOM.renameModal.style.display !== "none") {
@@ -3648,8 +3773,8 @@ function handleKeyboardShortcuts(e) {
 
         case "o":
         case "O":
-            // Ctrl+Shift+O：更換漫畫目錄
-            if (e.ctrlKey && e.shiftKey && !isInput) {
+            // Ctrl+Shift+O：更換漫畫目錄（目錄鎖定時略過）
+            if (e.ctrlKey && e.shiftKey && !isInput && state.serverCapabilities.canChangeFolder) {
                 e.preventDefault();
                 selectAndScanFolder();
             }
@@ -3724,6 +3849,60 @@ async function initApp() {
             if (manga) handleDeleteManga(mangaId, manga.name);
         },
     });
+
+    // 初始化網頁版目錄選擇器（無頭／Docker 模式）
+    if (window.FolderBrowser) {
+        FolderBrowser.init({
+            apiCall: apiCall,
+            tt: _tt,
+            openOverlay: openOverlay,
+            closeOverlay: closeOverlay,
+            onFolderSelected: selectFolderByPath,
+        });
+    }
+
+    // 初始化登入認證模組（僅在後端設定 SCVIEWER_AUTH_PASS 時顯示登入框）
+    if (window.Auth) {
+        let _i18nPreloadedForAuth = false;
+        Auth.init({
+            tt: _tt,
+            openOverlay: openOverlay,
+            closeOverlay: closeOverlay,
+            onBeforePrompt: async function () {
+                if (!_i18nPreloadedForAuth) {
+                    _i18nPreloadedForAuth = true;
+                    await I18n.load(state.lang);
+                }
+            },
+            onAuthenticated: async function () {
+                await loadSettings();
+                await I18n.load(state.lang);
+                if (window.UiShell) {
+                    UiShell.syncSort(state.sort);
+                    UiShell.syncTheme(state.theme);
+                }
+            },
+            onLogout: function () {
+                if (window.UiShell) UiShell.closeAllMenus();
+                if (DOM.reader && DOM.reader.style.display !== "none") closeReader();
+                if (DOM.coverUploadModal && DOM.coverUploadModal.style.display !== "none") closeCoverUploadModal();
+                if (DOM.renameModal && DOM.renameModal.style.display !== "none") closeRenameModal();
+                if (DOM.deleteModal && DOM.deleteModal.style.display !== "none") closeDeleteModal();
+                if (DOM.cacheClearModal && DOM.cacheClearModal.style.display !== "none") closeCacheClearModal();
+                if (DOM.logsModal && DOM.logsModal.style.display !== "none") closeLogsModal();
+                if (DOM.settingsModal && DOM.settingsModal.style.display !== "none") closeSettingsModal();
+                if (DOM.lightbox && DOM.lightbox.style.display !== "none") closeLightbox();
+                if (DOM.preview && DOM.preview.style.display !== "none") closeMangaPreview();
+                state.mangaItems = [];
+                state.total = 0;
+                if (DOM.mangaGrid) DOM.mangaGrid.style.display = "none";
+                if (DOM.viewBar) DOM.viewBar.style.display = "none";
+                if (DOM.appFooter) DOM.appFooter.style.display = "none";
+                showToast(_tt("auth.logged_out", null, "已登出"), "info");
+            },
+        });
+        await Auth.checkAndEnsure();
+    }
 
     // 載入設定（含主題、排序偏好、語言）
     await loadSettings();

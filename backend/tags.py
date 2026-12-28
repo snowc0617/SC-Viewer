@@ -12,22 +12,24 @@ SC-Viewer 標籤管理模組
 """
 
 import json
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-from .paths import BASE_DIR
-from .utils import safe_print as _safe_print
+from .paths import CONFIG_DIR
+from .utils import atomic_write_json, safe_print as _safe_print
 
-USER_CONFIG_DIR = BASE_DIR / "user_config"
+USER_CONFIG_DIR = CONFIG_DIR
 TAG_DEFINITIONS_FILE = USER_CONFIG_DIR / "tag_definitions.json"
 MANGA_TAGS_FILE = USER_CONFIG_DIR / "manga_tags.json"
 
 
 class TagManager:
-    """管理使用者自訂標籤定義與漫畫標記對應"""
+    """管理使用者自訂標籤定義與漫畫標記對應（執行緒安全 + 原子寫入）"""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._definitions: list[dict] = []   # 標籤定義列表 [{id, name, color}]
         self._mappings: dict[str, list[str]] = {}  # manga_id → [tag_id, ...]
         self._unsaved_auto_def_ids: list[str] = []  # 掃描批次新增但尚未寫盤的自動標籤 ID
@@ -39,58 +41,59 @@ class TagManager:
     # ------------------------------------------------------------------
     def load(self) -> None:
         """從 tag_definitions.json 與 manga_tags.json 載入資料"""
-        if TAG_DEFINITIONS_FILE.exists():
-            try:
-                with open(TAG_DEFINITIONS_FILE, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                self._definitions = data.get("tags", [])
-            except (json.JSONDecodeError, OSError, TypeError):
+        with self._lock:
+            if TAG_DEFINITIONS_FILE.exists():
+                try:
+                    with open(TAG_DEFINITIONS_FILE, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    self._definitions = data.get("tags", [])
+                except (json.JSONDecodeError, OSError, TypeError):
+                    self._definitions = []
+            else:
                 self._definitions = []
-        else:
-            self._definitions = []
 
-        if MANGA_TAGS_FILE.exists():
-            try:
-                with open(MANGA_TAGS_FILE, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                self._mappings = data.get("mappings", {})
-            except (json.JSONDecodeError, OSError, TypeError):
+            if MANGA_TAGS_FILE.exists():
+                try:
+                    with open(MANGA_TAGS_FILE, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    self._mappings = data.get("mappings", {})
+                except (json.JSONDecodeError, OSError, TypeError):
+                    self._mappings = {}
+            else:
                 self._mappings = {}
-        else:
-            self._mappings = {}
 
     def _save_definitions(self) -> bool:
-        """將標籤定義寫回 tag_definitions.json"""
-        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(TAG_DEFINITIONS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"tags": self._definitions}, f, ensure_ascii=False, indent=2)
-            return True
-        except OSError as e:
-            _safe_print(f"[tags] definitions write failed: {e}")
-            return False
+        """將標籤定義原子寫回 tag_definitions.json"""
+        with self._lock:
+            try:
+                atomic_write_json(TAG_DEFINITIONS_FILE, {"tags": self._definitions})
+                return True
+            except OSError as e:
+                _safe_print(f"[tags] definitions write failed: {e}")
+                return False
 
     def _save_mappings(self) -> bool:
-        """將漫畫標記對應寫回 manga_tags.json"""
-        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(MANGA_TAGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"mappings": self._mappings}, f, ensure_ascii=False, indent=2)
-            return True
-        except OSError as e:
-            _safe_print(f"[tags] mappings write failed: {e}")
-            return False
+        """將漫畫標記對應原子寫回 manga_tags.json"""
+        with self._lock:
+            try:
+                atomic_write_json(MANGA_TAGS_FILE, {"mappings": self._mappings})
+                return True
+            except OSError as e:
+                _safe_print(f"[tags] mappings write failed: {e}")
+                return False
 
     # ------------------------------------------------------------------
     # 標籤定義 CRUD
     # ------------------------------------------------------------------
     def get_all_definitions(self) -> list[dict]:
         """取得所有標籤定義（含自動標籤）"""
-        return list(self._definitions)
+        with self._lock:
+            return list(self._definitions)
 
     def get_all_user_definitions(self) -> list[dict]:
         """取得使用者自訂標籤定義（不含自動標籤）"""
-        return [t for t in self._definitions if not t.get("is_auto")]
+        with self._lock:
+            return [t for t in self._definitions if not t.get("is_auto")]
 
     def ensure_auto_definition(self, name: str) -> Optional[str]:
         """
@@ -112,35 +115,37 @@ class TagManager:
         if not cleaned:
             return None
         lower = cleaned.lower()
-        for t in self._definitions:
-            if t["name"].lower() == lower:
-                return t["id"]
+        with self._lock:
+            for t in self._definitions:
+                if t["name"].lower() == lower:
+                    return t["id"]
 
-        tag = {
-            "id": uuid.uuid4().hex[:8],
-            "name": cleaned,
-            "color": color,
-            "is_auto": True,
-        }
-        self._definitions.append(tag)
-        self._unsaved_auto_def_ids.append(tag["id"])
-        return tag["id"]
+            tag = {
+                "id": uuid.uuid4().hex[:8],
+                "name": cleaned,
+                "color": color,
+                "is_auto": True,
+            }
+            self._definitions.append(tag)
+            self._unsaved_auto_def_ids.append(tag["id"])
+            return tag["id"]
 
     def save_definitions(self) -> bool:
         """
         將批次新增的自動標籤定義一次寫回 tag_definitions.json（P3 失敗時自動回滾）。
         若本次無新增定義則直接回傳 True，不觸發磁碟寫入。
         """
-        if not self._unsaved_auto_def_ids:
-            return True
-        if self._save_definitions():
+        with self._lock:
+            if not self._unsaved_auto_def_ids:
+                return True
+            if self._save_definitions():
+                self._unsaved_auto_def_ids.clear()
+                return True
+            # 寫盤失敗：回滾本次尚未落盤的自動標籤定義，避免畫面與磁碟狀態分歧
+            rollback_ids = set(self._unsaved_auto_def_ids)
+            self._definitions = [t for t in self._definitions if t["id"] not in rollback_ids]
             self._unsaved_auto_def_ids.clear()
-            return True
-        # 寫盤失敗：回滾本次尚未落盤的自動標籤定義，避免畫面與磁碟狀態分歧
-        rollback_ids = set(self._unsaved_auto_def_ids)
-        self._definitions = [t for t in self._definitions if t["id"] not in rollback_ids]
-        self._unsaved_auto_def_ids.clear()
-        return False
+            return False
 
     def add_definition(self, name: str, color: str = "#6366f1", is_auto: bool = False) -> Optional[dict]:
         """
@@ -150,22 +155,23 @@ class TagManager:
         :param is_auto: 是否為自動生成的標籤（不顯示在管理介面）
         :return: 新增的標籤定義 dict，若名稱重複則回傳存在的那一則
         """
-        # 檢查是否已有同名的標籤定義
-        for t in self._definitions:
-            if t["name"].lower() == name.strip().lower():
-                return t  # 已存在，直接回傳
+        with self._lock:
+            # 檢查是否已有同名的標籤定義
+            for t in self._definitions:
+                if t["name"].lower() == name.strip().lower():
+                    return t  # 已存在，直接回傳
 
-        tag = {
-            "id": uuid.uuid4().hex[:8],
-            "name": name.strip(),
-            "color": color,
-            "is_auto": is_auto,
-        }
-        self._definitions.append(tag)
-        if self._save_definitions():
-            return tag
-        self._definitions.pop()
-        return None
+            tag = {
+                "id": uuid.uuid4().hex[:8],
+                "name": name.strip(),
+                "color": color,
+                "is_auto": is_auto,
+            }
+            self._definitions.append(tag)
+            if self._save_definitions():
+                return tag
+            self._definitions.pop()
+            return None
 
     def update_definition(self, tag_id: str, name: Optional[str] = None, color: Optional[str] = None) -> bool:
         """
@@ -175,14 +181,15 @@ class TagManager:
         :param color: 新顏色（可選）
         :return: 是否成功
         """
-        for tag in self._definitions:
-            if tag["id"] == tag_id:
-                if name is not None:
-                    tag["name"] = name.strip()
-                if color is not None:
-                    tag["color"] = color
-                return self._save_definitions()
-        return False
+        with self._lock:
+            for tag in self._definitions:
+                if tag["id"] == tag_id:
+                    if name is not None:
+                        tag["name"] = name.strip()
+                    if color is not None:
+                        tag["color"] = color
+                    return self._save_definitions()
+            return False
 
     def delete_definition(self, tag_id: str) -> bool:
         """
@@ -190,28 +197,30 @@ class TagManager:
         :param tag_id: 標籤 ID
         :return: 是否成功
         """
-        # 移除定義
-        self._definitions = [t for t in self._definitions if t["id"] != tag_id]
+        with self._lock:
+            # 移除定義
+            self._definitions = [t for t in self._definitions if t["id"] != tag_id]
 
-        # 從所有漫畫標記中移除該標籤
-        for manga_id in list(self._mappings.keys()):
-            self._mappings[manga_id] = [tid for tid in self._mappings[manga_id] if tid != tag_id]
-            if not self._mappings[manga_id]:
-                del self._mappings[manga_id]
+            # 從所有漫畫標記中移除該標籤
+            for manga_id in list(self._mappings.keys()):
+                self._mappings[manga_id] = [tid for tid in self._mappings[manga_id] if tid != tag_id]
+                if not self._mappings[manga_id]:
+                    del self._mappings[manga_id]
 
-        saved_def = self._save_definitions()
-        saved_map = self._save_mappings()
-        return saved_def and saved_map
+            saved_def = self._save_definitions()
+            saved_map = self._save_mappings()
+            return saved_def and saved_map
 
     # ------------------------------------------------------------------
     # 匯出 / 匯入標籤定義
     # ------------------------------------------------------------------
     def export_definitions_data(self) -> bytes:
         """將使用者自訂標籤定義匯出為 JSON（不含自動標籤）"""
-        user_tags = self.get_all_user_definitions()
-        export = {"tags": user_tags, "exported_from": "SC-Viewer"}
-        content = json.dumps(export, ensure_ascii=False, indent=2)
-        return content.encode("utf-8")
+        with self._lock:
+            user_tags = self.get_all_user_definitions()
+            export = {"tags": user_tags, "exported_from": "SC-Viewer"}
+            content = json.dumps(export, ensure_ascii=False, indent=2)
+            return content.encode("utf-8")
 
     def import_definitions(self, data: bytes) -> tuple[int, int]:
         """
@@ -225,37 +234,39 @@ class TagManager:
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
             return 0, 0
 
-        existing_names = {t["name"].lower() for t in self._definitions}
-        added = 0
-        skipped = 0
+        with self._lock:
+            existing_names = {t["name"].lower() for t in self._definitions}
+            added = 0
+            skipped = 0
 
-        for tag in imported_tags:
-            name = tag.get("name", "").strip()
-            if not name:
-                continue
-            if name.lower() in existing_names:
-                skipped += 1
-                continue
-            new_tag = {
-                "id": uuid.uuid4().hex[:8],
-                "name": name,
-                "color": tag.get("color", "#6366f1"),
-            }
-            self._definitions.append(new_tag)
-            existing_names.add(name.lower())
-            added += 1
+            for tag in imported_tags:
+                name = tag.get("name", "").strip()
+                if not name:
+                    continue
+                if name.lower() in existing_names:
+                    skipped += 1
+                    continue
+                new_tag = {
+                    "id": uuid.uuid4().hex[:8],
+                    "name": name,
+                    "color": tag.get("color", "#6366f1"),
+                }
+                self._definitions.append(new_tag)
+                existing_names.add(name.lower())
+                added += 1
 
-        if added > 0:
-            self._save_definitions()
+            if added > 0:
+                self._save_definitions()
 
-        return added, skipped
+            return added, skipped
 
     # ------------------------------------------------------------------
     # 漫畫標記操作
     # ------------------------------------------------------------------
     def get_manga_tags(self, manga_id: str) -> list[str]:
         """取得指定漫畫的標記標籤 ID 清單"""
-        return list(self._mappings.get(manga_id, []))
+        with self._lock:
+            return list(self._mappings.get(manga_id, []))
 
     def set_manga_tags(self, manga_id: str, tag_ids: list[str]) -> bool:
         """
@@ -264,8 +275,9 @@ class TagManager:
         :param tag_ids: 標籤 ID 清單
         :return: 是否成功
         """
-        self.batch_set_manga_tags(manga_id, tag_ids)
-        return self._save_mappings()
+        with self._lock:
+            self.batch_set_manga_tags(manga_id, tag_ids)
+            return self._save_mappings()
 
     def batch_set_manga_tags(self, manga_id: str, tag_ids: list[str]) -> None:
         """
@@ -273,14 +285,15 @@ class TagManager:
         供掃描器批次累積標記後統一呼叫 save_mappings() 一次寫入，
         避免每部漫畫都觸發一次 JSON 檔案寫入。
         """
-        valid_ids = {t["id"] for t in self._definitions}
-        filtered = [tid for tid in tag_ids if tid in valid_ids]
+        with self._lock:
+            valid_ids = {t["id"] for t in self._definitions}
+            filtered = [tid for tid in tag_ids if tid in valid_ids]
 
-        if filtered:
-            self._mappings[manga_id] = filtered
-        else:
-            if manga_id in self._mappings:
-                del self._mappings[manga_id]
+            if filtered:
+                self._mappings[manga_id] = filtered
+            else:
+                if manga_id in self._mappings:
+                    del self._mappings[manga_id]
 
     def save_mappings(self) -> bool:
         """將目前的漫畫標記對應寫回 manga_tags.json（批次寫入的收尾）"""
@@ -293,17 +306,18 @@ class TagManager:
         :param tag_id: 標籤 ID
         :return: 是否成功
         """
-        valid_ids = {t["id"] for t in self._definitions}
-        if tag_id not in valid_ids:
-            return False
+        with self._lock:
+            valid_ids = {t["id"] for t in self._definitions}
+            if tag_id not in valid_ids:
+                return False
 
-        current = self._mappings.get(manga_id, [])
-        if tag_id in current:
-            return True  # 已存在，不需變更
+            current = self._mappings.get(manga_id, [])
+            if tag_id in current:
+                return True  # 已存在，不需變更
 
-        current.append(tag_id)
-        self._mappings[manga_id] = current
-        return self._save_mappings()
+            current.append(tag_id)
+            self._mappings[manga_id] = current
+            return self._save_mappings()
 
     def remove_manga_tag(self, manga_id: str, tag_id: str) -> bool:
         """
@@ -312,16 +326,17 @@ class TagManager:
         :param tag_id: 標籤 ID
         :return: 是否成功
         """
-        current = self._mappings.get(manga_id, [])
-        if tag_id not in current:
-            return True
+        with self._lock:
+            current = self._mappings.get(manga_id, [])
+            if tag_id not in current:
+                return True
 
-        current.remove(tag_id)
-        if not current:
-            del self._mappings[manga_id]
-        else:
-            self._mappings[manga_id] = current
-        return self._save_mappings()
+            current.remove(tag_id)
+            if not current:
+                del self._mappings[manga_id]
+            else:
+                self._mappings[manga_id] = current
+            return self._save_mappings()
 
     # ------------------------------------------------------------------
     # 批次查詢（供 API 回傳給前端用）
@@ -333,35 +348,38 @@ class TagManager:
         :param manga_id: 漫畫 ID
         :return: [{id, name, color}, ...]
         """
-        tag_ids = self._mappings.get(manga_id, [])
-        id_to_def = {t["id"]: t for t in self._definitions}
-        return [id_to_def[tid] for tid in tag_ids if tid in id_to_def]
+        with self._lock:
+            tag_ids = self._mappings.get(manga_id, [])
+            id_to_def = {t["id"]: t for t in self._definitions}
+            return [id_to_def[tid] for tid in tag_ids if tid in id_to_def]
 
     def get_all_manga_ids_with_tags(self) -> set[str]:
         """取得所有有標記標籤的漫畫 ID"""
-        return set(self._mappings.keys())
+        with self._lock:
+            return set(self._mappings.keys())
 
     def reset(self) -> bool:
         """
         清空所有標籤定義與漫畫標記對應並寫回磁碟。
         任一檔案寫入失敗時回滾記憶體狀態並回傳 False。
         """
-        prev_definitions = [dict(t) for t in self._definitions]
-        prev_mappings = {k: list(v) for k, v in self._mappings.items()}
+        with self._lock:
+            prev_definitions = [dict(t) for t in self._definitions]
+            prev_mappings = {k: list(v) for k, v in self._mappings.items()}
 
-        self._definitions = []
-        self._mappings = {}
+            self._definitions = []
+            self._mappings = {}
 
-        if not self._save_definitions():
-            self._definitions = prev_definitions
-            self._mappings = prev_mappings
-            return False
+            if not self._save_definitions():
+                self._definitions = prev_definitions
+                self._mappings = prev_mappings
+                return False
 
-        if not self._save_mappings():
-            self._definitions = prev_definitions
-            self._mappings = prev_mappings
-            self._save_definitions()
-            return False
+            if not self._save_mappings():
+                self._definitions = prev_definitions
+                self._mappings = prev_mappings
+                self._save_definitions()
+                return False
 
-        _safe_print("[tags] reset all definitions and mappings")
-        return True
+            _safe_print("[tags] reset all definitions and mappings")
+            return True

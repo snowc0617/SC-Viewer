@@ -7,28 +7,36 @@ FastAPI 應用程式，提供漫畫掃描、縮圖提供、書籤管理、設定
 
 import asyncio
 import base64
+import errno
 import io
 import os
 import random
 import shutil
+import subprocess
 import sys
 import threading
+import time
 import traceback
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 # 確保 backend 目錄在 sys.path 中（供直接執行此檔時使用）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backend import covers as covers_mod
 from backend import logging_setup
+from backend import paths as paths_mod
+from backend.auth import AuthManager, SESSION_COOKIE_NAME
 from backend.bookmarks import BookmarkManager
 from backend.covers import CoverManager
 from backend.next_episode import find_next_episode
@@ -63,6 +71,54 @@ tag_mgr = TagManager()
 thumbnail_mgr = ThumbnailManager()
 scan_cache_mgr = ScanCacheManager()
 page_cache_mgr = PageListCache()
+auth_mgr = AuthManager()
+
+
+# ------------------------------------------------------------------
+# 原生選取封面路徑的單次核發白名單（防止 /api/apply-cover 任意檔案讀取）
+# ------------------------------------------------------------------
+class _PickedCoverRegistry:
+    """記錄經由 pick-cover-file 對話框合法選取的封面路徑，限時且單次有效。"""
+
+    TTL_SEC = 600.0
+    MAX_ENTRIES = 64
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[str, str], float] = OrderedDict()
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [k for k, exp in self._entries.items() if exp <= now]
+        for k in expired:
+            self._entries.pop(k, None)
+        while len(self._entries) > self.MAX_ENTRIES:
+            self._entries.popitem(last=False)
+
+    @staticmethod
+    def _normalize(manga_id: str, path: Path) -> tuple[str, str]:
+        return (manga_id, str(path.resolve()))
+
+    def register(self, manga_id: str, path: Path) -> None:
+        now = time.monotonic()
+        key = self._normalize(manga_id, path)
+        with self._lock:
+            self._prune_locked(now)
+            self._entries[key] = now + self.TTL_SEC
+            self._entries.move_to_end(key)
+
+    def consume(self, manga_id: str, path: Path) -> bool:
+        now = time.monotonic()
+        try:
+            key = self._normalize(manga_id, path)
+        except OSError:
+            return False
+        with self._lock:
+            self._prune_locked(now)
+            exp = self._entries.pop(key, None)
+            return exp is not None and exp > now
+
+
+_picked_covers = _PickedCoverRegistry()
 
 # 當前掃描結果（記憶體中的漫畫清單）
 _manga_list: list[dict] = []
@@ -192,14 +248,34 @@ def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[byte
 # ==================================================================
 def _clean_page_thumbs_cache():
     """
-    依容量上限執行頁面預覽縮圖的 LRU 淘汰（啟動時於背景執行緒呼叫）。
-    未超過高水位（200MB）時保留既有縮圖，使重啟後看過的漫畫可秒開預覽；
-    超過時依 mtime 淘汰最舊檔案至低水位（150MB）。
+    依容量上限執行頁面預覽縮圖的 LRU 淘汰（啟動與背景定期任務皆呼叫此函式）。
+    高水位上限可透過 SCVIEWER_PAGE_THUMB_MAX_MB 設定（預設 200MB），
+    超過時依 mtime 淘汰最舊檔案至 75% 低水位（預設 150MB）。
     """
-    removed, freed = thumbnail_mgr.prune_page_thumbs()
+    max_mb = paths_mod.get_page_thumb_max_mb()
+    max_bytes = max_mb * 1024 * 1024
+    target_bytes = int(max_bytes * 0.75)
+    removed, freed = thumbnail_mgr.prune_page_thumbs(
+        max_bytes=max_bytes,
+        target_bytes=target_bytes,
+    )
     if removed > 0:
         size_str = f"{freed / (1024 * 1024):.1f} MB" if freed >= 1024 * 1024 else f"{freed / 1024:.1f} KB"
-        _safe_print(f"[startup] pruned {removed} page thumb cache files (LRU), freed {size_str}")
+        _safe_print(f"[cache] pruned {removed} page thumb cache files (LRU), freed {size_str}")
+
+
+async def _periodic_page_thumb_prune_loop(interval_sec: int) -> None:
+    """長期運行（Docker / NAS）下的背景定期縮圖 LRU 淘汰迴圈。"""
+    loop = asyncio.get_running_loop()
+    try:
+        while True:
+            await asyncio.sleep(interval_sec)
+            try:
+                await loop.run_in_executor(None, _clean_page_thumbs_cache)
+            except Exception as e:
+                _safe_print(f"[cache] periodic prune error: {e}")
+    except asyncio.CancelledError:
+        return
 
 
 def _refresh_scan_cache():
@@ -340,21 +416,49 @@ def _restore_manga_list_for_root(root: str) -> list[dict]:
     return _scan_root_full(root_path)
 
 
-def _do_startup_scan_sync():
-    """執行啟動時的漫畫目錄恢復掃描（同步區塊，在背景執行緒中執行）"""
-    global _current_root, _manga_list
-
-    # 每次啟動時自動清除頁面預覽縮圖（避免快取體積累積）
-    _clean_page_thumbs_cache()
-
+def _resolve_startup_root() -> Optional[Path]:
+    """
+    解析啟動時的漫畫根目錄：
+    - 若設定 SCVIEWER_MANGA_DIR 且鎖定：一律使用該目錄
+    - 若設定 SCVIEWER_MANGA_DIR 且未鎖定：若已儲存目錄位於其下且存在則沿用，否則回退為該目錄
+    - 未設定 SCVIEWER_MANGA_DIR：沿用 settings.json 中的 root_folder
+    """
+    manga_dir = paths_mod.get_manga_dir()
     saved_root = settings_mgr.get("root_folder")
+
+    if manga_dir is not None:
+        if paths_mod.is_manga_dir_locked():
+            return manga_dir if manga_dir.is_dir() else None
+        if saved_root:
+            saved_path = Path(saved_root).expanduser()
+            try:
+                resolved = saved_path.resolve()
+                if resolved.is_dir() and resolved.is_relative_to(manga_dir):
+                    return resolved
+            except OSError:
+                pass
+        return manga_dir if manga_dir.is_dir() else None
+
     if not saved_root:
         _safe_print("[startup] no saved root folder")
-        return
+        return None
 
     root_path = Path(saved_root)
     if not root_path.is_dir():
         _safe_print(f"[startup] saved root folder not found: {saved_root}")
+        return None
+    return root_path.resolve()
+
+
+def _do_startup_scan_sync():
+    """執行啟動時的漫畫目錄恢復掃描（同步區塊，在背景執行緒中執行）"""
+    global _current_root, _manga_list
+
+    # 每次啟動時自動檢查並依 LRU 水位淘汰頁面預覽縮圖
+    _clean_page_thumbs_cache()
+
+    root_path = _resolve_startup_root()
+    if root_path is None:
         return
 
     _current_root = str(root_path.resolve())
@@ -385,14 +489,28 @@ async def _background_startup_scan():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """FastAPI 生命週期管理：初始化日誌，背景非同步恢復掃描，不阻塞伺服器啟動"""
+    """FastAPI 生命週期管理：初始化日誌、背景恢復掃描與定期縮圖 LRU 淘汰"""
     file_ok = logging_setup.setup_logging()
     _safe_print(
         f"[啟動] SC-Viewer 後端啟動，日誌檔：{logging_setup.get_log_file_path()}"
         f"（{'已啟用' if file_ok else '無法寫入，僅終端機輸出'}）"
     )
     asyncio.create_task(_background_startup_scan())
-    yield
+
+    prune_task: Optional[asyncio.Task] = None
+    prune_interval = paths_mod.get_cache_prune_interval_sec()
+    if prune_interval > 0:
+        prune_task = asyncio.create_task(_periodic_page_thumb_prune_loop(prune_interval))
+
+    try:
+        yield
+    finally:
+        if prune_task is not None:
+            prune_task.cancel()
+            try:
+                await prune_task
+            except asyncio.CancelledError:
+                pass
 
 
 # ------------------------------------------------------------------
@@ -405,14 +523,102 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 開放 CORS（允許本機前端跨域請求，包括 pywebview 載入的頁面）
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# 動態 CORS 設定：桌面模式預設開放，無頭／認證模式預設僅允許同源（可由 SCVIEWER_CORS_ORIGINS 指定）
+_cors_origins = paths_mod.get_cors_origins()
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=(_cors_origins != ["*"]) or (not paths_mod.is_headless()),
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+# ------------------------------------------------------------------
+# 認證中介層與端點（未設定 SCVIEWER_AUTH_PASS 時完全停用）
+# ------------------------------------------------------------------
+class _LoginRequest(BaseModel):
+    """登入請求體。"""
+
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    """若已設定 SCVIEWER_AUTH_PASS，保護所有非白名單 /api/* 端點。"""
+    if not auth_mgr.is_enabled() or auth_mgr.is_public_request(
+        request.url.path, request.method
+    ):
+        return await call_next(request)
+
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if auth_mgr.verify_session_token(token) is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "需要登入驗證", "auth_required": True},
+        )
+    return await call_next(request)
+
+
+@app.get("/api/auth/status")
+async def get_auth_status(request: Request):
+    """回傳目前的認證啟用狀態與登入身分（公開白名單端點）。"""
+    enabled = auth_mgr.is_enabled()
+    if not enabled:
+        return {"enabled": False, "authenticated": True, "username": None}
+
+    username = auth_mgr.verify_session_token(request.cookies.get(SESSION_COOKIE_NAME))
+    return {
+        "enabled": True,
+        "authenticated": username is not None,
+        "username": username,
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_login(req: _LoginRequest, request: Request):
+    """驗證帳密並簽發 HttpOnly Session Cookie（含 IP 滑動視窗限流）。"""
+    if not auth_mgr.is_enabled():
+        return {"ok": True, "enabled": False}
+
+    client_ip = request.client.host if request.client else "unknown"
+    if auth_mgr.is_rate_limited(client_ip):
+        raise HTTPException(
+            status_code=429,
+            detail="登入失敗次數過多，請稍後再試",
+        )
+
+    if not auth_mgr.verify_credentials(req.username, req.password):
+        auth_mgr.record_failure(client_ip)
+        raise HTTPException(status_code=401, detail="帳號或密碼錯誤")
+
+    auth_mgr.clear_failures(client_ip)
+    username = auth_mgr.get_username()
+    token = auth_mgr.create_session_token(username)
+    response = JSONResponse(
+        content={"ok": True, "enabled": True, "username": username}
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=auth_mgr.get_session_ttl_sec(),
+        httponly=True,
+        samesite="lax",
+        secure=auth_mgr.cookie_secure(),
+        path="/",
+    )
+    return response
+
+
+@app.post("/api/auth/logout")
+async def auth_logout():
+    """清除 Session Cookie 登出目前裝置。"""
+    response = JSONResponse(content={"ok": True})
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return response
+
 
 # ------------------------------------------------------------------
 # 狀態檢查
@@ -420,13 +626,17 @@ app.add_middleware(
 @app.get("/api/status")
 async def get_status():
     """
-    回傳伺服器狀態，包含：
-    - 是否已選擇漫畫目錄
-    - 漫畫總數
-    - 掃描狀態（idle / restoring / scanning）
-    - 掃描進度（目前項目數、總數、百分比、目前漫畫名稱）
+    回傳伺服器狀態與執行環境能力，包含：
+    - 是否已選擇漫畫目錄與漫畫總數
+    - 掃描狀態（idle / restoring / scanning）與進度快照
     - 縮圖快取路徑
+    - 無頭模式、目錄鎖定、唯讀模式與認證旗標
     """
+    headless = paths_mod.is_headless()
+    manga_dir = paths_mod.get_manga_dir()
+    locked = paths_mod.is_manga_dir_locked()
+    read_only = paths_mod.is_read_only()
+
     return {
         "ready": _current_root is not None,
         "root_folder": _current_root,
@@ -434,6 +644,14 @@ async def get_status():
         "scan_state": _scan_state.value,
         "scan_progress": _scan_state.snapshot(),
         "thumb_cache": str(thumbnail_mgr.cache_dir),
+        "headless": headless,
+        "can_open_folder": not headless,
+        "can_change_folder": not locked,
+        "use_web_folder_picker": headless and not locked,
+        "manga_base_dir": str(manga_dir) if manga_dir is not None else None,
+        "read_only": read_only,
+        "can_modify_files": not read_only,
+        "auth_enabled": auth_mgr.is_enabled(),
     }
 
 
@@ -479,54 +697,51 @@ async def clear_logs():
 
 
 # ------------------------------------------------------------------
-# 選擇漫畫資料夾並掃描
+# 選擇漫畫資料夾並掃描（原生對話框 + 網頁版目錄瀏覽器）
 # ------------------------------------------------------------------
-@app.post("/api/select-folder")
-async def select_folder():
-    """
-    開啟原生系統資料夾對話框供使用者選擇漫畫總資料夾，
-    選取後自動掃描子目錄並生成縮圖快取。
+class _SelectFolderPathRequest(BaseModel):
+    """網頁版目錄選擇器確認選取的資料夾路徑請求。"""
 
-    恢復策略（v0.7.0）：與啟動一致的三階段路徑 —
-    快取有效時直接恢復（切回舊庫秒開），快取無效才執行完整/增量掃描。
+    path: str = Field(..., min_length=1, description="要設為漫畫根目錄的資料夾路徑")
+
+
+def _resolve_browse_path(raw_path: Optional[str]) -> tuple[Path, Optional[Path]]:
+    """
+    解析並驗證網頁版目錄瀏覽器目標路徑。
+    若設定 SCVIEWER_MANGA_DIR，則限制只能瀏覽該根目錄及其子目錄（沙盒保護）。
+
+    :return: (解析後的目標路徑, 沙盒根目錄或 None)
+    """
+    base_dir = paths_mod.get_manga_dir()
+    if raw_path and raw_path.strip():
+        target = Path(raw_path.strip()).expanduser().resolve()
+    elif base_dir is not None:
+        target = base_dir
+    elif _current_root and Path(_current_root).is_dir():
+        target = Path(_current_root).resolve()
+    else:
+        target = Path.home().resolve()
+
+    if base_dir is not None and not target.is_relative_to(base_dir):
+        raise HTTPException(
+            status_code=403,
+            detail="不允許存取漫畫根目錄以外的路徑",
+        )
+    return target, base_dir
+
+
+async def _apply_selected_root(folder_path: Path) -> dict:
+    """
+    套用新的漫畫根目錄並執行三階段恢復掃描（供原生對話框與網頁版目錄選擇器共用，遵守 P1）。
     """
     global _current_root, _manga_list
 
-    # 使用 tkinter 開啟資料夾選擇對話框
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
+    if not folder_path.is_dir():
+        raise HTTPException(status_code=400, detail="選擇的資料夾不存在")
 
-        root = tk.Tk()
-        root.withdraw()  # 隱藏主視窗
-        root.attributes("-topmost", True)  # 確保對話框在最上層
-
-        folder = filedialog.askdirectory(
-            title="請選擇漫畫總資料夾",
-            initialdir=_current_root or os.path.expanduser("~"),
-        )
-        root.destroy()
-
-    except ImportError:
-        raise HTTPException(
-            status_code=500,
-            detail="無法載入 tkinter，請確認 Python 安裝完整",
-        )
-
-    if not folder:
-        return JSONResponse(
-            status_code=200,
-            content={"cancelled": True, "message": "使用者取消選擇"},
-        )
-
-    # 執行掃描
     _scan_state.value = _ScanState.SCANNING
     _scan_state.begin("select")
-    folder_path = Path(folder).resolve()
-    if not folder_path.is_dir():
-        _scan_state.value = _ScanState.IDLE
-        raise HTTPException(status_code=400, detail="選擇的資料夾不存在")
-    _current_root = str(folder_path)
+    _current_root = str(folder_path.resolve())
 
     try:
         # 三階段恢復：快取有效 → 直接恢復；否則增量/完整掃描。
@@ -551,6 +766,114 @@ async def select_folder():
         }
     finally:
         _scan_state.value = _ScanState.IDLE
+
+
+@app.get("/api/folders")
+async def list_folders(
+    path: Optional[str] = Query(None, description="要瀏覽的目錄路徑；省略時從漫畫根目錄或主目錄開始"),
+):
+    """
+    列出指定目錄下的子資料夾清單，供無頭／Web 模式網頁版目錄選擇器使用。
+    若設定 SCVIEWER_MANGA_DIR，僅允許瀏覽該目錄及其子目錄。
+    """
+    if paths_mod.is_manga_dir_locked():
+        raise HTTPException(status_code=403, detail="漫畫目錄已由伺服器鎖定，無法變更")
+
+    target, base_dir = _resolve_browse_path(path)
+    if not target.is_dir():
+        raise HTTPException(status_code=400, detail="指定的目錄不存在")
+
+    folders: list[dict[str, str]] = []
+    try:
+        with os.scandir(target) as entries:
+            for entry in entries:
+                name = entry.name
+                if MangaScanner.is_ignored_entry_name(name):
+                    continue
+                try:
+                    if entry.is_dir():
+                        folders.append({"name": name, "path": str(Path(entry.path).resolve())})
+                except OSError:
+                    continue
+    except OSError as e:
+        raise HTTPException(status_code=403, detail=f"無法讀取目錄內容：{e}")
+
+    folders.sort(key=lambda item: item["name"].lower())
+    parent_path = target.parent
+    if (base_dir is not None and target == base_dir) or parent_path == target:
+        parent: Optional[str] = None
+    else:
+        parent = str(parent_path)
+
+    return {
+        "current": str(target),
+        "parent": parent,
+        "base_dir": str(base_dir) if base_dir is not None else None,
+        "folders": folders,
+    }
+
+
+@app.post("/api/select-folder-path")
+async def select_folder_path(req: _SelectFolderPathRequest):
+    """
+    直接以伺服器端路徑選擇漫畫根目錄並掃描（供網頁版目錄選擇器使用）。
+    """
+    if paths_mod.is_manga_dir_locked():
+        raise HTTPException(status_code=403, detail="漫畫目錄已由伺服器鎖定，無法變更")
+
+    target, _ = _resolve_browse_path(req.path)
+    return await _apply_selected_root(target)
+
+
+@app.post("/api/select-folder")
+async def select_folder():
+    """
+    開啟原生系統資料夾對話框供使用者選擇漫畫總資料夾，
+    選取後自動掃描子目錄並生成縮圖快取。
+
+    無頭模式或目錄已鎖定時會直接拒絕並回傳明確錯誤碼，避免呼叫 tkinter 失敗。
+    """
+    if paths_mod.is_manga_dir_locked():
+        raise HTTPException(status_code=403, detail="漫畫目錄已由伺服器鎖定，無法變更")
+    if paths_mod.is_headless():
+        raise HTTPException(
+            status_code=400,
+            detail="無頭模式不支援原生資料夾對話框，請改用網頁目錄選擇器",
+        )
+
+    # 使用 tkinter 開啟資料夾選擇對話框
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()  # 隱藏主視窗
+        root.attributes("-topmost", True)  # 確保對話框在最上層
+
+        folder = filedialog.askdirectory(
+            title="請選擇漫畫總資料夾",
+            initialdir=_current_root or os.path.expanduser("~"),
+        )
+        root.destroy()
+
+    except ImportError:
+        raise HTTPException(
+            status_code=500,
+            detail="無法載入 tkinter，請確認 Python 安裝完整",
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"無法開啟原生資料夾對話框：{e}",
+        )
+
+    if not folder:
+        return JSONResponse(
+            status_code=200,
+            content={"cancelled": True, "message": "使用者取消選擇"},
+        )
+
+    return await _apply_selected_root(Path(folder).resolve())
 
 
 # ------------------------------------------------------------------
@@ -756,45 +1079,36 @@ async def open_manga_folder(manga_id: str):
     使用作業系統的檔案總管開啟指定漫畫的資料夾或壓縮檔。
     - 實體資料夾 → 開啟檔案總管
     - 壓縮檔 → 使用系統預設程式（漫畫閱讀器或解壓縮軟體）開啟
-    Windows → explorer / os.startfile, macOS → open, Linux → xdg-open
+    - 無頭伺服器模式 → 回傳 400（不支援遠端開啟伺服器桌面）
+    Windows → os.startfile, macOS → open, Linux → xdg-open（使用參數清單避免命令注入）
     """
-    # 尋找對應漫畫
-    manga = next((m for m in _manga_list if m["id"] == manga_id), None)
-    if not manga:
-        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
+    if paths_mod.is_headless():
+        raise HTTPException(status_code=400, detail="無頭伺服器模式不支援開啟本機檔案總管")
 
+    # 尋找對應漫畫
+    manga = _get_manga_or_404(manga_id)
     target_path = manga["full_path"]
 
-    # 壓縮檔：直接用 os.startfile 以預設程式開啟
+    # 壓縮檔：檢查檔案存在；實體資料夾：檢查目錄存在
     if manga.get("type") == "archive":
         if not os.path.isfile(target_path):
             raise HTTPException(status_code=404, detail="壓縮檔已不存在")
-        try:
-            if sys.platform == "win32":
-                os.startfile(target_path)
-            elif sys.platform == "darwin":
-                os.system(f'open "{target_path}"')
-            else:
-                os.system(f'xdg-open "{target_path}"')
-            return {"success": True, "path": target_path}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"無法開啟壓縮檔：{e}")
-
-    # 實體資料夾
-    if not os.path.isdir(target_path):
-        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+        error_label = "無法開啟壓縮檔"
+    else:
+        if not os.path.isdir(target_path):
+            raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
+        error_label = "無法開啟資料夾"
 
     try:
-        # 跨平台開啟檔案總管
         if sys.platform == "win32":
-            os.startfile(target_path)  # Windows
+            os.startfile(target_path)
         elif sys.platform == "darwin":
-            os.system(f'open "{target_path}"')  # macOS
+            subprocess.Popen(["open", target_path])
         else:
-            os.system(f'xdg-open "{target_path}"')  # Linux
+            subprocess.Popen(["xdg-open", target_path])
         return {"success": True, "path": target_path}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"無法開啟資料夾：{e}")
+        raise HTTPException(status_code=500, detail=f"{error_label}：{e}")
 
 
 # ------------------------------------------------------------------
@@ -897,8 +1211,14 @@ def _ask_open_filename(title: str, initialdir: str) -> str:
     :param title: 對話框標題
     :param initialdir: 初始目錄
     :return: 選取的檔案路徑；使用者取消時回傳空字串
-    :raises HTTPException: tkinter 無法載入時
+    :raises HTTPException: 無頭模式 / tkinter 無法載入或初始化失敗時
     """
+    if paths_mod.is_headless():
+        raise HTTPException(
+            status_code=400,
+            detail="無頭模式不支援原生檔案對話框，請直接上傳圖片",
+        )
+
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -922,6 +1242,11 @@ def _ask_open_filename(title: str, initialdir: str) -> str:
         raise HTTPException(
             status_code=500,
             detail="無法載入 tkinter，請確認 Python 安裝完整",
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"無法開啟原生檔案對話框：{e}",
         )
 
 
@@ -1094,6 +1419,8 @@ async def pick_cover_file(
     if path.stat().st_size > _MAX_COVER_BYTES:
         raise HTTPException(status_code=400, detail="圖片檔案過大，請選擇小於 20MB 的圖片")
 
+    _picked_covers.register(manga_id, path)
+
     data_url = (
         f"data:{_COVER_MIME[ext]};base64,"
         f"{base64.b64encode(path.read_bytes()).decode('ascii')}"
@@ -1128,9 +1455,20 @@ def _get_folder_image_list(folder_path: Path) -> list[Path]:
 async def apply_cover(manga_id: str, req: _CoverPathRequest):
     """
     將先前經由 pick-cover-file 選取的圖片路徑套用為自訂封面
-    （前端完成預覽確認後呼叫）。
+    （前端完成預覽確認後呼叫，僅接受單次核發白名單內的路徑以防 LFI）。
     """
-    return _apply_custom_cover(manga_id, Path(req.path))
+    if paths_mod.is_headless():
+        raise HTTPException(
+            status_code=400,
+            detail="無頭模式不支援伺服器路徑套用封面，請使用檔案上傳",
+        )
+    target = Path(req.path)
+    if not _picked_covers.consume(manga_id, target):
+        raise HTTPException(
+            status_code=403,
+            detail="拒絕套用未經對話框選取的檔案路徑",
+        )
+    return _apply_custom_cover(manga_id, target)
 
 
 @app.post("/api/manga/{manga_id}/cover-from-page")
@@ -1677,8 +2015,11 @@ async def reset_app():
             detail="目前正在掃描漫畫目錄，請等待掃描完成後再進行重置",
         )
 
-    # 先統計 custom_covers 檔案大小（實際刪檔交由 cover_mgr.reset()，寫入失敗可安全回滾）
-    custom_covers_dir = thumbnail_mgr.cache_dir / "custom_covers"
+    # 先統計 custom_covers 檔案大小（實際刪檔交由 cover_mgr.reset()，寫入失敗可安全回滾）；
+    # 若舊版 .thumb_cache/custom_covers/ 與目前目錄不同，由步驟 2 的 _clear_thumb_cache 一併清除並計數
+    custom_covers_dir = covers_mod.CUSTOM_COVERS_DIR
+    legacy_covers_dir = thumbnail_mgr.cache_dir / "custom_covers"
+    has_distinct_legacy_dir = legacy_covers_dir.resolve() != custom_covers_dir.resolve()
     custom_cover_files = 0
     custom_cover_bytes = 0
     if custom_covers_dir.is_dir():
@@ -1713,8 +2054,10 @@ async def reset_app():
             detail=f"部分本地資料重置失敗（{', '.join(failed)}），請確認 user_config/ 的寫入權限與磁碟空間",
         )
 
-    # 步驟 2：清除其餘縮圖快取（封面縮圖與頁面縮圖）
-    removed_count, freed_bytes = _clear_thumb_cache(include_custom_covers=False)
+    # 步驟 2：清除其餘縮圖快取（封面縮圖、頁面縮圖與舊版 custom_covers 殘留）
+    removed_count, freed_bytes = _clear_thumb_cache(
+        include_custom_covers=has_distinct_legacy_dir
+    )
     removed_count += custom_cover_files
     freed_bytes += custom_cover_bytes
 
@@ -1904,6 +2247,37 @@ def _find_manga(manga_id: str) -> Optional[dict]:
     return None
 
 
+def _validate_new_manga_name(raw_name: str) -> str:
+    """驗證重新命名輸入，阻擋路徑穿越字元、分隔符與控制字元。"""
+    cleaned = (raw_name or "").strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="請提供 new_name")
+    if cleaned in (".", ".."):
+        raise HTTPException(status_code=400, detail="名稱不可為 . 或 ..")
+    if any(ch in cleaned for ch in ("/", "\\")) or any(ord(ch) < 32 for ch in cleaned):
+        raise HTTPException(status_code=400, detail="名稱不可包含路徑分隔符或控制字元")
+    return cleaned
+
+
+def _ensure_writable_or_403() -> None:
+    """若啟用唯讀模式則拒絕檔案修改／刪除操作。"""
+    if paths_mod.is_read_only():
+        raise HTTPException(
+            status_code=403,
+            detail="唯讀模式已啟用，無法修改或刪除漫畫檔案",
+        )
+
+
+def _raise_fs_error(action: str, err: OSError) -> None:
+    """依 OSError 類型轉譯為適當的 HTTPException（唯讀/權限不足回 403）。"""
+    if isinstance(err, PermissionError) or err.errno == errno.EROFS:
+        raise HTTPException(
+            status_code=403,
+            detail=f"{action}失敗：目錄為唯讀或權限不足",
+        )
+    raise HTTPException(status_code=500, detail=f"{action}失敗：{err}")
+
+
 @app.delete("/api/manga/{manga_id}")
 async def delete_manga(manga_id: str):
     """
@@ -1911,6 +2285,7 @@ async def delete_manga(manga_id: str):
     書籤、標籤、自訂封面、縮圖快取。
     """
     global _manga_list
+    _ensure_writable_or_403()
     if not _current_root:
         raise HTTPException(status_code=400, detail="尚未選擇漫畫目錄")
 
@@ -1930,6 +2305,8 @@ async def delete_manga(manga_id: str):
             shutil.rmtree(full_path)
         else:
             full_path.unlink()
+    except OSError as e:
+        _raise_fs_error("檔案刪除", e)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"檔案刪除失敗：{e}")
 
@@ -1969,6 +2346,7 @@ async def rename_manga(manga_id: str, body: dict):
     Body: { "new_name": "新名稱" }
     """
     global _manga_list
+    _ensure_writable_or_403()
     if not _current_root:
         raise HTTPException(status_code=400, detail="尚未選擇漫畫目錄")
 
@@ -1976,9 +2354,7 @@ async def rename_manga(manga_id: str, body: dict):
     if not manga:
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 
-    new_name = (body.get("new_name") or "").strip()
-    if not new_name:
-        raise HTTPException(status_code=400, detail="請提供 new_name")
+    new_name = _validate_new_manga_name(body.get("new_name") or "")
 
     full_path = Path(manga["full_path"])
     if not full_path.exists():
@@ -1990,11 +2366,23 @@ async def rename_manga(manga_id: str, body: dict):
         new_path = full_path.with_name(new_name + suffix)
     else:
         new_path = full_path.with_name(new_name)
+
+    # 邊界檢查：確保目標仍位於同一父目錄且在漫畫根目錄內
+    root_resolved = Path(_current_root).resolve()
+    new_resolved = new_path.resolve()
+    if (
+        new_resolved.parent != full_path.resolve().parent
+        or not new_resolved.is_relative_to(root_resolved)
+    ):
+        raise HTTPException(status_code=400, detail="目標名稱超出允許範圍")
+
     if new_path.exists():
         raise HTTPException(status_code=409, detail="目標名稱已存在")
 
     try:
         full_path.rename(new_path)
+    except OSError as e:
+        _raise_fs_error("重新命名", e)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"重新命名失敗：{e}")
 
@@ -2063,8 +2451,56 @@ def _migrate_manga_data(old_id: str, new_id: str) -> None:
 
 
 # ==================================================================
+# 前端靜態資源掛載（集中於此，讓 run.py、server.py 與直接執行 uvicorn 皆可提供網頁）
+# ==================================================================
+def mount_static_files(target_app: FastAPI = app) -> None:
+    """
+    將前端 HTML 與靜態資源目錄掛載至指定的 FastAPI 實例（冪等，可重複呼叫）。
+    必須在所有 /api/* 路由註冊完畢後呼叫，避免靜態路由干擾 API。
+    """
+    if getattr(target_app.state, "_static_mounted", False):
+        return
+
+    base_dir = paths_mod.BASE_DIR
+    frontend_dir = base_dir / "frontend"
+
+    @target_app.get("/")
+    async def serve_index():
+        """提供 SC-Viewer 前端主頁面"""
+        index_path = frontend_dir / "index.html"
+        if not index_path.is_file():
+            return FileResponse(index_path, status_code=404)
+        return FileResponse(
+            index_path,
+            media_type="text/html; charset=utf-8",
+        )
+
+    mounts = {
+        "/css": frontend_dir / "css",
+        "/js": frontend_dir / "js",
+        "/logo": base_dir / "logo",
+        "/icon": base_dir / "icon",
+        "/lang": frontend_dir / "lang",
+    }
+    for route, directory in mounts.items():
+        if directory.is_dir():
+            target_app.mount(route, StaticFiles(directory=directory), name=route.strip("/"))
+        else:
+            _safe_print(f"[前端] ⚠️ 靜態資源目錄不存在，略過掛載：{route} -> {directory}")
+
+    target_app.state._static_mounted = True
+    _safe_print(f"[前端] 靜態檔案目錄：{frontend_dir}")
+
+
+# 所有 /api/* 路由註冊完畢後預設掛載前端靜態資源
+mount_static_files(app)
+
+
+# ==================================================================
 # 直接執行（開發用）
 # ==================================================================
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8765, log_level="info")
+    host = os.environ.get("SCVIEWER_HOST", "127.0.0.1")
+    port = int(os.environ.get("SCVIEWER_PORT", "8765"))
+    uvicorn.run(app, host=host, port=port, log_level="info")

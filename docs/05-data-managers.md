@@ -1,6 +1,7 @@
 # 資料管理器
 
-> CoverManager、BookmarkManager、SettingsManager — 三個獨立的 JSON 持久化資料管理模組。
+> CoverManager、BookmarkManager、SettingsManager — 獨立的 JSON 持久化資料管理模組。
+> 全數資料管理器（含 `TagManager` 與 `ScanCacheManager`）皆採 `threading.RLock()` 與 `backend.utils.atomic_write_json()`（同目錄暫存檔 → `fsync` → `os.replace()`），防止多裝置併發寫入導致 JSON 截斷損毀。
 
 ---
 
@@ -9,14 +10,14 @@
 管理使用者為「無封面漫畫」手動新增的自訂封面圖片。
 
 ### 檔案位置
-- 對應關係：`user_config/custom_covers.json`
-- 封面圖片：`.thumb_cache/custom_covers/`
+- 對應關係：`user_config/custom_covers.json`（可透過 `SCVIEWER_CONFIG_DIR` 覆寫）
+- 封面圖片：`user_config/custom_covers/`（與快取目錄分離，避免清除縮圖快取或 Docker 拋棄快取卷時遺失；啟動載入時自動將舊版 `.thumb_cache/custom_covers/` 的絕對路徑紀錄單向遷移並改存相對檔名）
 
 ### JSON 結構
 ```json
 {
   "covers": {
-    "abc123def456": ".thumb_cache/custom_covers/abc123def456.jpg"
+    "abc123def456": "abc123def456.jpg"
   }
 }
 ```

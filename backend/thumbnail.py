@@ -24,10 +24,10 @@ from typing import Iterator, Optional
 
 from PIL import Image, UnidentifiedImageError
 
-from .paths import BASE_DIR
+from .paths import CACHE_DIR
 from .utils import safe_print as _safe_print
 
-DEFAULT_CACHE_DIR = BASE_DIR / ".thumb_cache"
+DEFAULT_CACHE_DIR = CACHE_DIR
 
 # 縮圖參數
 MAX_WIDTH = 400          # 縮圖最大寬度（px）

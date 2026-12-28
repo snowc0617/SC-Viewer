@@ -1,0 +1,24 @@
+# SC-Viewer 純 Web 伺服器依賴（Linux NAS / Docker 無頭模式）
+# ============================================================
+# 安裝方式：pip install -r requirements-server.txt
+
+# 後端 API 框架
+fastapi>=0.104.0
+
+# ASGI 伺服器（執行 FastAPI）
+uvicorn[standard]>=0.24.0
+
+# 圖片處理（縮圖生成）
+Pillow>=10.0.0
+
+# 檔案上傳（自訂封面上傳功能）
+python-multipart>=0.0.5
+
+# 壓縮檔支援（ZIP/CBZ、RAR/CBR 漫畫格式；RAR5 另需系統安裝 unrar）
+rarfile>=4.1
+
+# 自然排序（封面偵測 fallback：對檔名做人類直覺的數字排序）
+natsort>=8.4.0
+
+# PDF 漫畫支援（頁面渲染為圖片，Apache-2.0 / BSD-3-Clause 授權）
+pypdfium2>=4.30

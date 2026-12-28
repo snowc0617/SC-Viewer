@@ -32,6 +32,8 @@
 │  │  - js/card-badges.js (標題徽章)   │  │
 │  │  - js/ui-shell.js (外殼選單/密度) │  │
 │  │  - js/cover-picker.js (內頁挑封面)│  │
+│  │  - js/folder-browser.js (目錄選擇)│  │
+│  │  - js/auth.js (登入認證)         │  │
 │  │  - js/reader-preloader.js (預載)  │  │
 │  │  - js/reader-zoom.js (縮放控制)   │  │
 │  │  - js/loading.js (載入指示)       │  │
@@ -67,7 +69,9 @@
 
 | 檔案 | 角色 | 重要細節 |
 |------|------|----------|
-| `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗（Windows 端結合 `win32_window.py` 實作原生無邊框、工作列圖示與 Win11 貼齊列；非 Windows 沿用 frameless）；掛載 `/css`、`/js`、`/logo`、`/icon`、`/lang` 靜態資源 |
+| `run.py` | 桌面進入點 | daemon thread 啟動 uvicorn，等待就緒後開啟 pywebview 視窗（Windows 端結合 `win32_window.py` 實作原生無邊框、工作列圖示與 Win11 貼齊列；非 Windows 沿用 frameless）；靜態資源掛載委派給 `backend.main.mount_static_files()` |
+| `server.py` | 純 Web 伺服器進入點 | 無頭模式／Linux NAS／Docker 啟動入口（預設 `0.0.0.0:8765`），不匯入 `pywebview` 與 Windows 原生視窗模組，支援 `--manga-dir`、`--config-dir`、`--cache-dir`、`--lock-manga-dir` |
+| `requirements-server.txt` | 純伺服器依賴 | 不含 `pywebview` 與 `pytest`，供 Linux NAS／Docker 映像精簡安裝 |
 | `run.bat` | Windows 啟動檔 | 雙擊以 `pythonw run.py` 無終端機啟動（找不到 `pythonw` 時退回 `python`） |
 | `build_nuitka.py` | 打包腳本 | Nuitka standalone 編譯（輸出 `SC-Viewer.exe` 與 `SC-Viewer.exe.config`）；隱藏主控台視窗（`--windows-console-mode=disable`）、清理執行期個人資料、可選依賴條件式納入、exe 圖示 |
 | `build_installer.py` | 安裝檔腳本 | 搭配 `installer/SC-Viewer.iss` 與 Inno Setup 6 將 `dist/run.dist/` 封裝為免管理員安裝檔 `dist/installer/SC-Viewer-<version>-Setup.exe` |
@@ -85,7 +89,8 @@
 | `backend/pdf.py` | PDF 渲染 | pypdfium2 可選依賴，`_PDF_LOCK` 執行緒安全保護、頁數取得、頁面 PNG 與直通 PIL 縮圖渲染（記憶體內，不落地） |
 | `backend/logging_setup.py` | 應用程式日誌 | UTF-8 輪替檔案日誌（2MB×3）、安全終端機輸出、尾端讀取與清除（v0.7.11） |
 | `backend/win32_window.py` | Windows 原生視窗 | `AppUserModelID`、多解析度 `WM_SETICON`、`WM_NCCALCSIZE` Subclass 與 `HTCAPTION` 原生拖曳／Win11 貼齊列整合（v0.7.29） |
-| `backend/paths.py` | 路徑解析 | `get_base_dir()`：開發取原始碼根、Nuitka 編譯後取 exe 同層目錄 |
+| `backend/paths.py` | 路徑與模式解析 | `get_base_dir()`、`get_config_dir()`、`get_cache_dir()`、`get_manga_dir()`、`is_headless()`、`is_manga_dir_locked()`、`is_read_only()`、`get_cors_origins()`、`get_page_thumb_max_mb()`、`get_cache_prune_interval_sec()` |
+| `backend/auth.py` | 輕量認證模組 | 零外部依賴 HMAC-SHA256 HttpOnly Session Cookie、改密碼指紋自動失效與 IP 滑動視窗限流（未設定 `SCVIEWER_AUTH_PASS` 時停用） |
 | `backend/utils.py` | 共用工具 | `safe_print()`（日誌就緒後寫入 app.log，未就緒時安全列印） |
 | `frontend/index.html` | 主頁面 | 單層融合頂欄、頂部篩選面板、封面牆、統一雙欄詳情頁、純大圖燈箱、封面對話框、設定/日誌/改名/刪除/清快取/重置模態框、閱讀器、浮動分頁膠囊 |
 | `frontend/css/style.css` | 樣式 | 6 主題（深色／淺色／復古／午夜藍／黑曜石／稜鏡）、SVG 圖標系統、篩選面板、標題徽章、詳情頁、閱讀器與 RWD |
@@ -96,6 +101,8 @@
 | `frontend/js/card-badges.js` | 標題徽章 | 漫畫標題特殊標示偵測與單行 `+N` 摺疊徽章渲染（v0.7.17） |
 | `frontend/js/ui-shell.js` | 外殼互動 | 頂欄／排序／詳情彈出選單管理、三檔封面密度切換與主題色塊同步（v0.7.19） |
 | `frontend/js/cover-picker.js` | 內頁挑封面 | 封面對話框內載入漫畫內頁縮圖網格（5×3 分頁）供直接選設封面（v0.7.20） |
+| `frontend/js/folder-browser.js` | 網頁目錄選擇器 | 無頭／Docker 模式下瀏覽伺服器端目錄並選取漫畫根目錄（取代 `tkinter`） |
+| `frontend/js/auth.js` | 登入認證前端 | 僅在後端啟用 `SCVIEWER_AUTH_PASS` 時顯示不可略過登入框與頂欄登出項目 |
 | `frontend/js/reader-preloader.js` | 閱讀器預載 | 翻頁離屏解碼＋LRU 相鄰預載、長條大邊界前瞻預讀與 220ms 延遲佔位（v0.7.25） |
 | `frontend/js/reader-zoom.js` | 閱讀器縮放 | O(1) CSS 變數長條縮放、精準錨點換算、觸控板雙指捏合與頂部縮放控制組（v0.7.26） |
 | `frontend/js/loading.js` | 載入模組 | 區域性載入覆蓋層（180ms 延遲顯示防閃爍）與啟動恢復指示 |
@@ -146,4 +153,5 @@ pip install -r requirements.txt
 - [桌面進入點](08-run-entry.md) — run.py、pywebview、生命週期
 - [已知陷阱](09-pitfalls.md) — 開發注意事項與規範
 - [設定檔與快取](10-config.md) — 設定檔位置與快取結構
+- [開發規範與審查清單](11-coding-standards.md) — P1–P7、J1–J8、G1–G5 完整程式碼範例與提交檢查清單
 - [版本歷史](changelog.md) — 最近 5~10 個版本；更早記錄見 [changelog-archive.md](changelog-archive.md)（僅排查歷史回歸 Bug 時查閱）

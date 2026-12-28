@@ -580,12 +580,28 @@ class MangaScanner:
     # ------------------------------------------------------------------
     # 收集根目錄頂層項目（單次 scandir 遍歷）
     # ------------------------------------------------------------------
+    IGNORED_ENTRY_NAMES = frozenset({
+        "__macosx",
+        "@eadir",
+        "#recycle",
+        "@recycle",
+        ".@__thumb",
+        "lost+found",
+        "$recycle.bin",
+        "system volume information",
+    })
+
+    @staticmethod
+    def is_ignored_entry_name(name: str) -> bool:
+        """判斷檔案／資料夾名稱是否為隱藏檔或 NAS／作業系統暫存目錄。"""
+        return (not name) or name.startswith(".") or (name.lower() in MangaScanner.IGNORED_ENTRY_NAMES)
+
     @staticmethod
     def collect_root_entries(root: Path) -> tuple[list[Path], list[Path], list[Path]]:
         """
         以單次 os.scandir 收集根目錄的頂層項目（子資料夾、壓縮檔、PDF）。
         取代原本三次 iterdir() 遍歷，減少 SMB/NAS 上的網路往返次數。
-        過濾規則與 scan() 一致：排除 .開頭與 __MACOSX。
+        過濾規則統一由 is_ignored_entry_name() 判斷（含 .開頭、__MACOSX 與常見 NAS 系統目錄）。
 
         :param root: 根目錄路徑
         :return: (subdirs, archives, pdfs) 各自排序後的清單
@@ -598,7 +614,7 @@ class MangaScanner:
             with os.scandir(root) as entries:
                 for e in entries:
                     name = e.name
-                    if name.startswith(".") or name.lower() == "__macosx":
+                    if MangaScanner.is_ignored_entry_name(name):
                         continue
                     try:
                         if e.is_dir():

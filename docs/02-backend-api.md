@@ -39,14 +39,10 @@ async def lifespan(app: FastAPI):
 | `scanning` | 使用者觸發的掃描進行中（select-folder / rescan） |
 
 ### CORS 設定
-```python
-app.add_middleware(CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-```
+依執行環境動態決定（`backend.paths.get_cors_origins()`）：
+- 設定 `SCVIEWER_CORS_ORIGINS`（逗號分隔）時僅允許指定來源
+- 無頭模式或已啟用認證且未指定白名單時不開放跨來源（僅允許同源請求）
+- 本機桌面模式預設維持 `allow_origins=["*"]`
 
 ---
 
@@ -54,10 +50,15 @@ app.add_middleware(CORSMiddleware,
 
 | 方法 | 端點 | 說明 |
 |------|------|------|
-| GET | /api/status | 回傳伺服器狀態 |
+| GET | /api/status | 回傳伺服器狀態與環境能力旗標（`headless`、`can_open_folder`、`can_change_folder`、`use_web_folder_picker`、`manga_base_dir`、`read_only`、`can_modify_files`、`auth_enabled`） |
+| GET | /api/auth/status | 回傳認證啟用狀態與登入身分（公開白名單） |
+| POST | /api/auth/login | 驗證帳密並簽發 HttpOnly Session Cookie（含 IP 限流 429） |
+| POST | /api/auth/logout | 清除 Session Cookie 登出 |
 | GET | /api/logs | 取得最近的應用程式日誌（v0.7.11） |
 | DELETE | /api/logs | 清除應用程式日誌與輪替備份（v0.7.11） |
-| POST | /api/select-folder | 選取漫畫根目錄 |
+| GET | /api/folders | 列出伺服器端指定目錄的子資料夾（無頭模式網頁版目錄選擇器；支援 `SCVIEWER_MANGA_DIR` 沙盒與鎖定 403） |
+| POST | /api/select-folder-path | 以伺服器端路徑選取漫畫根目錄並掃描（無頭模式網頁版目錄選擇器；支援沙盒與鎖定 403） |
+| POST | /api/select-folder | 選取漫畫根目錄（原生 tkinter 對話框；無頭模式回 400、鎖定時回 403） |
 | POST | /api/rescan | 重新掃描漫畫目錄 |
 | GET | /api/manga | 取得漫畫清單（支援分頁、搜尋、排序、書籤／多標籤 `tag_ids` + `tag_mode`／檔案類型／無封面過濾） |
 | GET | /api/thumbnail/{manga_id} | 取得漫畫封面縮圖 |
@@ -67,7 +68,7 @@ app.add_middleware(CORSMiddleware,
 | POST | /api/set-cover/{manga_id} | 上傳自訂封面 |
 | POST | /api/pick-cover/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），選取後直接套用 |
 | POST | /api/pick-cover-file/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），僅回傳路徑 + base64 預覽，不套用 |
-| POST | /api/apply-cover/{manga_id} | 套用 pick-cover-file 選取的圖片路徑為封面（預覽確認後呼叫） |
+| POST | /api/apply-cover/{manga_id} | 套用 pick-cover-file 核發白名單內的圖片路徑為封面（單次有效防 LFI；無頭模式回 400） |
 | POST | /api/manga/{manga_id}/cover-from-page | 直接將漫畫第 `page_index` 頁設為自訂封面（支援資料夾／壓縮檔／PDF，v0.7.20） |
 | POST | /api/bookmark/{manga_id} | 切換書籤狀態 |
 | GET | /api/bookmarks | 取得書籤 ID 列表 |
@@ -88,8 +89,8 @@ app.add_middleware(CORSMiddleware,
 | GET | /api/tags/export | 匯出標籤定義 JSON |
 | POST | /api/tags/import | 匯入標籤定義（multipart） |
 | GET | /api/tags/manga-ids | 取得有標記的漫畫 ID 集合 |
-| DELETE | /api/manga/{id} | 刪除漫畫（資料夾/壓縮檔）及所有關聯資料（v1.5.3） |
-| PUT | /api/manga/{id}/rename | 重新命名漫畫，附帶自動標籤重偵測與資料遷移（v1.5.3） |
+| DELETE | /api/manga/{id} | 刪除漫畫（資料夾/壓縮檔）及所有關聯資料（唯讀模式回 403） |
+| PUT | /api/manga/{id}/rename | 重新命名漫畫，阻擋非法路徑字元與越界（唯讀模式回 403），附帶自動標籤重偵測與資料遷移 |
 
 ### 狀態檢查
 

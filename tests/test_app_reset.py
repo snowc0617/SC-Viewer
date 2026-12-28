@@ -32,11 +32,16 @@ from backend.thumbnail import ThumbnailManager
 
 
 def _failing_open(target_file: Path):
-    """僅對指定檔案拋出 OSError"""
+    """僅對指定檔案及其原子寫入暫存檔拋出 OSError"""
     real_open = builtins.open
+    target_path = str(target_file)
+    tmp_prefix = f".{target_file.name}."
 
     def _open(file, *args, **kwargs):
-        if str(file) == str(target_file):
+        file_str = str(file)
+        if file_str == target_path or (
+            tmp_prefix in file_str and file_str.endswith(".tmp")
+        ):
             raise OSError("simulated disk full")
         return real_open(file, *args, **kwargs)
 

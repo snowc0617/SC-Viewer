@@ -101,7 +101,9 @@ v0.7.29 起 Windows 改採標準原生框架整合（與 Edge / VS Code / Chrome
 - **Windows**：完整支援原生最大化（不蓋工作列）、Win11 貼齊列、Aero Snap、Win+方向鍵與四邊縮放。
 - **macOS / Linux**：保留原本 `frameless=True`、`.pywebview-drag-region` 與工作區模擬最大化流程。
 
-## 靜態檔案掛載 (`setup_static_files()`)
+## 靜態檔案掛載（`backend.main.mount_static_files()`）
+
+靜態檔案掛載已集中至 `backend/main.py` 的 `mount_static_files(app)`（冪等，並於模組載入時自動掛載）；`run.py` 的 `setup_static_files()` 直接委派呼叫，讓 `python run.py`、`python server.py` 與 `uvicorn backend.main:app` 皆可直接提供前端頁面。
 
 ```python
 @app.get("/")              # → frontend/index.html
@@ -113,6 +115,16 @@ app.mount("/lang", ...)    # → frontend/lang/
 ```
 
 所有前端資源透過 FastAPI StaticFiles 掛載，無需額外 web server。
+
+## 純 Web 伺服器進入點（`server.py`）
+
+適用於 Linux NAS / Docker 無頭環境，完全不匯入 `pywebview` 或 `win32_window`：
+
+```bash
+python server.py --host 0.0.0.0 --port 8765 --manga-dir /manga --config-dir /config --cache-dir /cache --lock-manga-dir --read-only
+```
+
+預設會設定 `SCVIEWER_HEADLESS=1`，並支援透過 `SCVIEWER_*` 環境變數覆寫（詳見 [設定檔與快取](10-config.md)）。
 
 ## pywebview private_mode（v0.4.0-alpha 變更）
 

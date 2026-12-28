@@ -19,9 +19,9 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
 
-from .paths import BASE_DIR
+from .paths import CONFIG_DIR
 
-LOG_DIR = BASE_DIR / "user_config" / "logs"
+LOG_DIR = CONFIG_DIR / "logs"
 LOG_FILE = LOG_DIR / "app.log"
 LOGGER_NAME = "scviewer"
 
