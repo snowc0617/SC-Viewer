@@ -17,18 +17,27 @@ from .utils import atomic_write_json, safe_print as _safe_print
 
 
 def _detect_os_lang() -> str:
-    """從作業系統 locale 偵測預設語言"""
+    """從作業系統 locale 或標準環境變數偵測預設語言（相容 Python 3.13+ 與 Linux Docker）。"""
+    candidates: list[str] = []
+    for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            candidates.append(val)
     try:
-        raw = locale.getdefaultlocale()[0] or ""
-        raw_lower = raw.lower()
-        if raw_lower.startswith("zh_tw") or raw_lower.startswith("zh_hk"):
-            return "zh-TW"
-        if raw_lower.startswith("zh_cn") or raw_lower.startswith("zh_sg"):
-            return "zh-CN"
-        if raw_lower.startswith("zh"):
-            return "zh-TW"
+        loc = locale.getlocale()[0]
+        if loc:
+            candidates.append(loc)
     except Exception:
         pass
+
+    for raw in candidates:
+        norm = raw.split(".", 1)[0].replace("-", "_").lower()
+        if norm.startswith(("zh_tw", "zh_hk", "zh_mo", "zh_hant")):
+            return "zh-TW"
+        if norm.startswith(("zh_cn", "zh_sg", "zh_hans")):
+            return "zh-CN"
+        if norm.startswith("zh"):
+            return "zh-TW"
     return "en"
 
 _detected_lang = _detect_os_lang()
@@ -100,16 +109,28 @@ class SettingsManager:
             return self._settings.get(key, default)
 
     def set(self, key: str, value: Any) -> bool:
-        """更新指定設定值並立即存檔；回傳儲存是否成功"""
+        """更新指定設定值並立即存檔；儲存失敗時回滾記憶體狀態並回傳 False"""
         with self._lock:
+            had_key = key in self._settings
+            previous = self._settings.get(key)
             self._settings[key] = value
-            return self.save()
+            if self.save():
+                return True
+            if had_key:
+                self._settings[key] = previous
+            else:
+                self._settings.pop(key, None)
+            return False
 
     def set_bulk(self, updates: dict[str, Any]) -> bool:
-        """批次更新設定值並存檔；回傳儲存是否成功"""
+        """批次更新設定值並存檔；儲存失敗時回滾記憶體狀態並回傳 False"""
         with self._lock:
+            previous = self._settings.copy()
             self._settings.update(updates)
-            return self.save()
+            if self.save():
+                return True
+            self._settings = previous
+            return False
 
     def get_all(self) -> dict[str, Any]:
         """取得完整設定字典（用於 API 回應）"""

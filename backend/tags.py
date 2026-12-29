@@ -175,7 +175,7 @@ class TagManager:
 
     def update_definition(self, tag_id: str, name: Optional[str] = None, color: Optional[str] = None) -> bool:
         """
-        修改標籤定義
+        修改標籤定義；儲存失敗時回滾記憶體狀態並回傳 False
         :param tag_id: 標籤 ID
         :param name: 新名稱（可選）
         :param color: 新顏色（可選）
@@ -184,20 +184,29 @@ class TagManager:
         with self._lock:
             for tag in self._definitions:
                 if tag["id"] == tag_id:
+                    prev_name = tag["name"]
+                    prev_color = tag["color"]
                     if name is not None:
                         tag["name"] = name.strip()
                     if color is not None:
                         tag["color"] = color
-                    return self._save_definitions()
+                    if self._save_definitions():
+                        return True
+                    tag["name"] = prev_name
+                    tag["color"] = prev_color
+                    return False
             return False
 
     def delete_definition(self, tag_id: str) -> bool:
         """
-        刪除標籤定義，並一併清除所有漫畫上對該標籤的標記
+        刪除標籤定義，並一併清除所有漫畫上對該標籤的標記；任一寫盤失敗時回滾記憶體與檔案
         :param tag_id: 標籤 ID
         :return: 是否成功
         """
         with self._lock:
+            prev_definitions = [dict(t) for t in self._definitions]
+            prev_mappings = {k: list(v) for k, v in self._mappings.items()}
+
             # 移除定義
             self._definitions = [t for t in self._definitions if t["id"] != tag_id]
 
@@ -207,9 +216,18 @@ class TagManager:
                 if not self._mappings[manga_id]:
                     del self._mappings[manga_id]
 
-            saved_def = self._save_definitions()
-            saved_map = self._save_mappings()
-            return saved_def and saved_map
+            if not self._save_definitions():
+                self._definitions = prev_definitions
+                self._mappings = prev_mappings
+                return False
+
+            if not self._save_mappings():
+                self._definitions = prev_definitions
+                self._mappings = prev_mappings
+                self._save_definitions()
+                return False
+
+            return True
 
     # ------------------------------------------------------------------
     # 匯出 / 匯入標籤定義
@@ -255,8 +273,10 @@ class TagManager:
                 existing_names.add(name.lower())
                 added += 1
 
-            if added > 0:
-                self._save_definitions()
+            if added > 0 and not self._save_definitions():
+                # 寫盤失敗：回滾本次新增定義
+                del self._definitions[-added:]
+                return 0, skipped
 
             return added, skipped
 
@@ -270,14 +290,22 @@ class TagManager:
 
     def set_manga_tags(self, manga_id: str, tag_ids: list[str]) -> bool:
         """
-        設定漫畫的標記標籤（覆蓋式）
+        設定漫畫的標記標籤（覆蓋式）；寫盤失敗時回滾記憶體狀態並回傳 False
         :param manga_id: 漫畫 ID
         :param tag_ids: 標籤 ID 清單
         :return: 是否成功
         """
         with self._lock:
+            had_entry = manga_id in self._mappings
+            previous = list(self._mappings[manga_id]) if had_entry else None
             self.batch_set_manga_tags(manga_id, tag_ids)
-            return self._save_mappings()
+            if self._save_mappings():
+                return True
+            if had_entry and previous is not None:
+                self._mappings[manga_id] = previous
+            else:
+                self._mappings.pop(manga_id, None)
+            return False
 
     def batch_set_manga_tags(self, manga_id: str, tag_ids: list[str]) -> None:
         """
@@ -301,7 +329,7 @@ class TagManager:
 
     def add_manga_tag(self, manga_id: str, tag_id: str) -> bool:
         """
-        為漫畫新增單一標籤（追加式，不覆蓋現有）
+        為漫畫新增單一標籤（追加式，不覆蓋現有）；寫盤失敗時回滾記憶體狀態
         :param manga_id: 漫畫 ID
         :param tag_id: 標籤 ID
         :return: 是否成功
@@ -311,17 +339,23 @@ class TagManager:
             if tag_id not in valid_ids:
                 return False
 
-            current = self._mappings.get(manga_id, [])
+            had_entry = manga_id in self._mappings
+            current = list(self._mappings.get(manga_id, []))
             if tag_id in current:
                 return True  # 已存在，不需變更
 
-            current.append(tag_id)
-            self._mappings[manga_id] = current
-            return self._save_mappings()
+            self._mappings[manga_id] = current + [tag_id]
+            if self._save_mappings():
+                return True
+            if had_entry:
+                self._mappings[manga_id] = current
+            else:
+                self._mappings.pop(manga_id, None)
+            return False
 
     def remove_manga_tag(self, manga_id: str, tag_id: str) -> bool:
         """
-        從漫畫移除單一標籤
+        從漫畫移除單一標籤；寫盤失敗時回滾記憶體狀態
         :param manga_id: 漫畫 ID
         :param tag_id: 標籤 ID
         :return: 是否成功
@@ -331,12 +365,17 @@ class TagManager:
             if tag_id not in current:
                 return True
 
-            current.remove(tag_id)
-            if not current:
+            previous = list(current)
+            updated = [tid for tid in current if tid != tag_id]
+            if not updated:
                 del self._mappings[manga_id]
             else:
-                self._mappings[manga_id] = current
-            return self._save_mappings()
+                self._mappings[manga_id] = updated
+
+            if self._save_mappings():
+                return True
+            self._mappings[manga_id] = previous
+            return False
 
     # ------------------------------------------------------------------
     # 批次查詢（供 API 回傳給前端用）

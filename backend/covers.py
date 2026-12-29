@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import threading
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -198,12 +199,19 @@ class CoverManager:
             pass
         return str(dest_path)
 
+    @staticmethod
+    def _make_tmp_path(dest_path: Path) -> Path:
+        """建立同目錄唯一暫存檔路徑，防止多執行緒併發更換同漫畫封面時互相覆寫。"""
+        return dest_path.with_name(
+            f".{dest_path.name}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp"
+        )
+
     def _commit_cover_tmp(
         self, manga_id: str, dest_path: Path, tmp_path: Path
     ) -> Optional[Path]:
         """
         共用原子提交（P1/P3）：寫入對應表成功後才原子替換檔案並清理舊副檔名；
-        寫入失敗時回滾記憶體狀態並刪除暫存檔。
+        寫入或替換失敗時回滾記憶體與對應表狀態並刪除暫存檔。
         """
         with self._lock:
             previous = self._covers.get(manga_id)
@@ -223,6 +231,16 @@ class CoverManager:
                 os.replace(tmp_path, dest_path)
             except OSError as e:
                 _safe_print(f"[cover] replace failed: {e}")
+                if previous is None:
+                    self._covers.pop(manga_id, None)
+                else:
+                    self._covers[manga_id] = previous
+                self.save()
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return None
 
             # 若先前自訂封面是不同副檔名（例如 .png 改 .jpg），順手清掉舊檔
             if previous:
@@ -241,14 +259,21 @@ class CoverManager:
         將圖片複製到 custom_covers 目錄並記錄相對檔名
         :param manga_id: 漫畫 ID
         :param source_path: 使用者選擇的圖片路徑
-        :return: 儲存後的自訂封面路徑；對應表寫入失敗時回滾並回傳 None
+        :return: 儲存後的自訂封面路徑；對應表寫入或替換失敗時回滾並回傳 None
         """
         CUSTOM_COVERS_DIR.mkdir(parents=True, exist_ok=True)
         ext = self._normalize_ext(source_path.suffix)
         dest_path = CUSTOM_COVERS_DIR / f"{manga_id}{ext}"
-        tmp_path = dest_path.with_name(dest_path.name + ".tmp")
+        tmp_path = self._make_tmp_path(dest_path)
 
-        shutil.copy2(source_path, tmp_path)
+        try:
+            shutil.copy2(source_path, tmp_path)
+        except OSError:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         committed = self._commit_cover_tmp(manga_id, dest_path, tmp_path)
         if committed is not None:
             _safe_print(f"[cover] saved: {source_path} -> {dest_path}")
@@ -262,14 +287,21 @@ class CoverManager:
         :param manga_id: 漫畫 ID
         :param image_bytes: 原始圖片位元組
         :param ext: 圖片副檔名（如 ".jpg" / ".png"）
-        :return: 儲存後的自訂封面路徑；對應表寫入失敗時回滾並回傳 None
+        :return: 儲存後的自訂封面路徑；對應表寫入或替換失敗時回滾並回傳 None
         """
         CUSTOM_COVERS_DIR.mkdir(parents=True, exist_ok=True)
         norm_ext = self._normalize_ext(ext)
         dest_path = CUSTOM_COVERS_DIR / f"{manga_id}{norm_ext}"
-        tmp_path = dest_path.with_name(dest_path.name + ".tmp")
+        tmp_path = self._make_tmp_path(dest_path)
 
-        tmp_path.write_bytes(image_bytes)
+        try:
+            tmp_path.write_bytes(image_bytes)
+        except OSError:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         committed = self._commit_cover_tmp(manga_id, dest_path, tmp_path)
         if committed is not None:
             _safe_print(f"[cover] saved from bytes ({len(image_bytes)}B) -> {dest_path}")

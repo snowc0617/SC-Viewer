@@ -87,6 +87,7 @@ scanner = MangaScanner(root_folder, thumbnail_manager, cover_manager)
 | `_count_images(folder)` | 計算資料夾中圖片數量（委派給 `_inspect_folder_images`） |
 | `make_id(relative_path)` | 產生 MD5 漫畫 ID |
 | `decode_id(manga_id)` | 相容性 stub（無法反向解碼） |
+| `is_ignored_entry_name(name)` | 統一判斷 `.開頭` 與常見 NAS／OS 系統目錄（`__MACOSX`、`@eaDir`、`#recycle`、`@Recycle`、`.@__thumb`、`lost+found`、`$RECYCLE.BIN`、`System Volume Information`），掃描器與目錄瀏覽器共用 |
 
 ---
 

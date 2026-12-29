@@ -53,15 +53,16 @@ class ScanCacheManager:
     # ------------------------------------------------------------------
     def load(self) -> None:
         """從 scan_cache.json 載入快取資料（檔案不存在或損毀時使用空資料）"""
-        self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-        if self.cache_file.exists():
-            try:
-                with open(self.cache_file, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict) and isinstance(loaded.get("roots"), dict):
-                    self._data = loaded
-            except (json.JSONDecodeError, OSError, TypeError):
-                self._data = {"roots": {}}
+        with self._lock:
+            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
+            if self.cache_file.exists():
+                try:
+                    with open(self.cache_file, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    if isinstance(loaded, dict) and isinstance(loaded.get("roots"), dict):
+                        self._data = loaded
+                except (json.JSONDecodeError, OSError, TypeError):
+                    self._data = {"roots": {}}
 
     def save(self) -> bool:
         """將快取資料原子寫回 scan_cache.json"""
@@ -77,10 +78,10 @@ class ScanCacheManager:
     # 查詢與儲存單一根目錄的快取
     # ------------------------------------------------------------------
     def get(self, root: str) -> Optional[dict]:
-        """取得指定根目錄的快取資料（無快取時回傳 None）"""
+        """取得指定根目錄的快取資料副本（無快取時回傳 None）"""
         with self._lock:
             entry = self._data.get("roots", {}).get(root)
-            return entry if isinstance(entry, dict) else None
+            return copy.deepcopy(entry) if isinstance(entry, dict) else None
 
     def store(self, root: str, top_level: list[str], manga_list: list[dict]) -> bool:
         """
@@ -136,7 +137,7 @@ class ScanCacheManager:
 
     def restore_manga_list(self, root: str) -> Optional[list[dict]]:
         """
-        嘗試從快取恢復漫畫清單（先驗證頂層一致，再回傳深層複製的清單）。
+        嘗試從快取恢復漫畫清單（先於鎖內取得深層副本，驗證頂層一致後回傳）。
         驗證失敗或快取不存在時回傳 None。
         """
         saved = self.get(root)
@@ -145,8 +146,7 @@ class ScanCacheManager:
         manga_list = saved.get("manga_list")
         if not isinstance(manga_list, list):
             return None
-        # 回傳新物件，避免後續變更（書籤標記等）污染快取資料
-        return copy.deepcopy(manga_list)
+        return manga_list
 
     def remove(self, root: str) -> bool:
         """移除指定根目錄的快取（重新選擇資料夾後清除舊根目錄的殘留資料）"""

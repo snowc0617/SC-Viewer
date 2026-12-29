@@ -53,6 +53,17 @@ def test_paths_env_overrides_and_modes(tmp_path, monkeypatch):
     assert paths_mod.is_headless() is False
     assert paths_mod.is_manga_dir_locked() is False
 
+    # 埠號與受信任代理環境變數解析（含空字串與無效值防呆）
+    monkeypatch.setenv("SCVIEWER_PORT", "")
+    assert paths_mod.get_port(8765) == 8765
+    monkeypatch.setenv("SCVIEWER_PORT", "not-a-number")
+    assert paths_mod.get_port(8765) == 8765
+    monkeypatch.setenv("SCVIEWER_PORT", "9090")
+    assert paths_mod.get_port(8765) == 9090
+
+    monkeypatch.setenv("SCVIEWER_TRUSTED_PROXIES", "127.0.0.1, 172.16.0.0/12")
+    assert paths_mod.get_trusted_proxies() == ["127.0.0.1", "172.16.0.0/12"]
+
 
 def test_paths_defaults_without_env(monkeypatch):
     for key in (
@@ -245,18 +256,17 @@ def test_resolve_startup_root_respects_manga_dir(tmp_path, monkeypatch):
 def test_server_entry_has_no_desktop_imports():
     server_path = Path(__file__).resolve().parent.parent / "server.py"
     tree = ast.parse(server_path.read_text(encoding="utf-8"))
-    imported = set()
+    imported_modules = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                imported.add(alias.name.split(".")[0])
+                imported_modules.add(alias.name)
+                imported_modules.add(alias.name.split(".")[0])
         elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module.split(".")[0])
+            imported_modules.add(node.module)
+            imported_modules.add(node.module.split(".")[0])
 
-    assert "webview" not in imported
-    assert "tkinter" not in imported
-    assert "ctypes" not in imported
-    assert "backend.win32_window" not in server_path.read_text(encoding="utf-8") or True
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            assert "win32_window" not in node.module
+    assert "webview" not in imported_modules
+    assert "tkinter" not in imported_modules
+    assert "ctypes" not in imported_modules
+    assert not any("win32_window" in mod for mod in imported_modules)

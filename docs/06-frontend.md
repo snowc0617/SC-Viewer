@@ -38,8 +38,9 @@
 | 400 | 頂欄／視圖／詳情彈出選單（`.popover-menu`） |
 | 1500 | 統一雙欄漫畫詳情頁 `#manga-preview` |
 | 1650 | 純封面大圖賞析燈箱 `#lightbox`（浮於詳情頁之上） |
-| 1700 | 設定、日誌、封面、改名、刪除、清快取、重置對話框 |
+| 1700 | 設定、日誌、封面、改名、刪除、清快取、重置、網頁目錄選擇器對話框 |
 | 2000 | 漫畫閱讀器 `#reader` |
+| 2200 | 登入驗證對話框 `#auth-login-modal`（啟用 `SCVIEWER_AUTH_PASS` 時顯示，不可略過） |
 | 2400 | Toast 通知 |
 | 2500 | 右鍵選單 `#context-menu` |
 
@@ -798,7 +799,16 @@ SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定�
 
 ### 行為
 
-- 確認後呼叫 `POST /api/app/reset`，停用按鈕並顯示進行中狀態；完成後通知 `onResetSuccess`（`handleAppResetComplete()`）重置前端狀態、篩選條件、主題／語言並回到初始歡迎畫面（保證不觸碰使用者的漫畫檔案）。
+- 確認後呼叫 `POST /api/app/reset`，停用按鈕並顯示進行中狀態；完成後通知 `onResetSuccess`（`handleAppResetComplete()`）重置前端狀態、篩選條件、主題／語言並回到初始歡迎畫面（保證不觸碰使用者的漫畫檔案）。若伺服器以 `SCVIEWER_LOCK_MANGA_DIR=1` 鎖定漫畫目錄，重置後會自動保留該目錄並觸發背景重新掃描。
+
+---
+
+## 無頭目錄選擇與登入認證 — folder-browser.js / auth.js
+
+為支援 Linux NAS / Docker 純瀏覽器模式，新增兩個遵循 J1 慣例的獨立 IIFE 模組，並透過 `state.serverCapabilities`（由 `GET /api/status` 同步）調整介面：
+
+- **`frontend/js/folder-browser.js`（`window.FolderBrowser`）**：無頭模式且目錄未鎖定時取代 `tkinter` 原生對話框，呼叫 `GET /api/folders` 與 `POST /api/select-folder-path` 瀏覽與選取伺服器端資料夾；若目錄已鎖定則自動停用切換按鈕；若唯讀模式（`SCVIEWER_READ_ONLY=1`）啟用則自動隱藏詳情頁與右鍵選單中的改名／刪除操作。
+- **`frontend/js/auth.js`（`window.Auth`）**：僅在後端設定 `SCVIEWER_AUTH_PASS` 時啟用。啟動時呼叫 `GET /api/auth/status`，未登入或 API 收到 HTTP 401（含封面上傳與標籤匯入）時彈出不可略過之登入對話框（停用 ESC／右鍵／快捷鍵）；登出時會停止所有背景輪詢、收合全部浮層並清空 DOM 漫畫清單。
 
 ---
 
@@ -847,11 +857,11 @@ function _tt(key, params, fallback) {
 
 - `t()` 找不到 key 時回傳 `null`，`_tt()` 退回使用 fallback（原始中文）
 - 確保語言檔載入失敗時 UI 不會顯示 raw key
-- **269 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags、filter、cover_picker、badges 等）
+- **288 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags、filter、cover_picker、badges、folder_browser、auth 等）
 
 ### 語言偵測流程
 
-後端啟動時透過 `locale.getdefaultlocale()` 自動偵測 OS 語言，寫入 `user_config/settings.json`。
+後端啟動時依序由 `LC_ALL` / `LC_MESSAGES` / `LANG` 環境變數與 `locale.getlocale()` 自動偵測語系，寫入 `user_config/settings.json`。
 前端載入設定後以 `I18n.load()` 載入對應語言包，用戶可在設定面板手動切換。
 
 ---

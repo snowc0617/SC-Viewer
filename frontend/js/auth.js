@@ -26,6 +26,7 @@
     let _initialized = false;
     let _submitting = false;
     let _authEnabled = false;
+    let _initialChecking = false;
     let _pendingPromise = null;
     let _pendingResolve = null;
     let _notifyOnAuthSuccess = false;
@@ -112,7 +113,7 @@
     }
 
     async function _ensurePrompt(notifyOnSuccess) {
-        if (notifyOnSuccess) {
+        if (notifyOnSuccess && !_initialChecking) {
             _notifyOnAuthSuccess = true;
         }
         if (_pendingPromise) return _pendingPromise;
@@ -132,6 +133,7 @@
 
     async function checkAndEnsure() {
         _cacheDom();
+        _initialChecking = true;
         try {
             const status = await _fetchStatus();
             _authEnabled = Boolean(status && status.enabled);
@@ -148,6 +150,8 @@
         } catch (err) {
             console.warn("[Auth] 無法取得認證狀態：", err);
             return true;
+        } finally {
+            _initialChecking = false;
         }
     }
 

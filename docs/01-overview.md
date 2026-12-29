@@ -76,7 +76,7 @@
 | `build_nuitka.py` | 打包腳本 | Nuitka standalone 編譯（輸出 `SC-Viewer.exe` 與 `SC-Viewer.exe.config`）；隱藏主控台視窗（`--windows-console-mode=disable`）、清理執行期個人資料、可選依賴條件式納入、exe 圖示 |
 | `build_installer.py` | 安裝檔腳本 | 搭配 `installer/SC-Viewer.iss` 與 Inno Setup 6 將 `dist/run.dist/` 封裝為免管理員安裝檔 `dist/installer/SC-Viewer-<version>-Setup.exe` |
 | `installer/SC-Viewer.iss` | Inno Setup 腳本 | 免 UAC（`PrivilegesRequired=lowest`）、預設安裝至 `{localappdata}\Programs\SC-Viewer`、三語精靈、覆蓋升級與卸載保留 `user_config/` |
-| `backend/main.py` | API 路由 | 36 個 API 端點（含 `cover-from-page`、`app/reset`、`manga/pages`、`next-episode`、`cache/*`、`logs`），lifespan 三階段恢復（快取 → 增量 → 完整），媒體／縮圖端點多核並行 |
+| `backend/main.py` | API 路由 | 41 個 API 端點（含 `auth/*`、`folders`、`select-folder-path`、`cover-from-page`、`app/reset`、`manga/pages`、`next-episode`、`cache/*`、`logs`），lifespan 三階段恢復（快取 → 增量 → 完整）與定期縮圖 LRU 淘汰，媒體／縮圖端點多核並行 |
 | `backend/scanner.py` | 漫畫掃描 | MD5 ID、`_safe_print`、單次 `os.scandir()` + Map-Reduce 多執行緒掃描、壓縮檔與 PDF 支援、自動標籤批次寫入 |
 | `backend/page_cache.py` | 頁面清單快取 | 執行緒安全 LRU 快取（資料夾／壓縮檔／PDF 頁面清單），以 `(st_mtime_ns, st_size)` 指紋自動失效（v0.7.23） |
 | `backend/thumbnail.py` | 縮圖生成 | 400px 封面縮圖、200px 頁面縮圖、LANCZOS + `reducing_gap=2.0`、JPEG `draft()`、原子寫入、單鍵鎖／併發節流與 200MB→150MB 頁面縮圖 LRU 淘汰 |
@@ -89,9 +89,9 @@
 | `backend/pdf.py` | PDF 渲染 | pypdfium2 可選依賴，`_PDF_LOCK` 執行緒安全保護、頁數取得、頁面 PNG 與直通 PIL 縮圖渲染（記憶體內，不落地） |
 | `backend/logging_setup.py` | 應用程式日誌 | UTF-8 輪替檔案日誌（2MB×3）、安全終端機輸出、尾端讀取與清除（v0.7.11） |
 | `backend/win32_window.py` | Windows 原生視窗 | `AppUserModelID`、多解析度 `WM_SETICON`、`WM_NCCALCSIZE` Subclass 與 `HTCAPTION` 原生拖曳／Win11 貼齊列整合（v0.7.29） |
-| `backend/paths.py` | 路徑與模式解析 | `get_base_dir()`、`get_config_dir()`、`get_cache_dir()`、`get_manga_dir()`、`is_headless()`、`is_manga_dir_locked()`、`is_read_only()`、`get_cors_origins()`、`get_page_thumb_max_mb()`、`get_cache_prune_interval_sec()` |
-| `backend/auth.py` | 輕量認證模組 | 零外部依賴 HMAC-SHA256 HttpOnly Session Cookie、改密碼指紋自動失效與 IP 滑動視窗限流（未設定 `SCVIEWER_AUTH_PASS` 時停用） |
-| `backend/utils.py` | 共用工具 | `safe_print()`（日誌就緒後寫入 app.log，未就緒時安全列印） |
+| `backend/paths.py` | 路徑與模式解析 | `get_base_dir()`、`get_config_dir()`、`get_cache_dir()`、`get_manga_dir()`、`is_headless()`、`is_manga_dir_locked()`、`is_read_only()`、`get_cors_origins()`、`get_trusted_proxies()`、`get_port()`、`get_page_thumb_max_mb()`、`get_cache_prune_interval_sec()` |
+| `backend/auth.py` | 輕量認證模組 | 零外部依賴 HMAC-SHA256 HttpOnly Session Cookie、改帳密指紋自動失效、`0o600` 原子密鑰、受信任反向代理來源 IP 解析與 IP 滑動視窗限流（未設定 `SCVIEWER_AUTH_PASS` 時停用） |
+| `backend/utils.py` | 共用工具 | `safe_print()`（日誌就緒後寫入 app.log，未就緒時安全列印）與 `atomic_write_json()`（同目錄暫存檔 → `fsync` → `os.replace()` 原子寫入） |
 | `frontend/index.html` | 主頁面 | 單層融合頂欄、頂部篩選面板、封面牆、統一雙欄詳情頁、純大圖燈箱、封面對話框、設定/日誌/改名/刪除/清快取/重置模態框、閱讀器、浮動分頁膠囊 |
 | `frontend/css/style.css` | 樣式 | 6 主題（深色／淺色／復古／午夜藍／黑曜石／稜鏡）、SVG 圖標系統、篩選面板、標題徽章、詳情頁、閱讀器與 RWD |
 | `frontend/js/app.js` | 前端邏輯 | 主程式：掃描、搜尋、排序、分頁、書籤、詳情頁、燈箱、設定管理、閱讀器、語言切換 |
@@ -113,10 +113,10 @@
 | `frontend/js/next-episode.js` | 下一話推薦 | 詳情頁下一話推薦卡片（`#preview-next-episode`）與閱讀器底部橫幅 |
 | `frontend/js/titlebar.js` | 自繪標題列 | 融合頂欄原生拖曳（3px 門檻）、非最大化頂緣縮放與最小化／最大化／關閉三鍵同步（v0.7.7 / v0.7.29） |
 | `frontend/js/motion.js` | 動效模組 | 全站 overlay 的進場／退場生命週期、背景捲動鎖同步、`prefers-reduced-motion`（v0.7.13） |
-| `tests/` | 單元測試 | pytest，127 個測試（14 個測試檔：`test_next_episode` 43、`test_managers_save` 12、`test_scan_cache` 10、`test_win32_window` 8、`test_preview_perf_p0` 8、`test_thumbnail_consistency` 8、`test_app_reset` 7、`test_logging` 7、`test_perf_p1` 6、`test_scanner_incremental` 5、`test_manga_filters` 4、`test_scan_progress` 4、`test_restore_paths` 3、`test_cover_from_page` 2） |
-| `frontend/lang/zh-TW.json` | 繁體中文語言包 | 269 個 key |
-| `frontend/lang/zh-CN.json` | 簡體中文語言包 | 269 個 key |
-| `frontend/lang/en.json` | 英文語言包 | 269 個 key |
+| `tests/` | 單元測試 | pytest，149 個測試（16 個測試檔：`test_next_episode` 43、`test_security_p1` 14、`test_managers_save` 12、`test_scan_cache` 10、`test_server_p0` 8、`test_win32_window` 8、`test_preview_perf_p0` 8、`test_thumbnail_consistency` 8、`test_app_reset` 7、`test_logging` 7、`test_perf_p1` 6、`test_scanner_incremental` 5、`test_manga_filters` 4、`test_scan_progress` 4、`test_restore_paths` 3、`test_cover_from_page` 2） |
+| `frontend/lang/zh-TW.json` | 繁體中文語言包 | 288 個 key |
+| `frontend/lang/zh-CN.json` | 簡體中文語言包 | 288 個 key |
+| `frontend/lang/en.json` | 英文語言包 | 288 個 key |
 | `user_config/settings.json` | 應用設定 | 主題、語言、排序等偏好（v0.5.4-alpha 整合至 `user_config/`） |
 | `user_config/tag_definitions.json` | 標籤定義 | 可匯出/匯入 |
 | `user_config/manga_tags.json` | 漫畫標籤對應 | 漫畫 ID → 標籤 ID 對應表 |

@@ -495,6 +495,15 @@ async def lifespan(app: FastAPI):
         f"[啟動] SC-Viewer 後端啟動，日誌檔：{logging_setup.get_log_file_path()}"
         f"（{'已啟用' if file_ok else '無法寫入，僅終端機輸出'}）"
     )
+    if paths_mod.is_headless():
+        if paths_mod.get_manga_dir() is None:
+            _safe_print(
+                "[安全提醒] 無頭模式未設定 SCVIEWER_MANGA_DIR，網頁目錄選擇器未啟用沙盒上限，建議指定漫畫根目錄"
+            )
+        if not auth_mgr.is_enabled():
+            _safe_print(
+                "[安全提醒] 無頭模式未設定 SCVIEWER_AUTH_PASS，若暴露至區網或外網建議啟用登入認證"
+            )
     asyncio.create_task(_background_startup_scan())
 
     prune_task: Optional[asyncio.Task] = None
@@ -529,10 +538,18 @@ if _cors_origins:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_cors_origins,
-        allow_credentials=(_cors_origins != ["*"]) or (not paths_mod.is_headless()),
+        allow_credentials=("*" not in _cors_origins),
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+
+def _apply_security_headers(response: Response) -> Response:
+    """為回應補上基礎安全標頭（防止 MIME 嗅探與點擊劫持）。"""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 # ------------------------------------------------------------------
@@ -547,19 +564,23 @@ class _LoginRequest(BaseModel):
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """若已設定 SCVIEWER_AUTH_PASS，保護所有非白名單 /api/* 端點。"""
+    """若已設定 SCVIEWER_AUTH_PASS，保護所有非白名單 /api/* 端點並附加安全標頭。"""
     if not auth_mgr.is_enabled() or auth_mgr.is_public_request(
         request.url.path, request.method
     ):
-        return await call_next(request)
+        response = await call_next(request)
+        return _apply_security_headers(response)
 
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if auth_mgr.verify_session_token(token) is None:
-        return JSONResponse(
-            status_code=401,
-            content={"detail": "需要登入驗證", "auth_required": True},
+        return _apply_security_headers(
+            JSONResponse(
+                status_code=401,
+                content={"detail": "需要登入驗證", "auth_required": True},
+            )
         )
-    return await call_next(request)
+    response = await call_next(request)
+    return _apply_security_headers(response)
 
 
 @app.get("/api/auth/status")
@@ -579,15 +600,22 @@ async def get_auth_status(request: Request):
 
 @app.post("/api/auth/login")
 async def auth_login(req: _LoginRequest, request: Request):
-    """驗證帳密並簽發 HttpOnly Session Cookie（含 IP 滑動視窗限流）。"""
+    """驗證帳密並簽發 HttpOnly Session Cookie（含反向代理 IP 解析與滑動視窗限流）。"""
     if not auth_mgr.is_enabled():
         return {"ok": True, "enabled": False}
 
-    client_ip = request.client.host if request.client else "unknown"
+    remote_host = request.client.host if request.client else "unknown"
+    client_ip = auth_mgr.resolve_client_ip(
+        remote_host,
+        request.headers.get("x-forwarded-for"),
+        paths_mod.get_trusted_proxies(),
+    )
     if auth_mgr.is_rate_limited(client_ip):
+        retry_after = auth_mgr.retry_after_seconds(client_ip)
         raise HTTPException(
             status_code=429,
             detail="登入失敗次數過多，請稍後再試",
+            headers={"Retry-After": str(retry_after)},
         )
 
     if not auth_mgr.verify_credentials(req.username, req.password):
@@ -614,9 +642,15 @@ async def auth_login(req: _LoginRequest, request: Request):
 
 @app.post("/api/auth/logout")
 async def auth_logout():
-    """清除 Session Cookie 登出目前裝置。"""
+    """清除 Session Cookie 登出目前裝置（屬性與簽發一致以確保 HTTPS 下正確移除）。"""
     response = JSONResponse(content={"ok": True})
-    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=auth_mgr.cookie_secure(),
+    )
     return response
 
 
@@ -739,9 +773,21 @@ async def _apply_selected_root(folder_path: Path) -> dict:
     if not folder_path.is_dir():
         raise HTTPException(status_code=400, detail="選擇的資料夾不存在")
 
+    resolved_folder = folder_path.resolve()
+    if paths_mod.is_headless():
+        for internal_dir in (paths_mod.get_config_dir(), paths_mod.get_cache_dir()):
+            try:
+                if resolved_folder.is_relative_to(internal_dir.resolve()):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="不允許將應用程式設定或快取目錄選為漫畫根目錄",
+                    )
+            except OSError:
+                continue
+
     _scan_state.value = _ScanState.SCANNING
     _scan_state.begin("select")
-    _current_root = str(folder_path.resolve())
+    _current_root = str(resolved_folder)
 
     try:
         # 三階段恢復：快取有效 → 直接恢復；否則增量/完整掃描。
@@ -792,7 +838,11 @@ async def list_folders(
                     continue
                 try:
                     if entry.is_dir():
-                        folders.append({"name": name, "path": str(Path(entry.path).resolve())})
+                        resolved_entry = Path(entry.path).resolve()
+                        # 過濾指向沙盒外部的符號連結，避免洩漏容器外部真實路徑
+                        if base_dir is not None and not resolved_entry.is_relative_to(base_dir):
+                            continue
+                        folders.append({"name": name, "path": str(resolved_entry)})
                 except OSError:
                     continue
     except OSError as e:
@@ -1089,11 +1139,13 @@ async def open_manga_folder(manga_id: str):
     manga = _get_manga_or_404(manga_id)
     target_path = manga["full_path"]
 
-    # 壓縮檔：檢查檔案存在；實體資料夾：檢查目錄存在
-    if manga.get("type") == "archive":
+    # 壓縮檔／PDF：檢查檔案存在；實體資料夾：檢查目錄存在
+    manga_type = manga.get("type")
+    if manga_type in ("archive", "pdf"):
         if not os.path.isfile(target_path):
-            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
-        error_label = "無法開啟壓縮檔"
+            not_found_label = "PDF 已不存在" if manga_type == "pdf" else "壓縮檔已不存在"
+            raise HTTPException(status_code=404, detail=not_found_label)
+        error_label = "無法開啟 PDF" if manga_type == "pdf" else "無法開啟壓縮檔"
     else:
         if not os.path.isdir(target_path):
             raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
@@ -1103,9 +1155,19 @@ async def open_manga_folder(manga_id: str):
         if sys.platform == "win32":
             os.startfile(target_path)
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", target_path])
+            subprocess.Popen(
+                ["open", target_path],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         else:
-            subprocess.Popen(["xdg-open", target_path])
+            subprocess.Popen(
+                ["xdg-open", target_path],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         return {"success": True, "path": target_path}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"{error_label}：{e}")
@@ -2065,10 +2127,21 @@ async def reset_app():
     if not logging_setup.clear_log():
         _safe_print("[reset] warning: failed to clear application logs")
 
-    # 步驟 4：清空記憶體狀態（不觸碰任何使用者漫畫檔案）
+    # 步驟 4：清空記憶體狀態（不觸碰任何使用者漫畫檔案）；
+    # 若伺服器鎖定漫畫根目錄，則保留鎖定目錄並於背景重新掃描，避免介面因無法選取目錄而卡死
     _manga_list = []
-    _current_root = None
     page_cache_mgr.clear()
+    locked_root = (
+        _resolve_startup_root() if paths_mod.is_manga_dir_locked() else None
+    )
+    _current_root = str(locked_root) if locked_root is not None else None
+    rescan_started = False
+    if locked_root is not None:
+        # 在建立背景任務前即切換狀態，避免前端極快輪詢或並發第二次重置踩到 idle 視窗
+        _scan_state.value = _ScanState.RESTORING
+        _scan_state.begin("startup")
+        asyncio.create_task(_background_startup_scan())
+        rescan_started = True
 
     size_str = _format_bytes(freed_bytes)
     _safe_print(f"[reset] completed: removed {removed_count} cache files, freed {size_str}")
@@ -2078,6 +2151,8 @@ async def reset_app():
         "removed_cache_files": removed_count,
         "freed_size": size_str,
         "settings": settings_mgr.get_all(),
+        "root_folder": _current_root,
+        "rescan_started": rescan_started,
     }
 
 
@@ -2247,15 +2322,21 @@ def _find_manga(manga_id: str) -> Optional[dict]:
     return None
 
 
-def _validate_new_manga_name(raw_name: str) -> str:
-    """驗證重新命名輸入，阻擋路徑穿越字元、分隔符與控制字元。"""
-    cleaned = (raw_name or "").strip()
+def _validate_new_manga_name(raw_name: object) -> str:
+    """驗證重新命名輸入，阻擋非字串、路徑穿越字元、分隔符、控制字元與隱藏／系統目錄名稱。"""
+    if raw_name is None:
+        raise HTTPException(status_code=400, detail="請提供 new_name")
+    if not isinstance(raw_name, str):
+        raise HTTPException(status_code=400, detail="new_name 必須為字串")
+    cleaned = raw_name.strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="請提供 new_name")
     if cleaned in (".", ".."):
         raise HTTPException(status_code=400, detail="名稱不可為 . 或 ..")
-    if any(ch in cleaned for ch in ("/", "\\")) or any(ord(ch) < 32 for ch in cleaned):
+    if any(ch in cleaned for ch in ("/", "\\")) or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
         raise HTTPException(status_code=400, detail="名稱不可包含路徑分隔符或控制字元")
+    if MangaScanner.is_ignored_entry_name(cleaned):
+        raise HTTPException(status_code=400, detail="名稱不可為隱藏檔或系統保留目錄名稱")
     return cleaned
 
 
@@ -2354,7 +2435,7 @@ async def rename_manga(manga_id: str, body: dict):
     if not manga:
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 
-    new_name = _validate_new_manga_name(body.get("new_name") or "")
+    new_name = _validate_new_manga_name(body.get("new_name"))
 
     full_path = Path(manga["full_path"])
     if not full_path.exists():
@@ -2501,6 +2582,6 @@ mount_static_files(app)
 # ==================================================================
 if __name__ == "__main__":
     import uvicorn
-    host = os.environ.get("SCVIEWER_HOST", "127.0.0.1")
-    port = int(os.environ.get("SCVIEWER_PORT", "8765"))
+    host = (os.environ.get("SCVIEWER_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+    port = paths_mod.get_port(8765)
     uvicorn.run(app, host=host, port=port, log_level="info")

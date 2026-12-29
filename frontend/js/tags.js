@@ -42,8 +42,12 @@
 
     function _api(endpoint, options) {
         if (typeof apiCall === "function") return apiCall(endpoint, options);
-        return fetch("/api" + endpoint, options).then(function (r) {
-            if (!r.ok) throw new Error(r.statusText);
+        var opts = Object.assign({ credentials: "same-origin" }, options || {});
+        return fetch("/api" + endpoint, opts).then(function (r) {
+            if (!r.ok) {
+                if (r.status === 401 && window.Auth) window.Auth.requireLogin();
+                throw new Error(r.statusText);
+            }
             return r.json();
         });
     }
@@ -427,8 +431,11 @@
         if (!file) return;
         try {
             var fd = new FormData(); fd.append("file", file);
-            var r = await fetch("/api/tags/import", { method: "POST", body: fd });
-            if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).detail || _tt("tags.toast_import_failed", null, "匯入失敗"));
+            var r = await fetch("/api/tags/import", { method: "POST", body: fd, credentials: "same-origin" });
+            if (!r.ok) {
+                if (r.status === 401 && window.Auth) window.Auth.requireLogin();
+                throw new Error((await r.json().catch(function(){return{};})).detail || _tt("tags.toast_import_failed", null, "匯入失敗"));
+            }
             var result = await r.json();
             await loadDefinitions();
             _renderTagManageList();

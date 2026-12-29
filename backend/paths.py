@@ -145,6 +145,29 @@ def get_cors_origins() -> list[str]:
     return ["*"]
 
 
+def get_trusted_proxies() -> list[str]:
+    """
+    取得受信任的反向代理來源清單（SCVIEWER_TRUSTED_PROXIES，逗號分隔 IP / CIDR / *）。
+    未設定時回傳空清單（不信任 X-Forwarded-For，防範偽造來源 IP 繞過登入限流）。
+    """
+    raw = os.environ.get("SCVIEWER_TRUSTED_PROXIES", "").strip()
+    if not raw:
+        return []
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def get_port(default: int = 8765) -> int:
+    """安全解析伺服器埠號（SCVIEWER_PORT）；空字串或無效值回退至預設值。"""
+    raw = os.environ.get("SCVIEWER_PORT", "").strip()
+    if not raw:
+        return default
+    try:
+        port = int(raw)
+        return port if 1 <= port <= 65535 else default
+    except ValueError:
+        return default
+
+
 def get_page_thumb_max_mb() -> int:
     """
     取得頁面縮圖磁碟 LRU 高水位上限（MB），預設 200MB，下限 10MB。

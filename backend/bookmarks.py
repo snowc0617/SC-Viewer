@@ -9,7 +9,6 @@ SC-Viewer 書籤管理模組
 """
 
 import json
-import os
 import threading
 from pathlib import Path
 from typing import Optional

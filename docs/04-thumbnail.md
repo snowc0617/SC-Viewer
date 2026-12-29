@@ -29,12 +29,12 @@
 .thumb_cache/
 ├── abc123def456.jpg          # 封面縮圖
 ├── ...
-├── custom_covers/            # 使用者自訂封面原圖（不受清除影響）
-│   └── abc123def456.jpg
 └── page_thumbs/              # 頁面預覽縮圖（跨重啟保留，200MB 高水位 LRU 淘汰至 150MB，v0.7.24）
     ├── abc123def456_0.jpg
     └── abc123def456_1.jpg
 ```
+
+> 自訂封面原圖已遷至 `user_config/custom_covers/`（可由 `SCVIEWER_CONFIG_DIR` 覆寫），不再存放於 `.thumb_cache/`。
 
 ### 方法列表
 
@@ -84,7 +84,7 @@ generate_page_thumb_from_bytes() / generate_page_thumb_from_pil()
 
 頁面縮圖採**容量上限 LRU 持久化**，重啟後看過的漫畫可直接秒開預覽：
 
-- **容量水位**：啟動時由 `_clean_page_thumbs_cache()` 呼叫 `prune_page_thumbs()`，總體積超過 **200 MB**（`PAGE_THUMB_CACHE_MAX_BYTES`）時按 `mtime` 由舊到新淘汰至 **150 MB**（`PAGE_THUMB_CACHE_TARGET_BYTES`），未超過則僅清理異常殘留的 `.tmp` 檔
+- **容量水位與背景定期清理**：啟動時由 `_clean_page_thumbs_cache()` 呼叫 `prune_page_thumbs()`，且 `lifespan` 會依 `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC`（預設 1800 秒，設 `0` 停用）背景定期執行，避免 Linux NAS / Docker 長期不重啟造成頁面縮圖無限膨脹。高水位上限可由 `SCVIEWER_PAGE_THUMB_MAX_MB` 調整（預設 **200 MB**，下限 10 MB），超過時按 `mtime` 由舊到新淘汰至 75% 低水位（預設 **150 MB**），未超過則僅清理異常殘留的 `.tmp` 檔
 - **Windows LRU 策略**：NTFS 預設關閉 `atime`，快取命中時透過 `touch_page_thumb()` 節流更新 `mtime`（間隔 ≥ 24 小時才觸發 `os.utime()`）
 - **新鮮度驗證**：每次請求皆比對來源（壓縮檔／PDF 檔案，或資料夾與該頁圖片兩者較新時間）的 `mtime`，外部修改原檔或增刪頁時自動重算，不顯示過期舊圖
 - **手動清除**：設定頁「清除快取」與「重置」仍會完整清空 `page_thumbs/`

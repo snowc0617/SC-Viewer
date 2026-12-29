@@ -10,11 +10,14 @@ SC-Viewer 輕量認證與 Session 管理模組
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
 import threading
 import time
+import uuid
+from pathlib import Path
 from typing import Optional
 
 from . import paths as paths_mod
@@ -43,6 +46,7 @@ class AuthManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._runtime_secret: Optional[bytes] = None
+        self._runtime_secret_path: Optional[Path] = None
         self._failed_attempts: dict[str, list[float]] = {}
 
     @staticmethod
@@ -97,35 +101,71 @@ class AuthManager:
         if env_secret:
             return env_secret.encode("utf-8")
 
+        secret_file = paths_mod.get_config_dir() / _SECRET_FILENAME
         with self._lock:
-            if self._runtime_secret is not None:
+            if (
+                self._runtime_secret is not None
+                and self._runtime_secret_path == secret_file
+            ):
                 return self._runtime_secret
 
-            secret_file = paths_mod.get_config_dir() / _SECRET_FILENAME
             try:
                 if secret_file.is_file():
                     saved = secret_file.read_text(encoding="utf-8").strip()
                     if len(saved) >= 32:
                         self._runtime_secret = saved.encode("utf-8")
+                        self._runtime_secret_path = secret_file
                         return self._runtime_secret
 
                 generated = secrets.token_hex(32)
                 secret_file.parent.mkdir(parents=True, exist_ok=True)
-                secret_file.write_text(generated, encoding="utf-8")
+                tmp_path = secret_file.with_name(
+                    f".{_SECRET_FILENAME}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp"
+                )
                 try:
-                    os.chmod(secret_file, 0o600)
-                except OSError:
-                    pass
+                    # 建檔即指定 0o600，避免先以預設 umask 落地再 chmod 的權限競爭視窗
+                    fd = os.open(
+                        str(tmp_path),
+                        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                        0o600,
+                    )
+                    try:
+                        f = os.fdopen(fd, "w", encoding="utf-8")
+                    except Exception:
+                        os.close(fd)
+                        raise
+                    with f:
+                        f.write(generated)
+                        f.flush()
+                        try:
+                            os.fsync(f.fileno())
+                        except OSError:
+                            pass
+                    try:
+                        os.chmod(tmp_path, 0o600)
+                    except OSError:
+                        pass
+                    os.replace(tmp_path, secret_file)
+                finally:
+                    if tmp_path.exists():
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+
                 self._runtime_secret = generated.encode("utf-8")
+                self._runtime_secret_path = secret_file
                 return self._runtime_secret
             except OSError as e:
                 _safe_print(f"[auth] secret file unavailable, using ephemeral key: {e}")
                 self._runtime_secret = secrets.token_bytes(32)
+                self._runtime_secret_path = secret_file
                 return self._runtime_secret
 
-    def _password_fingerprint(self) -> str:
-        """產生密碼指紋（更換密碼後舊 Session Cookie 自動失效）。"""
-        return hashlib.sha256(self.get_password().encode("utf-8")).hexdigest()[:12]
+    def _credentials_fingerprint(self) -> str:
+        """產生帳密組合指紋（更換帳號或密碼後舊 Session Cookie 皆自動失效）。"""
+        raw = f"{self.get_username()}\0{self.get_password()}".encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:12]
 
     def verify_credentials(self, username: str, password: str) -> bool:
         """使用常數時間比對驗證帳號與密碼。"""
@@ -144,7 +184,7 @@ class AuthManager:
         payload = {
             "u": username,
             "exp": int(time.time()) + self.get_session_ttl_sec(),
-            "v": self._password_fingerprint(),
+            "v": self._credentials_fingerprint(),
         }
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -175,15 +215,75 @@ class AuthManager:
                 return None
 
             fp = payload.get("v")
-            if not isinstance(fp, str) or not hmac.compare_digest(fp, self._password_fingerprint()):
+            if not isinstance(fp, str) or not hmac.compare_digest(fp, self._credentials_fingerprint()):
                 return None
 
             username = payload.get("u")
             if not isinstance(username, str) or not username:
                 return None
+            if not hmac.compare_digest(username.encode("utf-8"), self.get_username().encode("utf-8")):
+                return None
             return username
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             return None
+
+    # ------------------------------------------------------------------
+    # 反向代理來源 IP 解析（支援 SCVIEWER_TRUSTED_PROXIES）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_trusted_proxy(ip_str: str, trusted_proxies: list[str]) -> bool:
+        """判斷指定 IP 是否位於受信任反向代理清單（支援 *、單一 IP 與 CIDR）。"""
+        if not ip_str or not trusted_proxies:
+            return False
+        if "*" in trusted_proxies:
+            return True
+        try:
+            addr = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return ip_str in trusted_proxies
+        for entry in trusted_proxies:
+            if entry == ip_str:
+                return True
+            try:
+                if "/" in entry:
+                    if addr in ipaddress.ip_network(entry, strict=False):
+                        return True
+                elif addr == ipaddress.ip_address(entry):
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    @classmethod
+    def resolve_client_ip(
+        cls,
+        remote_host: Optional[str],
+        x_forwarded_for: Optional[str],
+        trusted_proxies: list[str],
+    ) -> str:
+        """
+        解析用於限流的來源 IP：
+        - 未設定受信任代理，或直連端非受信任代理 → 直接使用 remote_host（防止偽造 XFF）
+        - 直連端為受信任代理 → 從 X-Forwarded-For 由右至左略過受信任代理，取最右側真實用戶端 IP
+        """
+        direct = (remote_host or "").strip() or "unknown"
+        if not x_forwarded_for or not cls._is_trusted_proxy(direct, trusted_proxies):
+            return direct
+
+        hops = [part.strip() for part in x_forwarded_for.split(",") if part.strip()]
+        if not hops:
+            return direct
+
+        # 由右往左尋找第一個不屬於明確受信任代理的位址（抗偽造前綴）；
+        # 若設定為 "*"（僅信任最後一跳反向代理），不跳過中間 hop，直接取最右側真實來源 IP
+        explicit_proxies = [p for p in trusted_proxies if p != "*"]
+        if not explicit_proxies:
+            return hops[-1]
+
+        for hop in reversed(hops):
+            if not cls._is_trusted_proxy(hop, explicit_proxies):
+                return hop
+        return hops[0]
 
     # ------------------------------------------------------------------
     # IP 滑動視窗登入限流
@@ -203,6 +303,17 @@ class AuthManager:
         with self._lock:
             recent = self._prune_attempts_locked(client_ip, now)
             return len(recent) >= RATE_LIMIT_MAX_ATTEMPTS
+
+    def retry_after_seconds(self, client_ip: str) -> int:
+        """計算被限流 IP 距離視窗解除的剩餘秒數（至少 1 秒）。"""
+        now = time.time()
+        with self._lock:
+            recent = self._prune_attempts_locked(client_ip, now)
+            if len(recent) < RATE_LIMIT_MAX_ATTEMPTS:
+                return 0
+            oldest_in_window = min(recent)
+            remaining = int(oldest_in_window + RATE_LIMIT_WINDOW_SEC - now) + 1
+            return max(1, remaining)
 
     def record_failure(self, client_ip: str) -> None:
         """記錄一次登入失敗嘗試（超額時先清除過期紀錄再淘汰最舊 IP 防記憶體膨脹）。"""

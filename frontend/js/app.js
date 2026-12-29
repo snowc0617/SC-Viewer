@@ -265,6 +265,9 @@ const DOM = {
     previewChangeCover: document.getElementById("preview-change-cover"),
     previewRename: document.getElementById("preview-rename"),
     previewDelete: document.getElementById("preview-delete"),
+    previewMoreMenu: document.getElementById("preview-more-menu"),
+    ctxRename: document.getElementById("ctx-rename"),
+    ctxDelete: document.getElementById("ctx-delete"),
     previewPagesGrid: document.getElementById("preview-pages-grid"),
     previewPagesPagination: document.getElementById("preview-pages-pagination"),
     previewThumbFirst: document.getElementById("preview-thumb-first"),
@@ -365,10 +368,12 @@ async function apiCall(endpoint, options = {}) {
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
+            const err = new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
             if (response.status === 401 && window.Auth && !endpoint.startsWith("/auth/")) {
+                err.authRequired = true;
                 Auth.requireLogin();
             }
-            throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
+            throw err;
         }
 
         // 若為 204 No Content 或內容為空，回傳 null
@@ -378,6 +383,10 @@ async function apiCall(endpoint, options = {}) {
         }
         return await response.json();
     } catch (error) {
+        if (error && error.authRequired) {
+            // 已彈出登入驗證視窗，不重複彈出錯誤 Toast 洗版
+            throw error;
+        }
         // 網路錯誤（後端未啟動等）
         if (error.name === "TypeError" && error.message.includes("fetch")) {
             showToast(_tt("toast.api_error", null, "❌ 無法連線到後端伺服器，請確認應用程式已正確啟動"), "error");
@@ -1492,11 +1501,14 @@ async function handleAppResetComplete(result) {
     DOM.mangaGrid.style.display = "none";
     if (DOM.viewBar) DOM.viewBar.style.display = "none";
     DOM.appFooter.style.display = "none";
-    if (DOM.btnSelectFolderEmpty) DOM.btnSelectFolderEmpty.style.display = "inline-flex";
+    if (DOM.btnSelectFolderEmpty) {
+        DOM.btnSelectFolderEmpty.style.display = state.serverCapabilities.canChangeFolder
+            ? "inline-flex"
+            : "none";
+    }
     if (!defaults.lang && window.I18n && typeof window.I18n.applyToDOM === "function") {
         window.I18n.applyToDOM();
     }
-    DOM.emptyState.style.display = "flex";
     updateHeaderCount();
 
     const freedSize = (result && result.freed_size) || "0 bytes";
@@ -1504,6 +1516,13 @@ async function handleAppResetComplete(result) {
         _tt("toast.reset_app_success", { size: freedSize }, `已重置所有本地資料（釋放 ${freedSize}），您的漫畫檔案未受影響`),
         "success"
     );
+
+    if (result && (result.rescan_started || result.root_folder)) {
+        DOM.emptyState.style.display = "none";
+        checkExistingScan();
+    } else {
+        DOM.emptyState.style.display = "flex";
+    }
 }
 
 // ==================================================================
@@ -1724,11 +1743,14 @@ async function confirmCoverUpload() {
 
             const response = await fetch(
                 `${API_BASE}/set-cover/${encodeURIComponent(manga.id)}`,
-                { method: "POST", body: formData }
+                { method: "POST", body: formData, credentials: "same-origin" }
             );
 
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
+                if (response.status === 401 && window.Auth) {
+                    Auth.requireLogin();
+                }
                 throw new Error(errorData.detail || `HTTP ${response.status}`);
             }
             result = await response.json();
@@ -2748,15 +2770,13 @@ function applyServerCapabilities(status) {
         DOM.btnSelectFolderEmpty.style.display = caps.canChangeFolder ? "" : "none";
     }
 
-    // 唯讀模式隱藏修改標題與刪除操作（詳情頁選單 + 右鍵選單）
+    // 唯讀模式隱藏修改標題與刪除操作（詳情頁選單 + 右鍵選單，使用快取 DOM 節點遵守 J2）
     const modifyDisplay = caps.canModifyFiles ? "" : "none";
-    ["preview-rename", "preview-delete", "ctx-rename", "ctx-delete"].forEach((id) => {
-        const el = document.getElementById(id);
+    [DOM.previewRename, DOM.previewDelete, DOM.ctxRename, DOM.ctxDelete].forEach((el) => {
         if (el) el.style.display = modifyDisplay;
     });
-    const previewMoreMenu = document.getElementById("preview-more-menu");
-    if (previewMoreMenu) {
-        const sep = previewMoreMenu.querySelector(".popover-menu-sep");
+    if (DOM.previewMoreMenu) {
+        const sep = DOM.previewMoreMenu.querySelector(".popover-menu-sep");
         if (sep) sep.style.display = modifyDisplay;
     }
 }
@@ -2948,13 +2968,16 @@ async function loadSettings(options = {}) {
             // 忽略單次狀態查詢失敗，維持預設能力旗標
         }
 
-        // 若已設定根目錄或伺服器透過 SCVIEWER_MANGA_DIR 啟動掃描，自動檢查狀態
-        if (
-            !options.skipScanCheck &&
-            (settings.root_folder ||
-                (status && (status.root_folder || status.scan_state !== "idle")))
-        ) {
-            checkExistingScan();
+        // 若已設定根目錄或伺服器透過 SCVIEWER_MANGA_DIR 啟動掃描，自動檢查狀態；否則顯示空狀態
+        if (!options.skipScanCheck) {
+            if (
+                settings.root_folder ||
+                (status && (status.root_folder || status.scan_state !== "idle"))
+            ) {
+                checkExistingScan();
+            } else if (DOM.emptyState && state.total === 0) {
+                DOM.emptyState.style.display = "flex";
+            }
         }
     } catch {
         console.warn("[設定] 無法載入設定，使用預設值");
@@ -3522,6 +3545,11 @@ function bindEvents() {
 
     // 右鍵動作視為 ESC 鍵：依 z-index 由高到低關閉最上層
     document.addEventListener("contextmenu", (e) => {
+        // 登入驗證視窗開啟時不可關閉底層視窗
+        if (window.Auth && Auth.isOpen()) {
+            e.preventDefault();
+            return;
+        }
         if (DOM.reader.style.display !== "none") {
             e.preventDefault();
             closeReader();
@@ -3530,6 +3558,11 @@ function bindEvents() {
         if (DOM.coverUploadModal.style.display !== "none") {
             e.preventDefault();
             closeCoverUploadModal();
+            return;
+        }
+        if (window.FolderBrowser && FolderBrowser.isOpen()) {
+            e.preventDefault();
+            FolderBrowser.close();
             return;
         }
         if (DOM.renameModal.style.display !== "none") {
@@ -3883,7 +3916,12 @@ async function initApp() {
                 }
             },
             onLogout: function () {
+                stopRestorePolling();
+                if (window.ScanProgress) ScanProgress.stop();
                 if (window.UiShell) UiShell.closeAllMenus();
+                if (window.ContextMenu) ContextMenu.hide(true);
+                if (window.FolderBrowser && FolderBrowser.isOpen()) FolderBrowser.close();
+                if (window.AppReset && AppReset.isOpen()) AppReset.close();
                 if (DOM.reader && DOM.reader.style.display !== "none") closeReader();
                 if (DOM.coverUploadModal && DOM.coverUploadModal.style.display !== "none") closeCoverUploadModal();
                 if (DOM.renameModal && DOM.renameModal.style.display !== "none") closeRenameModal();
@@ -3893,11 +3931,21 @@ async function initApp() {
                 if (DOM.settingsModal && DOM.settingsModal.style.display !== "none") closeSettingsModal();
                 if (DOM.lightbox && DOM.lightbox.style.display !== "none") closeLightbox();
                 if (DOM.preview && DOM.preview.style.display !== "none") closeMangaPreview();
+                if (window.FilterPanel) {
+                    FilterPanel.setDefinitions([]);
+                    FilterPanel.close();
+                }
                 state.mangaItems = [];
                 state.total = 0;
-                if (DOM.mangaGrid) DOM.mangaGrid.style.display = "none";
+                state.previewManga = null;
+                state.lightboxManga = null;
+                if (DOM.mangaGrid) {
+                    DOM.mangaGrid.innerHTML = "";
+                    DOM.mangaGrid.style.display = "none";
+                }
                 if (DOM.viewBar) DOM.viewBar.style.display = "none";
                 if (DOM.appFooter) DOM.appFooter.style.display = "none";
+                if (DOM.emptyState) DOM.emptyState.style.display = "none";
                 showToast(_tt("auth.logged_out", null, "已登出"), "info");
             },
         });

@@ -26,16 +26,25 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="SC-Viewer Web Server（無頭模式，適用於 Linux NAS / Docker）"
     )
+    default_host = (os.environ.get("SCVIEWER_HOST") or "0.0.0.0").strip() or "0.0.0.0"
+    raw_port = (os.environ.get("SCVIEWER_PORT") or "8765").strip()
+    try:
+        default_port = int(raw_port)
+        if not (1 <= default_port <= 65535):
+            default_port = 8765
+    except ValueError:
+        default_port = 8765
+
     parser.add_argument(
         "--host",
         type=str,
-        default=os.environ.get("SCVIEWER_HOST", "0.0.0.0"),
+        default=default_host,
         help="監聽主機位址（預設：0.0.0.0，環境變數：SCVIEWER_HOST）",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("SCVIEWER_PORT", "8765")),
+        default=default_port,
         help="監聽埠號（預設：8765，環境變數：SCVIEWER_PORT）",
     )
     parser.add_argument(
@@ -92,6 +101,7 @@ def main() -> None:
 
     import uvicorn
 
+    from backend import paths as paths_mod
     from backend.logging_setup import (
         configure_uvicorn_logging,
         install_exception_hooks,
@@ -105,15 +115,20 @@ def main() -> None:
     configure_uvicorn_logging(console=True)
     mount_static_files(app)
 
+    trusted_proxies = paths_mod.get_trusted_proxies()
+    uvicorn_kwargs = {
+        "host": args.host,
+        "port": args.port,
+        "log_level": "info",
+        "log_config": None,
+        "access_log": True,
+    }
+    if trusted_proxies:
+        uvicorn_kwargs["proxy_headers"] = True
+        uvicorn_kwargs["forwarded_allow_ips"] = ",".join(trusted_proxies)
+
     _safe_print(f"[伺服器] SC-Viewer Web 伺服器啟動於 http://{args.host}:{args.port}")
-    uvicorn.run(
-        app,
-        host=args.host,
-        port=args.port,
-        log_level="info",
-        log_config=None,
-        access_log=True,
-    )
+    uvicorn.run(app, **uvicorn_kwargs)
 
 
 if __name__ == "__main__":

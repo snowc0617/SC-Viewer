@@ -36,12 +36,13 @@
 | `SCVIEWER_LOCK_MANGA_DIR` | `0` | 設為 `1` / `true` 且已設定 `SCVIEWER_MANGA_DIR` 時，鎖定漫畫目錄並隱藏切換按鈕 |
 | `SCVIEWER_HEADLESS` | 自動偵測 | Windows/macOS 預設 `0`；Linux 無 `DISPLAY`/`WAYLAND_DISPLAY` 時預設 `1`；`server.py` 預設 `1` |
 | `SCVIEWER_READ_ONLY` | `0` | 設為 `1` / `true` 時啟用唯讀模式（禁止刪除與重新命名漫畫檔案，隱藏前端對應按鈕） |
-| `SCVIEWER_AUTH_USER` | `admin` | 登入帳號（僅在設定 `SCVIEWER_AUTH_PASS` 時生效） |
+| `SCVIEWER_AUTH_USER` | `admin` | 登入帳號（僅在設定 `SCVIEWER_AUTH_PASS` 時生效；更改帳號或密碼後舊 Session Cookie 皆自動失效） |
 | `SCVIEWER_AUTH_PASS` | 無 | 登入密碼（設定後即啟用 HttpOnly Cookie 認證保護所有非白名單 `/api/*`） |
-| `SCVIEWER_AUTH_SECRET` | 自動生成 | HMAC Session 簽章金鑰（未設時自動生成並保存於 `<CONFIG_DIR>/.auth_secret`） |
+| `SCVIEWER_AUTH_SECRET` | 自動生成 | HMAC Session 簽章金鑰（未設時以 `0o600` 原子寫入 `<CONFIG_DIR>/.auth_secret`，不受 `/api/app/reset` 清除） |
 | `SCVIEWER_COOKIE_SECURE` | `0` | HTTPS 反向代理下建議設為 `1`，讓 Session Cookie 僅透過 HTTPS 傳送 |
 | `SCVIEWER_SESSION_TTL_SEC` | `604800` | Session 有效秒數（預設 7 天） |
-| `SCVIEWER_CORS_ORIGINS` | 依模式決定 | 逗號分隔允許來源；無頭或認證模式預設空（僅同源），本機桌面預設 `*` |
+| `SCVIEWER_TRUSTED_PROXIES` | 空（不信任） | 逗號分隔受信任反向代理 IP／CIDR（如 `127.0.0.1,172.16.0.0/12`），供登入限流與 `server.py` 解析 `X-Forwarded-For` 真實來源 IP，避免反向代理下單一攻擊者觸發全站 429 |
+| `SCVIEWER_CORS_ORIGINS` | 依模式決定 | 逗號分隔允許來源；無頭或認證模式預設空（僅同源），本機桌面預設 `*`（僅非 `*` 白名單啟用 credentials） |
 | `SCVIEWER_PAGE_THUMB_MAX_MB` | `200` | 頁面縮圖 LRU 淘汰高水位（MB，下限 10；低水位為 75%） |
 | `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC` | `1800` | 長期運行背景定期清理頁面縮圖間隔秒數（設 `0` 停用） |
 | `SCVIEWER_HOST` | `server.py`: `0.0.0.0` / `main.py`: `127.0.0.1` | HTTP 監聽位址 |
