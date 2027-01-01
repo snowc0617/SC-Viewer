@@ -17,8 +17,10 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 import zipfile
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -44,7 +46,9 @@ from backend.metadata import MetadataManager
 from backend.next_episode import find_next_episode
 from backend.page_cache import PageListCache
 from backend.pdf import (
+    PDF_PAGE_MAX_WIDTH,
     render_pdf_cover_png,
+    render_pdf_page_pil,
     render_pdf_page_png,
     render_pdf_page_thumb_pil,
 )
@@ -55,8 +59,15 @@ from backend.scrapers.http_client import validate_proxy_url
 from backend.scrapers.manager import BatchScrapeAlreadyRunningError, ScrapeManager
 from backend.settings import SettingsManager
 from backend.shelves import ShelfManager
-from backend.tags import TagManager
-from backend.thumbnail import ThumbnailManager
+from backend.tags import DEFAULT_TAG_COLOR, TagManager, is_valid_hex_color
+from backend.thumbnail import (
+    PAGE_QUALITY_PROFILES,
+    TRANSCODE_FORMATS,
+    VALID_PAGE_QUALITIES,
+    ThumbnailManager,
+    is_valid_cache_id,
+    resolve_page_format,
+)
 from backend.utils import safe_print as _safe_print
 
 # 嘗試匯入 RAR（用於壓縮檔內頁面位元組讀取）
@@ -141,7 +152,7 @@ _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 # 掃描狀態封裝（遵守 G1：不隨意新增模組層級變數）
 # ------------------------------------------------------------------
 class _ScanState:
-    """封裝掃描狀態標記與進度，供前端與 API 端點查詢當前階段"""
+    """封裝掃描狀態標記、進度與完成代號，供前端與 API 端點查詢當前階段"""
 
     IDLE = "idle"
     RESTORING = "restoring"
@@ -155,6 +166,12 @@ class _ScanState:
         self._total: int = 0
         self._current_name: str = ""
         self._phase: str = ""
+        # 掃描完成元資訊（供非同步重掃與背景定時掃描追蹤）
+        self._generation: int = 0
+        self._last_error: Optional[str] = None
+        self._last_mode: str = ""
+        self._last_finished_at: Optional[str] = None
+        self._last_total: int = 0
 
     @property
     def value(self) -> str:
@@ -173,6 +190,54 @@ class _ScanState:
         with self._lock:
             self._reset_progress_locked()
             self._phase = phase
+
+    def try_begin(
+        self,
+        state_value: str,
+        phase: str = "",
+        mode: str = "",
+    ) -> bool:
+        """
+        原子嘗試進入掃描狀態（防止手動重掃、啟動恢復與定時掃描重疊執行）。
+        :return: True 表示成功取得掃描權並已切換狀態；False 表示已有掃描進行中
+        """
+        with self._lock:
+            if self._value != _ScanState.IDLE:
+                return False
+            self._value = state_value
+            self._reset_progress_locked()
+            self._phase = phase
+            self._last_mode = mode
+            self._last_error = None
+            return True
+
+    def finish(
+        self,
+        *,
+        total: Optional[int] = None,
+        error: Optional[str] = None,
+        bump_generation: bool = True,
+    ) -> None:
+        """結束掃描週期並原子記錄結果與完成時間戳"""
+        with self._lock:
+            self._value = _ScanState.IDLE
+            self._reset_progress_locked()
+            self._last_error = error
+            self._last_finished_at = datetime.now(timezone.utc).isoformat()
+            if total is not None:
+                self._last_total = max(0, int(total))
+            if bump_generation:
+                self._generation += 1
+
+    def meta_snapshot(self) -> dict:
+        """回傳最近一次掃描的代號、模式、時間戳與錯誤快照"""
+        with self._lock:
+            return {
+                "scan_generation": self._generation,
+                "last_scan_error": self._last_error,
+                "last_scan_mode": self._last_mode,
+                "last_scan_at": self._last_finished_at,
+            }
 
     def update(self, current: int, total: int, name: str = "") -> None:
         """更新掃描進度（供掃描器的 progress_callback 呼叫）"""
@@ -228,23 +293,73 @@ def _get_archive_image_list(archive_path: Path) -> list[str]:
     return page_cache_mgr.get_archive_images(archive_path)
 
 
-def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[bytes]:
+_MAX_ARCHIVE_IMAGE_BYTES = 50 * 1024 * 1024  # 壓縮檔單頁圖片解壓上限（50MB，防壓縮炸彈）
+_MAX_TAG_IMPORT_BYTES = 2 * 1024 * 1024      # 標籤匯入 JSON 上傳上限（2MB）
+_UPLOAD_CHUNK_BYTES = 64 * 1024              # 分塊讀取上傳串流大小（64KB）
+_VALID_THEMES = frozenset({"dark", "light", "sepia", "midnight", "obsidian", "prism"})
+_VALID_SORTS = frozenset({"name", "date_modified", "file_count", "random"})
+_VALID_ORDERS = frozenset({"asc", "desc"})
+_VALID_LANGS = frozenset({"zh-TW", "zh-CN", "en"})
+_WIN_ILLEGAL_NAME_CHARS = frozenset('<>:"|?*')
+_WIN_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+async def _read_upload_limited(
+    file: UploadFile, max_bytes: int, too_large_detail: str
+) -> bytes:
+    """分塊讀取上傳檔案，一旦超出 max_bytes 立即中止並回傳 HTTP 413。"""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=too_large_detail)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _encode_header_filename(filename: str) -> str:
+    """將檔名進行 RFC 3986 百分號編碼，確保 HTTP 標頭純 ASCII（避免非 ASCII 拋出 500）。"""
+    return urllib.parse.quote(filename, safe="")
+
+
+def _read_archive_file_bytes(
+    archive_path: Path, filename: str, max_bytes: int = _MAX_ARCHIVE_IMAGE_BYTES
+) -> Optional[bytes]:
     """
-    從壓縮檔中讀取指定檔案的內容為位元組（記憶體操作）。
+    從壓縮檔中讀取指定檔案的內容為位元組（記憶體操作，並限制實際解壓上限防壓縮炸彈）。
 
     :param archive_path: 壓縮檔路徑
     :param filename: 壓縮檔內的檔案名稱（需與 namelist 中的名稱完全一致）
-    :return: 檔案內容位元組，失敗回傳 None
+    :param max_bytes: 單檔解壓位元組上限
+    :return: 檔案內容位元組，失敗或超額回傳 None
     """
     ext = archive_path.suffix.lower()
 
     try:
         if ext in (".zip", ".cbz"):
             with zipfile.ZipFile(archive_path, "r") as zf:
-                return zf.read(filename)
+                with zf.open(filename, "r") as fp:
+                    data = fp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    _safe_print(f"[archive] file exceeds max size ({max_bytes}): {filename}")
+                    return None
+                return data
         elif ext in (".rar", ".cbr") and _RARFILE_AVAILABLE and _rarfile is not None:
             with _rarfile.RarFile(archive_path, "r") as rf:
-                return rf.read(filename)
+                with rf.open(filename, "r") as fp:
+                    data = fp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    _safe_print(f"[archive] file exceeds max size ({max_bytes}): {filename}")
+                    return None
+                return data
     except Exception as e:
         _safe_print(f"[API] archive read error {archive_path.name}/{filename}: {e}")
 
@@ -324,6 +439,97 @@ async def _periodic_page_thumb_prune_loop(interval_sec: int) -> None:
                 _safe_print(f"[cache] periodic prune error: {e}")
     except asyncio.CancelledError:
         return
+
+
+def _run_auto_scan_once_sync() -> bool:
+    """
+    執行單次背景定時增量掃描（供定期迴圈與測試呼叫）：
+    - 若尚未設定有效目錄或正在掃描中，靜默略過
+    - 先透過 ScanCache v2 做輕量無變更檢測，書庫無任何增刪時直接跳過（零寫盤、不遞增代號）
+    - 偵測到變更時才進入 SCANNING 執行增量掃描並更新記憶體清單與快取
+    :return: True 表示偵測到變更並完成更新；False 表示無變更或略過
+    """
+    global _manga_list
+
+    root = _current_root
+    if not root or not Path(root).is_dir():
+        return False
+    if _scan_state.value != _ScanState.IDLE:
+        return False
+
+    # 快速無變更檢測：快取仍與磁碟完全一致時不進入 SCANNING 也不觸發任何寫盤
+    cached_entry = scan_cache_mgr.get(root)
+    if cached_entry is not None and scan_cache_mgr.is_valid(root, cached_entry):
+        return False
+
+    if not _scan_state.try_begin(_ScanState.SCANNING, phase="auto", mode="incremental"):
+        return False
+
+    try:
+        mlist = _restore_manga_list_for_root(root)
+        # 驗證根目錄於掃描期間未被切換或重置，避免過期結果覆寫新目錄清單
+        if _current_root != root:
+            _scan_state.finish(error=None, bump_generation=False)
+            _safe_print(f"[auto-scan] root changed during scan, discarded stale result for {root}")
+            return False
+        _manga_list = mlist
+        page_cache_mgr.clear()
+        _scan_state.finish(total=len(mlist), error=None, bump_generation=True)
+        _safe_print(f"[auto-scan] detected changes, updated library: {len(mlist)} manga")
+        return True
+    except Exception as e:
+        _safe_print(f"[auto-scan] incremental scan failed: {e}")
+        _scan_state.finish(error=str(e), bump_generation=False)
+        return False
+
+
+async def _periodic_auto_scan_loop(interval_min: int) -> None:
+    """長期運行（NAS / Docker）下的背景定時增量掃描迴圈。"""
+    loop = asyncio.get_running_loop()
+    interval_sec = max(60, int(interval_min) * 60)
+    try:
+        while True:
+            await asyncio.sleep(interval_sec)
+            try:
+                await loop.run_in_executor(None, _run_auto_scan_once_sync)
+            except Exception as e:
+                _safe_print(f"[auto-scan] periodic loop error: {e}")
+    except asyncio.CancelledError:
+        return
+
+
+async def _run_background_rescan(root: str, mode: str) -> None:
+    """
+    在背景執行緒執行重新掃描（incremental 或 full），完成後更新全域清單與掃描代號。
+    呼叫端必須已透過 _scan_state.try_begin() 進入 SCANNING 狀態。
+    """
+    global _manga_list
+    finished = False
+    try:
+        loop = asyncio.get_running_loop()
+        if mode == "full":
+            mlist = await loop.run_in_executor(None, _scan_root_full, root)
+        else:
+            mlist = await loop.run_in_executor(None, _restore_manga_list_for_root, root)
+        # 驗證根目錄於背景掃描期間未被切換或重置，避免過期結果回寫污染新清單
+        if _current_root != root:
+            _scan_state.finish(error=None, bump_generation=False)
+            finished = True
+            _safe_print(f"[rescan] root changed during scan, discarded stale result for {root}")
+            return
+        _manga_list = mlist
+        page_cache_mgr.clear()
+        _scan_state.finish(total=len(mlist), error=None, bump_generation=True)
+        finished = True
+        _safe_print(f"[rescan] background {mode} scan finished: {len(mlist)} manga")
+    except Exception as e:
+        _safe_print(f"[rescan] background {mode} scan failed: {e}\n{traceback.format_exc()}")
+        _scan_state.finish(error=str(e), bump_generation=False)
+        finished = True
+    finally:
+        # 任務被 CancelledError（BaseException）中止時仍確保狀態回到 IDLE，不卡死掃描鎖
+        if not finished:
+            _scan_state.finish(error=None, bump_generation=False)
 
 
 def _refresh_scan_cache():
@@ -531,23 +737,36 @@ def _do_startup_scan_sync():
         _manga_list = []
 
 
-async def _background_startup_scan():
-    """在背景執行緒中非同步執行啟動掃描，避免阻塞伺服器啟動"""
+async def _background_startup_scan(already_started: bool = False):
+    """
+    在背景執行緒中非同步執行啟動掃描，避免阻塞伺服器啟動。
+    :param already_started: True 表示呼叫端（如 reset_app）已透過 try_begin() 預先進入 RESTORING
+    """
     _safe_print("[startup] background scan task started")
-    _scan_state.value = _ScanState.RESTORING
+    if not already_started:
+        if not _scan_state.try_begin(_ScanState.RESTORING, phase="startup", mode="incremental"):
+            _safe_print(f"[startup] skipped startup scan because state={_scan_state.value}")
+            return
+    finished = False
     try:
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, _do_startup_scan_sync)
+        _scan_state.finish(total=len(_manga_list), error=None, bump_generation=True)
+        finished = True
     except Exception as e:
         _safe_print(f"[startup] background scan error: {e}")
+        _scan_state.finish(error=str(e), bump_generation=False)
+        finished = True
     finally:
-        _scan_state.value = _ScanState.IDLE
+        # 任務被 CancelledError 中止時仍須釋放狀態鎖，避免 _scan_state 永久停留於 RESTORING
+        if not finished:
+            _scan_state.finish(error=None, bump_generation=False)
         _safe_print(f"[startup] background scan finished, state={_scan_state.value}")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """FastAPI 生命週期管理：初始化日誌、背景恢復掃描與定期縮圖 LRU 淘汰"""
+    """FastAPI 生命週期管理：初始化日誌、背景恢復掃描、定期縮圖淘汰與定時增量掃描"""
     file_ok = logging_setup.setup_logging()
     _safe_print(
         f"[啟動] SC-Viewer 後端啟動，日誌檔：{logging_setup.get_log_file_path()}"
@@ -569,6 +788,12 @@ async def lifespan(app: FastAPI):
     if prune_interval > 0:
         prune_task = asyncio.create_task(_periodic_page_thumb_prune_loop(prune_interval))
 
+    auto_scan_task: Optional[asyncio.Task] = None
+    auto_scan_interval = paths_mod.get_auto_scan_interval_min()
+    if auto_scan_interval > 0:
+        _safe_print(f"[auto-scan] 背景定時增量掃描已啟用（間隔 {auto_scan_interval} 分鐘）")
+        auto_scan_task = asyncio.create_task(_periodic_auto_scan_loop(auto_scan_interval))
+
     try:
         yield
     finally:
@@ -577,12 +802,13 @@ async def lifespan(app: FastAPI):
             scrape_mgr.cancel_batch()
         except Exception as e:
             _safe_print(f"[關閉] 中止批次刮削失敗：{e}")
-        if prune_task is not None:
-            prune_task.cancel()
-            try:
-                await prune_task
-            except asyncio.CancelledError:
-                pass
+        for bg_task in (prune_task, auto_scan_task):
+            if bg_task is not None:
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except asyncio.CancelledError:
+                    pass
 
 
 # ------------------------------------------------------------------
@@ -591,11 +817,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SC-Viewer API",
     description="本機漫畫管理工具後端服務",
-    version="0.9.1-alpha",
+    version="0.9.2-alpha",
     lifespan=lifespan,
 )
 
-# 動態 CORS 設定：桌面模式預設開放，無頭／認證模式預設僅允許同源（可由 SCVIEWER_CORS_ORIGINS 指定）
+# 動態 CORS 設定：僅在明確設定 SCVIEWER_CORS_ORIGINS 時開放跨來源，預設僅允許同源請求
 _cors_origins = paths_mod.get_cors_origins()
 if _cors_origins:
     app.add_middleware(
@@ -606,13 +832,61 @@ if _cors_origins:
         allow_headers=["*"],
     )
 
+_DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'self'"
+)
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+
 
 def _apply_security_headers(response: Response) -> Response:
-    """為回應補上基礎安全標頭（防止 MIME 嗅探與點擊劫持）。"""
+    """為回應補上基礎安全標頭（防止 MIME 嗅探、點擊劫持與未授權腳本載入）。"""
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Content-Security-Policy", _DEFAULT_CSP)
     return response
+
+
+def _is_cross_origin_state_change(request: Request) -> bool:
+    """
+    檢查對 /api/* 的狀態變更請求（POST/PUT/DELETE/PATCH）是否來自未獲允許的跨站來源，
+    防止使用者瀏覽外部惡意網頁時觸發本機 127.0.0.1 API 刪除或修改檔案。
+    """
+    if request.method.upper() not in _STATE_CHANGING_METHODS:
+        return False
+    if not request.url.path.startswith("/api/"):
+        return False
+
+    allowed_origins = paths_mod.get_cors_origins()
+    if "*" in allowed_origins:
+        return False
+
+    origin = (request.headers.get("origin") or "").strip()
+    if origin and origin in allowed_origins:
+        return False
+
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        return True
+
+    if origin:
+        if origin.lower() == "null":
+            return True
+        parsed_origin = urllib.parse.urlparse(origin)
+        host_header = (request.headers.get("host") or "").strip().lower()
+        origin_netloc = (parsed_origin.netloc or "").strip().lower()
+        if not origin_netloc or (host_header and origin_netloc != host_header):
+            return True
+
+    return False
 
 
 # ------------------------------------------------------------------
@@ -627,7 +901,15 @@ class _LoginRequest(BaseModel):
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """若已設定 SCVIEWER_AUTH_PASS，保護所有非白名單 /api/* 端點並附加安全標頭。"""
+    """強制跨站狀態變更防護、保護非白名單 /api/* 認證端點並附加安全標頭。"""
+    if _is_cross_origin_state_change(request):
+        return _apply_security_headers(
+            JSONResponse(
+                status_code=403,
+                content={"detail": "拒絕跨來源的狀態變更請求"},
+            )
+        )
+
     if not auth_mgr.is_enabled() or auth_mgr.is_public_request(
         request.url.path, request.method
     ):
@@ -740,6 +1022,8 @@ async def get_status():
         "manga_count": len(_manga_list),
         "scan_state": _scan_state.value,
         "scan_progress": _scan_state.snapshot(),
+        **_scan_state.meta_snapshot(),
+        "auto_scan_interval_min": paths_mod.get_auto_scan_interval_min(),
         "thumb_cache": str(thumbnail_mgr.cache_dir),
         "headless": headless,
         "can_open_folder": not headless,
@@ -848,8 +1132,11 @@ async def _apply_selected_root(folder_path: Path) -> dict:
             except OSError:
                 continue
 
-    _scan_state.value = _ScanState.SCANNING
-    _scan_state.begin("select")
+    if not _scan_state.try_begin(_ScanState.SCANNING, phase="select", mode="incremental"):
+        raise HTTPException(
+            status_code=409,
+            detail="目前正在掃描漫畫目錄，請等待掃描完成後再切換目錄",
+        )
     _current_root = str(resolved_folder)
 
     try:
@@ -866,6 +1153,7 @@ async def _apply_selected_root(folder_path: Path) -> dict:
         if not settings_saved:
             _safe_print("[settings] 根目錄儲存失敗：本次瀏覽不受影響，但下次啟動不會自動恢復")
 
+        _scan_state.finish(total=len(_manga_list), error=None, bump_generation=True)
         return {
             "cancelled": False,
             "root_folder": _current_root,
@@ -873,8 +1161,9 @@ async def _apply_selected_root(folder_path: Path) -> dict:
             "manga_list": _manga_list,
             "total": len(_manga_list),
         }
-    finally:
-        _scan_state.value = _ScanState.IDLE
+    except Exception as e:
+        _scan_state.finish(error=str(e), bump_generation=False)
+        raise
 
 
 @app.get("/api/folders")
@@ -883,8 +1172,10 @@ async def list_folders(
 ):
     """
     列出指定目錄下的子資料夾清單，供無頭／Web 模式網頁版目錄選擇器使用。
-    若設定 SCVIEWER_MANGA_DIR，僅允許瀏覽該目錄及其子目錄。
+    桌面模式禁止呼叫此端點；若設定 SCVIEWER_MANGA_DIR，僅允許瀏覽該目錄及其子目錄。
     """
+    if not paths_mod.is_headless():
+        raise HTTPException(status_code=403, detail="僅無頭伺服器模式提供網頁版目錄選擇器")
     if paths_mod.is_manga_dir_locked():
         raise HTTPException(status_code=403, detail="漫畫目錄已由伺服器鎖定，無法變更")
 
@@ -929,8 +1220,10 @@ async def list_folders(
 @app.post("/api/select-folder-path")
 async def select_folder_path(req: _SelectFolderPathRequest):
     """
-    直接以伺服器端路徑選擇漫畫根目錄並掃描（供網頁版目錄選擇器使用）。
+    直接以伺服器端路徑選擇漫畫根目錄並掃描（僅供無頭伺服器模式網頁版目錄選擇器使用）。
     """
+    if not paths_mod.is_headless():
+        raise HTTPException(status_code=403, detail="僅無頭伺服器模式提供網頁版目錄選擇器")
     if paths_mod.is_manga_dir_locked():
         raise HTTPException(status_code=403, detail="漫畫目錄已由伺服器鎖定，無法變更")
 
@@ -990,35 +1283,68 @@ async def select_folder():
 
 
 # ------------------------------------------------------------------
-# 重新掃描目前目錄
+# 重新掃描目前目錄（非同步背景任務 + 增量／完整雙模式，避免反向代理 504 逾時）
 # ------------------------------------------------------------------
-@app.post("/api/rescan")
-async def rescan():
-    """重新掃描目前已選擇的漫畫根目錄（用於新增漫畫後更新）"""
-    global _manga_list
-
+@app.post("/api/rescan", status_code=202)
+async def rescan(
+    mode: str = Query(
+        "incremental",
+        description="掃描模式：incremental（快速增量掃描，預設）或 full（強制完整重新掃描）",
+    ),
+):
+    """
+    觸發背景重新掃描目前已選擇的漫畫根目錄並立即回傳 HTTP 202 Accepted。
+    前端透過輪詢 GET /api/status 追蹤 scan_state / scan_progress 與完成代號，
+    避免大型 NAS 書庫掃描超過反向代理（Nginx / Cloudflare Tunnel）60 秒逾時。
+    """
     if not _current_root:
         raise HTTPException(status_code=400, detail="尚未選擇漫畫目錄")
 
-    _scan_state.value = _ScanState.SCANNING
-    _scan_state.begin("rescan")
-    try:
-        # 完整掃描放到執行緒執行，讓 /api/status 能即時回報目前掃描到的漫畫
-        loop = asyncio.get_running_loop()
-        _manga_list = await loop.run_in_executor(None, _scan_root_full, _current_root)
-        page_cache_mgr.clear()
+    norm_mode = (mode or "incremental").strip().lower()
+    if norm_mode not in ("incremental", "full"):
+        raise HTTPException(
+            status_code=400,
+            detail="mode 必須為 incremental 或 full",
+        )
 
-        return {
-            "manga_list": _manga_list,
-            "total": len(_manga_list),
-        }
-    finally:
-        _scan_state.value = _ScanState.IDLE
+    if not _scan_state.try_begin(_ScanState.SCANNING, phase="rescan", mode=norm_mode):
+        return JSONResponse(
+            status_code=202,
+            content={
+                "accepted": True,
+                "already_running": True,
+                "mode": norm_mode,
+                "scan_state": _scan_state.value,
+            },
+        )
+
+    asyncio.create_task(_run_background_rescan(_current_root, norm_mode))
+    return JSONResponse(
+        status_code=202,
+        content={
+            "accepted": True,
+            "already_running": False,
+            "mode": norm_mode,
+            "scan_state": _ScanState.SCANNING,
+        },
+    )
 
 
 # ------------------------------------------------------------------
 # 取得漫畫清單（支援搜尋、排序、分頁、書籤過濾）
 # ------------------------------------------------------------------
+def _get_manga_file_type(manga: dict) -> str:
+    """取得漫畫項目的正規化檔案類型（folder / archive / pdf），相容舊式旗標。"""
+    mtype = str(manga.get("type") or "").strip().lower()
+    if mtype in ("folder", "archive", "pdf"):
+        return mtype
+    if manga.get("is_pdf"):
+        return "pdf"
+    if manga.get("is_archive"):
+        return "archive"
+    return "folder"
+
+
 @app.get("/api/manga")
 async def list_manga(
     page: int = Query(1, ge=1, description="頁碼（從 1 開始）"),
@@ -1095,12 +1421,8 @@ async def list_manga(
 
     # --- 步驟 2.6：套用檔案類型過濾 ---
     ft = file_type.strip().lower()
-    if ft == "folder":
-        items = [m for m in items if not m.get("is_archive") and not m.get("is_pdf")]
-    elif ft == "archive":
-        items = [m for m in items if m.get("is_archive")]
-    elif ft == "pdf":
-        items = [m for m in items if m.get("is_pdf")]
+    if ft in ("folder", "archive", "pdf"):
+        items = [m for m in items if _get_manga_file_type(m) == ft]
 
     # --- 步驟 2.7：套用無封面過濾 ---
     if no_cover_only:
@@ -1178,25 +1500,31 @@ def get_thumbnail(manga_id: str):
     若快取存在但來源檔案自掃描後有更新，也會在此處重新生成
     （惰性驗證，僅對前端實際顯示的封面做 1 次 stat）。
     """
-    cache_path = thumbnail_mgr.get_cache_path(manga_id)
+    if not is_valid_cache_id(manga_id):
+        raise HTTPException(status_code=400, detail="無效的漫畫 ID")
+
+    manga = _find_manga(manga_id)
+    if manga is None:
+        raise HTTPException(status_code=404, detail="找不到指定的漫畫")
+
+    try:
+        cache_path = thumbnail_mgr.get_cache_path(manga_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="無效的漫畫 ID")
 
     if cache_path.exists():
         # 惰性驗證：來源檔案更新後重新生成縮圖（掃描清單快取恢復的資料同樣適用）
-        manga = _find_manga(manga_id)
-        if manga is not None:
-            _refresh_stale_thumbnail(manga)
-            cache_path = thumbnail_mgr.get_cache_path(manga_id)
+        _refresh_stale_thumbnail(manga)
+        cache_path = thumbnail_mgr.get_cache_path(manga_id)
 
     if not cache_path.exists():
         # 嘗試重新生成（漫畫可能仍在清單中但快取被刪除）
-        manga = _find_manga(manga_id)
-        if manga:
-            with thumbnail_mgr.acquire_cache_lock(cache_path):
-                if not cache_path.exists():
-                    with thumbnail_mgr.worker_slot():
-                        new_cache_path = _regenerate_thumbnail(manga)
-                        if new_cache_path is not None:
-                            cache_path = new_cache_path
+        with thumbnail_mgr.acquire_cache_lock(cache_path):
+            if not cache_path.exists():
+                with thumbnail_mgr.worker_slot():
+                    new_cache_path = _regenerate_thumbnail(manga)
+                    if new_cache_path is not None:
+                        cache_path = new_cache_path
 
     if not cache_path.exists():
         raise HTTPException(status_code=404, detail="縮圖不存在")
@@ -1512,31 +1840,24 @@ def _apply_custom_cover_bytes(manga_id: str, image_bytes: bytes, ext: str) -> di
 async def set_cover(manga_id: str, file: UploadFile = File(...)):
     """
     為無封面的漫畫上傳自訂封面圖片。
-    接收使用者選擇的圖片檔案，儲存到 custom_covers 目錄，
+    先驗證副檔名並分塊控管 20MB 上限，再寫入 custom_covers 目錄、
     生成縮圖快取，並立即更新記憶體中的漫畫資料。
     """
-    # 驗證檔案
     if not file.filename:
         raise HTTPException(status_code=400, detail="未選擇檔案")
 
-    # 將上傳檔案暫存到臨時目錄
-    import tempfile
     ext = Path(file.filename).suffix.lower()
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        content = await file.read()
-        tmp.write(content)
-        tmp_path = Path(tmp.name)
+    if ext not in _IMG_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支援的圖片格式：{ext}，請使用 JPG/PNG/WebP/BMP/GIF",
+        )
 
-    try:
-        return _apply_custom_cover(manga_id, tmp_path)
-
-    finally:
-        # 清理暫存檔案
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+    _get_manga_or_404(manga_id)
+    content = await _read_upload_limited(
+        file, _MAX_COVER_BYTES, "圖片檔案過大，請選擇小於 20MB 的圖片"
+    )
+    return _apply_custom_cover_bytes(manga_id, content, ext)
 
 
 @app.post("/api/pick-cover/{manga_id}")
@@ -1731,7 +2052,7 @@ async def update_settings(updates: dict):
     可更新的欄位：theme, sort, order, per_page, last_page, lang,
     scraper_sources, scraper_delay_sec, scraper_proxy, scraper_ehtag_namespaces,
     reader_double_first_single, reader_double_direction, reader_page_turn_anim,
-    reader_spine_shadow
+    reader_single_page_anim, reader_spine_shadow, reader_image_quality
     """
     allowed_keys = {
         "theme",
@@ -1747,7 +2068,9 @@ async def update_settings(updates: dict):
         "reader_double_first_single",
         "reader_double_direction",
         "reader_page_turn_anim",
+        "reader_single_page_anim",
         "reader_spine_shadow",
+        "reader_image_quality",
     }
     filtered: dict = {}
     for k, v in updates.items():
@@ -1787,13 +2110,52 @@ async def update_settings(updates: dict):
                 if isinstance(x, str) and x.strip()
             ]
             filtered[k] = ns_clean or list(DEFAULT_EHTAG_NAMESPACES)
-        elif k in ("reader_double_first_single", "reader_page_turn_anim", "reader_spine_shadow"):
+        elif k in (
+            "reader_double_first_single",
+            "reader_page_turn_anim",
+            "reader_single_page_anim",
+            "reader_spine_shadow",
+        ):
             if not isinstance(v, bool):
                 raise HTTPException(status_code=400, detail=f"{k} 必須為布林值")
             filtered[k] = v
         elif k == "reader_double_direction":
             if not isinstance(v, str) or v.strip().lower() not in ("rtl", "ltr"):
                 raise HTTPException(status_code=400, detail="reader_double_direction 必須為 rtl 或 ltr")
+            filtered[k] = v.strip().lower()
+        elif k == "per_page":
+            if isinstance(v, bool) or not isinstance(v, int) or v < 10 or v > 100:
+                raise HTTPException(
+                    status_code=400,
+                    detail="per_page 必須為 10 到 100 之間的整數",
+                )
+            filtered[k] = v
+        elif k == "theme":
+            if not isinstance(v, str) or v.strip().lower() not in _VALID_THEMES:
+                raise HTTPException(status_code=400, detail="無效的主題名稱")
+            filtered[k] = v.strip().lower()
+        elif k == "sort":
+            if not isinstance(v, str) or v.strip().lower() not in _VALID_SORTS:
+                raise HTTPException(status_code=400, detail="無效的排序欄位")
+            filtered[k] = v.strip().lower()
+        elif k == "order":
+            if not isinstance(v, str) or v.strip().lower() not in _VALID_ORDERS:
+                raise HTTPException(status_code=400, detail="order 必須為 asc 或 desc")
+            filtered[k] = v.strip().lower()
+        elif k == "lang":
+            if not isinstance(v, str) or v.strip() not in _VALID_LANGS:
+                raise HTTPException(status_code=400, detail="不支援的語言代碼")
+            filtered[k] = v.strip()
+        elif k == "last_page":
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise HTTPException(status_code=400, detail="last_page 必須為大於等於 1 的整數")
+            filtered[k] = v
+        elif k == "reader_image_quality":
+            if not isinstance(v, str) or v.strip().lower() not in VALID_PAGE_QUALITIES:
+                raise HTTPException(
+                    status_code=400,
+                    detail="reader_image_quality 必須為 original、high、balanced 或 saver",
+                )
             filtered[k] = v.strip().lower()
         else:
             filtered[k] = v
@@ -1886,52 +2248,159 @@ def get_manga_pages(manga_id: str):
     }
 
 
+def _page_transcode_response(
+    cache_path: Path,
+    page_index: int,
+    filename: str,
+    quality: str,
+    target_fmt: str,
+    *,
+    vary_accept: bool,
+) -> FileResponse:
+    """建立壓縮轉檔閱讀頁的標準 FileResponse（P1 共用）。"""
+    _, media_type, _ = TRANSCODE_FORMATS.get(target_fmt, TRANSCODE_FORMATS["jpeg"])
+    headers = {
+        "Cache-Control": "public, max-age=3600",
+        "X-Page-Index": str(page_index),
+        "X-Page-Filename": _encode_header_filename(filename),
+        "X-Page-Quality": quality,
+    }
+    if vary_accept:
+        headers["Vary"] = "Accept"
+    return FileResponse(path=str(cache_path), media_type=media_type, headers=headers)
+
+
 @app.get("/api/manga/{manga_id}/page/{page_index}")
-def get_manga_page(manga_id: str, page_index: int):
+def get_manga_page(
+    manga_id: str,
+    page_index: int,
+    request: Request,
+    quality: str = Query(
+        "original",
+        description="圖片畫質檔位：original（原圖）/ high（1600px）/ balanced（1280px）/ saver（960px）",
+    ),
+    fmt: str = Query(
+        "auto",
+        description="壓縮輸出格式：auto（依瀏覽器 Accept 優先 WebP）/ webp / jpeg",
+    ),
+):
     """
-    回傳漫畫的指定頁面圖片（原始檔案）。
+    回傳漫畫的指定頁面圖片（支援選配即時壓縮轉檔與磁碟快取）。
     page_index 從 0 開始，對應 get_manga_pages 回傳的 index。
 
-    支援實體資料夾與壓縮檔：
-    - 資料夾 → 直接回傳 FileResponse
-    - 壓縮檔 → 從記憶體讀取後以 Response(bytes) 回傳（不解壓到硬碟）
-    - PDF → 於記憶體渲染頁面後以 Response(bytes) 回傳
+    - 資料夾／壓縮檔：quality=original 時零重壓原檔直出；其餘檔位走 WebP／JPEG 轉檔並快取於 page_transcode/
+      （動態 GIF 與小於 150KB 且未超寬之 JPEG/WebP 自動智慧旁路透傳原檔）
+    - PDF 檔：全檔位預設以高效率 WebP（不支援時回退 JPEG）取代龐大無損 PNG 並快取於 page_transcode/
     """
-    manga = _get_manga_or_404(manga_id)
+    norm_quality = (quality or "original").strip().lower()
+    if norm_quality not in VALID_PAGE_QUALITIES:
+        raise HTTPException(
+            status_code=400,
+            detail="quality 必須為 original、high、balanced 或 saver",
+        )
+    norm_fmt = (fmt or "auto").strip().lower()
+    if norm_fmt not in ("auto", "webp", "jpeg"):
+        raise HTTPException(status_code=400, detail="fmt 必須為 auto、webp 或 jpeg")
 
-    # --- 壓縮檔：從記憶體讀取 ---
+    manga = _get_manga_or_404(manga_id)
+    target_fmt = resolve_page_format(norm_fmt, request.headers.get("accept", ""))
+    vary_accept = norm_fmt == "auto"
+
+    # --- 壓縮檔：從記憶體讀取（必要時轉檔快取，絕不解壓原始檔）---
     if manga.get("type") == "archive":
         archive_path = Path(manga["full_path"])
+        try:
+            source_mtime = archive_path.stat().st_mtime
+        except OSError:
+            raise HTTPException(status_code=404, detail="壓縮檔已不存在")
         if not archive_path.is_file():
             raise HTTPException(status_code=404, detail="壓縮檔已不存在")
 
         img_names = _get_archive_image_list(archive_path)
-
         if page_index < 0 or page_index >= len(img_names):
             raise HTTPException(status_code=404, detail="頁碼超出範圍")
 
         target_file = img_names[page_index]
-        data = _read_archive_file_bytes(archive_path, target_file)
+        display_name = Path(target_file).name
 
+        if norm_quality != "original":
+            cache_path = thumbnail_mgr.get_page_transcode_cache_path(
+                manga_id, page_index, norm_quality, target_fmt
+            )
+            if thumbnail_mgr.is_cache_file_fresh(cache_path, source_mtime):
+                thumbnail_mgr.touch_page_thumb(cache_path)
+                return _page_transcode_response(
+                    cache_path,
+                    page_index,
+                    display_name,
+                    norm_quality,
+                    target_fmt,
+                    vary_accept=vary_accept,
+                )
+
+            with thumbnail_mgr.acquire_cache_lock(cache_path):
+                if thumbnail_mgr.is_cache_file_fresh(cache_path, source_mtime):
+                    thumbnail_mgr.touch_page_thumb(cache_path)
+                    return _page_transcode_response(
+                        cache_path,
+                        page_index,
+                        display_name,
+                        norm_quality,
+                        target_fmt,
+                        vary_accept=vary_accept,
+                    )
+                with thumbnail_mgr.worker_slot():
+                    data = _read_archive_file_bytes(archive_path, target_file)
+                    if data is None:
+                        raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
+                    saved_path, passthrough = thumbnail_mgr.transcode_page_from_bytes(
+                        data, manga_id, page_index, norm_quality, target_fmt
+                    )
+                    if saved_path is not None and not passthrough:
+                        return _page_transcode_response(
+                            saved_path,
+                            page_index,
+                            display_name,
+                            norm_quality,
+                            target_fmt,
+                            vary_accept=vary_accept,
+                        )
+                    # 動畫圖／小檔智慧旁路或轉檔失敗：優雅回退原圖
+                    ext = Path(target_file).suffix.lower()
+                    return Response(
+                        content=data,
+                        media_type=_COVER_MIME.get(ext, "image/jpeg"),
+                        headers={
+                            "Cache-Control": "public, max-age=3600",
+                            "X-Page-Index": str(page_index),
+                            "X-Page-Filename": _encode_header_filename(display_name),
+                            "X-Page-Quality": "original",
+                        },
+                    )
+
+        data = _read_archive_file_bytes(archive_path, target_file)
         if data is None:
             raise HTTPException(status_code=500, detail="無法從壓縮檔讀取圖片")
 
         ext = Path(target_file).suffix.lower()
-        media_type = _COVER_MIME.get(ext, "image/jpeg")
-
         return Response(
             content=data,
-            media_type=media_type,
+            media_type=_COVER_MIME.get(ext, "image/jpeg"),
             headers={
                 "Cache-Control": "public, max-age=3600",
                 "X-Page-Index": str(page_index),
-                "X-Page-Filename": Path(target_file).name,
+                "X-Page-Filename": _encode_header_filename(display_name),
+                "X-Page-Quality": "original",
             },
         )
 
-    # --- PDF 檔：從記憶體渲染指定頁面 ---
+    # --- PDF 檔：全檔位預設輸出高效率 WebP／JPEG 並快取於 page_transcode/ ---
     if manga.get("type") == "pdf":
         pdf_path = Path(manga["full_path"])
+        try:
+            source_mtime = pdf_path.stat().st_mtime
+        except OSError:
+            raise HTTPException(status_code=404, detail="PDF 已不存在")
         if not pdf_path.is_file():
             raise HTTPException(status_code=404, detail="PDF 已不存在")
 
@@ -1939,34 +2408,120 @@ def get_manga_page(manga_id: str, page_index: int):
         if page_index < 0 or page_index >= total:
             raise HTTPException(status_code=404, detail="頁碼超出範圍")
 
-        data = render_pdf_page_png(pdf_path, page_index)
-        if data is None:
-            raise HTTPException(status_code=500, detail="無法渲染 PDF 頁面")
-
-        return Response(
-            content=data,
-            media_type="image/png",
-            headers={
-                "Cache-Control": "public, max-age=3600",
-                "X-Page-Index": str(page_index),
-                "X-Page-Filename": f"page_{page_index + 1:04d}.png",
-            },
+        _, _, out_ext = TRANSCODE_FORMATS.get(target_fmt, TRANSCODE_FORMATS["jpeg"])
+        display_name = f"page_{page_index + 1:04d}{out_ext}"
+        cache_path = thumbnail_mgr.get_page_transcode_cache_path(
+            manga_id, page_index, norm_quality, target_fmt
         )
+
+        if thumbnail_mgr.is_cache_file_fresh(cache_path, source_mtime):
+            thumbnail_mgr.touch_page_thumb(cache_path)
+            return _page_transcode_response(
+                cache_path,
+                page_index,
+                display_name,
+                norm_quality,
+                target_fmt,
+                vary_accept=vary_accept,
+            )
+
+        profile = PAGE_QUALITY_PROFILES[norm_quality]
+        render_width = profile["max_width"] or PDF_PAGE_MAX_WIDTH
+
+        with thumbnail_mgr.acquire_cache_lock(cache_path):
+            if thumbnail_mgr.is_cache_file_fresh(cache_path, source_mtime):
+                thumbnail_mgr.touch_page_thumb(cache_path)
+                return _page_transcode_response(
+                    cache_path,
+                    page_index,
+                    display_name,
+                    norm_quality,
+                    target_fmt,
+                    vary_accept=vary_accept,
+                )
+            with thumbnail_mgr.worker_slot():
+                pil_img = render_pdf_page_pil(pdf_path, page_index, max_width=render_width)
+                if pil_img is None:
+                    raise HTTPException(status_code=500, detail="無法渲染 PDF 頁面")
+                try:
+                    saved_path = thumbnail_mgr.transcode_page_from_pil(
+                        pil_img, manga_id, page_index, norm_quality, target_fmt
+                    )
+                finally:
+                    pil_img.close()
+                if saved_path is None:
+                    raise HTTPException(status_code=500, detail="無法編碼 PDF 頁面")
+                return _page_transcode_response(
+                    saved_path,
+                    page_index,
+                    display_name,
+                    norm_quality,
+                    target_fmt,
+                    vary_accept=vary_accept,
+                )
 
     # --- 實體資料夾 ---
     folder_path = Path(manga["full_path"])
+    try:
+        folder_mtime = folder_path.stat().st_mtime
+    except OSError:
+        raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
     if not folder_path.is_dir():
         raise HTTPException(status_code=404, detail="漫畫資料夾已不存在")
 
     images = page_cache_mgr.get_folder_images(folder_path)
-
     if page_index < 0 or page_index >= len(images):
         raise HTTPException(status_code=404, detail="頁碼超出範圍")
 
     img_name = images[page_index][0]
     img_path = folder_path / img_name
+    try:
+        img_mtime = img_path.stat().st_mtime
+    except OSError:
+        raise HTTPException(status_code=404, detail="圖片檔案已不存在")
     if not img_path.is_file():
         raise HTTPException(status_code=404, detail="圖片檔案已不存在")
+
+    if norm_quality != "original":
+        source_mtime = max(folder_mtime, img_mtime)
+        cache_path = thumbnail_mgr.get_page_transcode_cache_path(
+            manga_id, page_index, norm_quality, target_fmt
+        )
+        if thumbnail_mgr.is_cache_file_fresh(cache_path, source_mtime):
+            thumbnail_mgr.touch_page_thumb(cache_path)
+            return _page_transcode_response(
+                cache_path,
+                page_index,
+                img_path.name,
+                norm_quality,
+                target_fmt,
+                vary_accept=vary_accept,
+            )
+
+        with thumbnail_mgr.acquire_cache_lock(cache_path):
+            if thumbnail_mgr.is_cache_file_fresh(cache_path, source_mtime):
+                thumbnail_mgr.touch_page_thumb(cache_path)
+                return _page_transcode_response(
+                    cache_path,
+                    page_index,
+                    img_path.name,
+                    norm_quality,
+                    target_fmt,
+                    vary_accept=vary_accept,
+                )
+            with thumbnail_mgr.worker_slot():
+                saved_path, passthrough = thumbnail_mgr.transcode_page(
+                    img_path, manga_id, page_index, norm_quality, target_fmt
+                )
+                if saved_path is not None and not passthrough:
+                    return _page_transcode_response(
+                        saved_path,
+                        page_index,
+                        img_path.name,
+                        norm_quality,
+                        target_fmt,
+                        vary_accept=vary_accept,
+                    )
 
     ext = img_path.suffix.lower()
     media_type = _COVER_MIME.get(ext, "image/jpeg")
@@ -1977,7 +2532,8 @@ def get_manga_page(manga_id: str, page_index: int):
         headers={
             "Cache-Control": "public, max-age=3600",
             "X-Page-Index": str(page_index),
-            "X-Page-Filename": img_path.name,
+            "X-Page-Filename": _encode_header_filename(img_path.name),
+            "X-Page-Quality": "original",
         },
     )
 
@@ -2315,11 +2871,10 @@ async def reset_app():
     _current_root = str(locked_root) if locked_root is not None else None
     rescan_started = False
     if locked_root is not None:
-        # 在建立背景任務前即切換狀態，避免前端極快輪詢或並發第二次重置踩到 idle 視窗
-        _scan_state.value = _ScanState.RESTORING
-        _scan_state.begin("startup")
-        asyncio.create_task(_background_startup_scan())
-        rescan_started = True
+        # 在建立背景任務前即原子切換狀態，避免前端極快輪詢或並發第二次重置踩到 idle 視窗
+        if _scan_state.try_begin(_ScanState.RESTORING, phase="startup", mode="incremental"):
+            asyncio.create_task(_background_startup_scan(already_started=True))
+            rescan_started = True
 
     size_str = _format_bytes(freed_bytes)
     _safe_print(f"[reset] completed: removed {removed_count} cache files, freed {size_str}")
@@ -2398,39 +2953,70 @@ async def get_tag_definitions():
     return {"tags": enriched}
 
 
+class _TagCreateRequest(BaseModel):
+    """新增標籤定義請求體。"""
+
+    name: str
+    color: str = DEFAULT_TAG_COLOR
+
+
+class _TagUpdateRequest(BaseModel):
+    """修改標籤定義請求體。"""
+
+    name: Optional[str] = None
+    color: Optional[str] = None
+
+
 @app.post("/api/tags/definition")
-async def create_tag_definition(tag_data: dict):
+async def create_tag_definition(tag_data: _TagCreateRequest):
     """
     新增標籤定義
-    要求：{"name": "標籤名稱", "color": "#hex"}
+    要求：{"name": "標籤名稱", "color": "#RRGGBB"}
     """
-    name = tag_data.get("name", "").strip()
+    name = tag_data.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="標籤名稱不可為空")
 
-    color = tag_data.get("color", "#6366f1")
+    color = tag_data.color.strip()
+    if not is_valid_hex_color(color):
+        raise HTTPException(status_code=400, detail="標籤色碼必須為 #RRGGBB 格式")
+
+    if tag_mgr.has_definition_name(name):
+        raise HTTPException(status_code=409, detail="標籤名稱已存在")
+
     result = tag_mgr.add_definition(name, color)
     if result is None:
-        raise HTTPException(status_code=409, detail="標籤名稱已存在")
+        raise HTTPException(status_code=500, detail="標籤儲存失敗，請確認寫入權限與磁碟空間")
     return {"tag": result}
 
 
 @app.put("/api/tags/definition/{tag_id}")
-async def update_tag_definition(tag_id: str, tag_data: dict):
+async def update_tag_definition(tag_id: str, tag_data: _TagUpdateRequest):
     """
     修改標籤定義
-    要求：{"name": "新名稱（可選）", "color": "#hex（可選）"}
+    要求：{"name": "新名稱（可選）", "color": "#RRGGBB（可選）"}
     """
-    name = tag_data.get("name")
+    name = tag_data.name
     if name is not None:
         name = name.strip()
         if not name:
             raise HTTPException(status_code=400, detail="標籤名稱不可為空")
 
-    color = tag_data.get("color")
+    color = tag_data.color
+    if color is not None:
+        color = color.strip()
+        if not is_valid_hex_color(color):
+            raise HTTPException(status_code=400, detail="標籤色碼必須為 #RRGGBB 格式")
+
+    if tag_mgr.get_definition(tag_id) is None:
+        raise HTTPException(status_code=404, detail="找不到指定的標籤定義")
+
+    if name is not None and tag_mgr.has_definition_name(name, exclude_id=tag_id):
+        raise HTTPException(status_code=409, detail="標籤名稱已存在")
+
     ok = tag_mgr.update_definition(tag_id, name=name, color=color)
     if not ok:
-        raise HTTPException(status_code=404, detail="找不到指定的標籤定義")
+        raise HTTPException(status_code=500, detail="標籤儲存失敗，請確認寫入權限與磁碟空間")
     return {"success": True}
 
 
@@ -2466,13 +3052,20 @@ async def export_tag_definitions():
 async def import_tag_definitions(file: UploadFile = File(...)):
     """
     從 JSON 檔案匯入標籤定義（合併模式：保留現有，追加新標籤）。
-    僅支援 .json 檔案。
+    僅支援 .json 檔案（上限 2MB）。
     """
     if not file.filename or not file.filename.lower().endswith(".json"):
         raise HTTPException(status_code=400, detail="僅支援 .json 格式")
 
-    content = await file.read()
-    added, skipped = tag_mgr.import_definitions(content)
+    content = await _read_upload_limited(
+        file, _MAX_TAG_IMPORT_BYTES, "匯入檔案過大，上限為 2MB"
+    )
+    try:
+        added, skipped = tag_mgr.import_definitions(content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except OSError:
+        raise HTTPException(status_code=500, detail="標籤匯入寫入失敗，請確認寫入權限與磁碟空間")
     return {
         "success": True,
         "added": added,
@@ -2501,7 +3094,7 @@ def _find_manga(manga_id: str) -> Optional[dict]:
 
 
 def _validate_new_manga_name(raw_name: object) -> str:
-    """驗證重新命名輸入，阻擋非字串、路徑穿越字元、分隔符、控制字元與隱藏／系統目錄名稱。"""
+    """驗證重新命名輸入，阻擋非字串、路徑穿越字元、Windows 非法字元與保留裝置名。"""
     if raw_name is None:
         raise HTTPException(status_code=400, detail="請提供 new_name")
     if not isinstance(raw_name, str):
@@ -2511,11 +3104,43 @@ def _validate_new_manga_name(raw_name: object) -> str:
         raise HTTPException(status_code=400, detail="請提供 new_name")
     if cleaned in (".", ".."):
         raise HTTPException(status_code=400, detail="名稱不可為 . 或 ..")
-    if any(ch in cleaned for ch in ("/", "\\")) or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
-        raise HTTPException(status_code=400, detail="名稱不可包含路徑分隔符或控制字元")
+    if cleaned.endswith("."):
+        raise HTTPException(status_code=400, detail="名稱結尾不可為句點")
+    if (
+        any(ch in cleaned for ch in ("/", "\\"))
+        or any(ch in _WIN_ILLEGAL_NAME_CHARS for ch in cleaned)
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+    ):
+        raise HTTPException(status_code=400, detail="名稱不可包含非法檔名字元或控制字元")
+    stem_upper = cleaned.split(".", 1)[0].strip().upper()
+    if stem_upper in _WIN_RESERVED_NAMES:
+        raise HTTPException(status_code=400, detail="名稱不可使用系統保留裝置名稱")
     if MangaScanner.is_ignored_entry_name(cleaned):
         raise HTTPException(status_code=400, detail="名稱不可為隱藏檔或系統保留目錄名稱")
     return cleaned
+
+
+def _ensure_scan_idle_or_409() -> None:
+    """檔案刪除或改名前確認目前無背景掃描進行，避免 _manga_list 競態。"""
+    if _scan_state.value != _ScanState.IDLE:
+        raise HTTPException(status_code=409, detail="正在掃描書庫，請稍候再進行檔案操作")
+
+
+def _purge_manga_caches(manga_id: str) -> None:
+    """清理指定 manga_id 的封面縮圖、頁面縮圖與閱讀器轉檔快取檔。"""
+    try:
+        cache_path = thumbnail_mgr.get_cache_path(manga_id)
+        cache_path.unlink(missing_ok=True)
+        page_thumbs_dir = thumbnail_mgr.cache_dir / "page_thumbs"
+        if page_thumbs_dir.exists():
+            for pt in page_thumbs_dir.glob(f"{manga_id}_*.jpg"):
+                pt.unlink(missing_ok=True)
+        page_transcode_dir = thumbnail_mgr.cache_dir / "page_transcode"
+        if page_transcode_dir.exists():
+            for pt in page_transcode_dir.glob(f"{manga_id}_*"):
+                pt.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def _ensure_writable_or_403() -> None:
@@ -2551,15 +3176,7 @@ def _purge_manga_data(manga_id: str) -> None:
         _safe_print(f"[delete] 中繼資料清除失敗：{manga_id}")
     if not shelf_mgr.remove_manga(manga_id):
         _safe_print(f"[delete] 書架紀錄清除失敗：{manga_id}")
-    try:
-        cache_path = thumbnail_mgr.get_cache_path(manga_id)
-        cache_path.unlink(missing_ok=True)
-        page_thumbs_dir = thumbnail_mgr.cache_dir / "page_thumbs"
-        if page_thumbs_dir.exists():
-            for pt in page_thumbs_dir.glob(f"{manga_id}_*.jpg"):
-                pt.unlink(missing_ok=True)
-    except Exception:
-        pass
+    _purge_manga_caches(manga_id)
 
 
 @app.delete("/api/manga/{manga_id}")
@@ -2570,6 +3187,7 @@ async def delete_manga(manga_id: str):
     """
     global _manga_list
     _ensure_writable_or_403()
+    _ensure_scan_idle_or_409()
     if not _current_root:
         raise HTTPException(status_code=400, detail="尚未選擇漫畫目錄")
 
@@ -2622,11 +3240,12 @@ async def delete_manga(manga_id: str):
 @app.put("/api/manga/{manga_id}/rename")
 async def rename_manga(manga_id: str, body: dict):
     """
-    重新命名指定漫畫資料夾或壓縮檔，並重新偵測自動標籤。
+    重新命名指定漫畫資料夾或壓縮檔，並重新偵測自動標籤、遷移關聯資料與清理舊快取。
     Body: { "new_name": "新名稱" }
     """
     global _manga_list
     _ensure_writable_or_403()
+    _ensure_scan_idle_or_409()
     if not _current_root:
         raise HTTPException(status_code=400, detail="尚未選擇漫畫目錄")
 
@@ -2635,6 +3254,7 @@ async def rename_manga(manga_id: str, body: dict):
         raise HTTPException(status_code=404, detail="找不到指定的漫畫")
 
     new_name = _validate_new_manga_name(body.get("new_name"))
+    old_name = manga.get("name", "")
 
     full_path = Path(manga["full_path"])
     if not full_path.exists():
@@ -2656,8 +3276,18 @@ async def rename_manga(manga_id: str, body: dict):
     ):
         raise HTTPException(status_code=400, detail="目標名稱超出允許範圍")
 
+    # Windows 不區分大小寫檔案系統下，允許「僅變更大小寫」的原地改名（如 abc -> ABC）
+    is_case_only_rename = False
     if new_path.exists():
-        raise HTTPException(status_code=409, detail="目標名稱已存在")
+        try:
+            is_case_only_rename = (
+                full_path.name != new_path.name
+                and os.path.samefile(full_path, new_path)
+            )
+        except OSError:
+            is_case_only_rename = False
+        if not is_case_only_rename:
+            raise HTTPException(status_code=409, detail="目標名稱已存在")
 
     try:
         full_path.rename(new_path)
@@ -2684,29 +3314,34 @@ async def rename_manga(manga_id: str, body: dict):
         except OSError:
             pass
 
-    # 重新偵測自動標籤
+    # 先遷移非自動標籤、書籤、自訂封面、簡介與書架並清理舊快取，避免後續覆寫新自動標籤
+    migrated_cover = _migrate_manga_data(old_id, new_id, preserve_auto_tags=False)
+    if migrated_cover is not None:
+        manga["cover_path"] = str(migrated_cover)
+        manga["has_cover"] = True
+        manga["is_custom_cover"] = True
+
+    # 重新偵測自動標籤並與遷移後的使用者自訂標籤合併
     auto_tags = []
     if tag_mgr:
         try:
             from backend.scanner import _parse_auto_tags
             auto_tags = _parse_auto_tags(new_name)
-            if auto_tags:
-                tag_ids = []
-                for tag_name in auto_tags:
-                    tid = tag_mgr.ensure_auto_definition(tag_name)
-                    if tid and tid not in tag_ids:
-                        tag_ids.append(tid)
-                existing = tag_mgr.get_manga_tags(new_id)
-                existing_user = [tid for tid in existing
-                                 if not any(t.get("id") == tid and t.get("is_auto")
-                                            for t in tag_mgr._definitions)]
-                merged = list(dict.fromkeys(tag_ids + existing_user))
-                tag_mgr.set_manga_tags(new_id, merged)
+            auto_tag_ids = []
+            for tag_name in auto_tags:
+                tid = tag_mgr.ensure_auto_definition(tag_name)
+                if tid and tid not in auto_tag_ids:
+                    auto_tag_ids.append(tid)
+            existing_user = [
+                tid for tid in tag_mgr.get_manga_tags(new_id)
+                if not tag_mgr.is_auto_tag(tid)
+            ]
+            merged = list(dict.fromkeys(auto_tag_ids + existing_user))
+            tag_mgr.set_manga_tags(new_id, merged)
         except Exception:
             pass
     manga["auto_tags"] = auto_tags
 
-    _migrate_manga_data(old_id, new_id)
     page_cache_mgr.invalidate(full_path)
     page_cache_mgr.invalidate(new_path)
 
@@ -2735,18 +3370,31 @@ async def rename_manga(manga_id: str, body: dict):
                         child["cover_path"] = str(new_path / c_cover.relative_to(full_path))
                 except OSError:
                     pass
-            _migrate_manga_data(child_old_id, child_new_id)
+            child_cover = _migrate_manga_data(child_old_id, child_new_id, preserve_auto_tags=True)
+            if child_cover is not None:
+                child["cover_path"] = str(child_cover)
+                child["has_cover"] = True
+                child["is_custom_cover"] = True
             page_cache_mgr.invalidate(child_old_full)
             page_cache_mgr.invalidate(child_new_full)
 
     _refresh_scan_cache()
 
-    _safe_print(f"[rename] 已重新命名漫畫：{manga.get('name','')} → {new_name}")
+    _safe_print(f"[rename] 已重新命名漫畫：{old_name} → {new_name}")
     return {"ok": True, "manga": manga}
 
 
-def _migrate_manga_data(old_id: str, new_id: str) -> None:
-    """將漫畫關聯資料從舊 ID 遷移到新 ID（重新命名後 ID 會改變）"""
+def _migrate_manga_data(
+    old_id: str, new_id: str, *, preserve_auto_tags: bool = True
+) -> Optional[Path]:
+    """
+    將漫畫關聯資料從舊 ID 遷移到新 ID（重新命名後 ID 會改變）並清理舊 ID 孤兒快取。
+    :param preserve_auto_tags: False 時僅遷移使用者手動標籤，交由呼叫方重算新自動標籤
+    :return: 若遷移了自訂封面，回傳新的封面路徑，否則回傳 None
+    """
+    if old_id == new_id:
+        return None
+
     if bookmark_mgr.is_bookmarked(old_id):
         removed = bookmark_mgr.toggle(old_id)
         added = bookmark_mgr.toggle(new_id)
@@ -2754,14 +3402,23 @@ def _migrate_manga_data(old_id: str, new_id: str) -> None:
             _safe_print(f"[rename] 書籤遷移未完成：{old_id} -> {new_id}")
 
     old_tags = tag_mgr.get_manga_tags(old_id)
+    migrated_tags = (
+        old_tags
+        if preserve_auto_tags
+        else [tid for tid in old_tags if not tag_mgr.is_auto_tag(tid)]
+    )
     tag_mgr.set_manga_tags(old_id, [])
-    if old_tags:
-        tag_mgr.set_manga_tags(new_id, old_tags)
+    if migrated_tags:
+        existing_new = tag_mgr.get_manga_tags(new_id)
+        merged = list(dict.fromkeys(existing_new + migrated_tags))
+        tag_mgr.set_manga_tags(new_id, merged)
 
+    migrated_cover_path: Optional[Path] = None
     if cover_mgr.has_custom_cover(old_id):
         old_cover_path = cover_mgr.get_cover_path(old_id)
         if old_cover_path and Path(old_cover_path).exists():
-            if cover_mgr.set_cover(new_id, Path(old_cover_path)) is None:
+            migrated_cover_path = cover_mgr.set_cover(new_id, Path(old_cover_path))
+            if migrated_cover_path is None:
                 _safe_print(f"[rename] 自訂封面遷移失敗：{old_id} -> {new_id}")
             elif not cover_mgr.remove_cover(old_id):
                 _safe_print(f"[rename] 舊封面記錄移除失敗：{old_id}")
@@ -2770,6 +3427,9 @@ def _migrate_manga_data(old_id: str, new_id: str) -> None:
         _safe_print(f"[rename] 中繼資料遷移失敗：{old_id} -> {new_id}")
     if not shelf_mgr.migrate_manga(old_id, new_id):
         _safe_print(f"[rename] 書架紀錄遷移失敗：{old_id} -> {new_id}")
+
+    _purge_manga_caches(old_id)
+    return migrated_cover_path
 
 
 # ==================================================================
@@ -2964,7 +3624,10 @@ def scraper_image_proxy(
     return Response(
         content=img_bytes,
         media_type=content_type,
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
     )
 
 

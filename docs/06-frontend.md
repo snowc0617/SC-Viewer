@@ -205,22 +205,7 @@ const state = {
     previewThumbPage: 0,
     PREVIEW_THUMBS_PER_PAGE: 21,  // 7×3 網格
 
-    // 閱讀器狀態
-    readerManga: null,
-    readerSourceManga: null,        // 記錄閱讀器來源（返回預覽頁用，v1.4.1）
-    readerPages: [],
-    readerPageIndex: 0,
-    readerSpreadIndex: 0,           // 雙頁模式當前跨頁索引（0-based）
-    readerMode: "page",             // "page" | "double" | "scroll"
-    readerDoubleFirstSingle: true,  // 雙頁模式第一頁半邊（單頁起手）或雙邊
-    readerDoubleDirection: "rtl",   // 雙頁模式閱讀方向："rtl" | "ltr"
-    readerPageTurnAnim: true,       // 雙頁模式 3D 翻頁動畫開關
-    readerSpineShadow: true,        // 雙頁模式中央書脊黑線陰影開關
-    readerZoom: 1.0,
-    readerPanX: 0,
-    readerPanY: 0,
-    readerDragging: false,
-    // ...
+    // 註：閱讀器運行時狀態與 6 項偏好已全數抽離至 reader.js / reader-prefs.js / reader-interaction.js
 };
 ```
 
@@ -290,7 +275,7 @@ async function apiCall(endpoint, options = {})
 - `checkExistingScan()` — 應用重啟時檢查後端是否已有掃描結果（含重試機制，最多 5 次）
 
 ### 統一漫畫詳情頁與純大圖燈箱（v0.7.19；v0.9.1-alpha 競態加固）
-- `openMangaPreview(manga)` / `closeMangaPreview()` — 點擊封面卡片或隨機鈕直接開啟雙欄詳情頁，整合閱讀模式（翻頁／長條）、書籤、開啟資料夾／壓縮檔／PDF、`⋯` 更多管理選單（更換封面／修改標題／刪除）、正式化標籤區、下一話推薦卡片（`#preview-next-episode`）與頁面縮圖總覽；開啟時先呼叫 `Motion.abort()`、中止前一個 `/pages` 請求、推進單調序號 `previewLoadSeq` 並立即清空舊頁面與標籤容器，回應回來前再次核對序號與漫畫 ID，避免慢速回應或延遲退場回呼錯亂狀態
+- `openMangaPreview(manga)` / `closeMangaPreview()` — 點擊封面卡片或隨機鈕直接開啟雙欄詳情頁，整合閱讀模式（雙頁／單頁／長條）、書籤、開啟資料夾／壓縮檔／PDF、`⋯` 更多管理選單（更換封面／修改標題／刪除）、正式化標籤區、下一話推薦卡片（`#preview-next-episode`）與頁面縮圖總覽；開啟時先呼叫 `Motion.abort()`、中止前一個 `/pages` 請求、推進單調序號 `previewLoadSeq` 並立即清空舊頁面與標籤容器，回應回來前再次核對序號與漫畫 ID，避免慢速回應或延遲退場回呼錯亂狀態
 - `openLightbox(manga)` / `closeLightbox()` — 精簡為純封面大圖賞析，僅在詳情頁點擊左側封面時開啟（`z-index: 1650` 浮於詳情頁之上，點擊任意處／ESC／右鍵關閉即回到詳情頁），同樣具備 `Motion.abort()` 與 `lightboxLoadSeq` 競態防護
 
 ### 介面外殼互動模組 — ui-shell.js（v0.7.19）
@@ -484,12 +469,27 @@ window.Loading = {
 - **單頁／雙頁模式**：`loadPage()` 與 `loadPages()`（並行載入雙頁）以離屏 `Image` + `decode()` 與共用請求序號（`pageLoadSeq`）隔離快速連翻，就緒後才原子替換畫面；`preloadAround()`／`preloadUrls()` 於當前頁完成後自動預載相鄰頁並維護 16 筆 LRU 參考快取。
 - **長條模式**：`computeStripRootMargin()` 動態提供 ≥ 2800px（或 3× 視窗高度）的預載邊界，`preloadStripAround()` 隨捲動頁碼主動預讀前 6 頁／後 1 頁；`triggerStripWrapper()` / `finishStripWrapper()` 管理單頁 220ms 延遲佔位計時器，並於 `clearStripTimers()` / `clearAll()` 統一釋放（遵循 J3）。
 
+## 閱讀器單頁微景深切換模組 — reader-single.js
+
+`frontend/js/reader-single.js`（IIFE，暴露 `window.ReaderSingle`）負責單頁模式的微景深呼吸切換（Depth Crossfade）翻頁動畫：
+
+- 翻頁時依方向於 `#reader-single-transition` 疊層同步渲染舊頁與新頁（下一頁：舊頁退後微縮小＋`4px` 失焦淡出、新頁自微前景對焦淡入；上一頁：鏡像對稱呼吸），時長 280ms。
+- 透過 `ReaderPreloader.decodeImages()` 與雙 `requestAnimationFrame` 提交首幀紋理後再開播，快速連翻／縮放／視窗大小變更時立即 `cancelTransition()` 收尾，並可於設定頁（`reader_single_page_anim`）或摺疊工具面板獨立開關，同時尊重系統 `prefers-reduced-motion`。
+
 ## 閱讀器雙頁顯示模組 — reader-double.js
 
 `frontend/js/reader-double.js`（IIFE，暴露 `window.ReaderDouble`）專責管理雙頁模式跨頁配對、槽位對齊與 3D 翻頁動畫：
 
 - **跨頁計算純函式**：`buildSpreads()`、`findSpreadIndexForPage()`、`getSpreadSlots()`、`getDirectionalStep()`、`computeFlipPlan()`、`computeContainedSize()` 與 `getSpreadPreloadIndices()` 封裝首頁半邊／雙邊與 RTL／LTR 邏輯並支援 Node.js 單元測試。
 - **書脊零間隙與 3D 翻頁動畫**：靜態雙頁透過 CSS `container-type: size` 與 `--page-ar` 使左右頁自動等高緊貼中央書脊（中央書脊黑線陰影可透過 `reader_spine_shadow` 關閉）；翻頁時於 `#reader-flip-layer` 疊加 420ms 3D 翻書動畫（僅動畫化 `transform` 與 `opacity` 走合成器），支援快速連翻即時 `cancelFlip()` 收尾、於設定頁關閉（`reader_page_turn_anim`）及尊重系統 `prefers-reduced-motion`。
+
+## 閱讀器滑鼠滾輪翻頁模組 — reader-wheel.js
+
+`frontend/js/reader-wheel.js`（IIFE，暴露 `window.ReaderWheel`）統一協調三種閱讀模式的滑鼠滾輪與觸控板手勢：
+
+- `Ctrl / Cmd / Alt + 滾輪`（含觸控板捏合）：三模式皆執行滑鼠指向式縮放。
+- 單頁與雙頁模式（無修飾鍵）：滾輪垂直上下翻頁（向下下一頁／下一組，向上上一頁／上一組）並支援水平傾斜滾輪，內建 50px 觸控板累積門檻與 220ms 冷卻防連跳。
+- 長條模式（無修飾鍵）：維持瀏覽器原生平滑上下捲動瀏覽。
 
 ## 閱讀器摺疊工具面板模組 — reader-toolbar.js
 
@@ -504,6 +504,17 @@ window.Loading = {
 
 - **O(1) CSS 變數佈局**：透過 `#reader-strip` 上的 `--scroll-zoom-width` 與 `.is-zoomed` / `.is-zoomed-in` 控制全部頁面寬度，延遲載入的新頁自動繼承當前縮放倍率，且 `handleScrollResize()` 於視窗縮放時同步重算。
 - **精準錨點與多入口**：`computeScrollAnchors()` 正確處理置中／靠左偏移與重設回 100% 時保留垂直閱讀位置；`computeWheelZoom()` 區分滑鼠步進（±15%）與觸控板雙指捏合；`syncControls()` 同步頂部 `[ − ] [ 100% ] [ + ]` 顯示、高亮與邊界禁用狀態。
+
+## 閱讀器核心協調模組群 — reader.js 及 5 個核心子模組
+
+閱讀器核心邏輯已由 `app.js` 完整抽離為 6 個遵循 J1（各自 ≤ 1500 行）的獨立 IIFE 模組，`app.js` 僅透過單一門面 `window.Reader`（於 `bindEvents()` 呼叫 `Reader.init(...)`）接線：
+
+- **`reader.js`（`window.Reader`）**：唯一對外門面，封裝 `open()`、`close()`（退場清理與返回預覽頁）、`isOpen()`、`setMode()`、請求序號防連開競態及設定／語系／快捷鍵代理。
+- **`reader-prefs.js`（`window.ReaderPrefs`）**：管理 6 項閱讀器偏好設定的驗證、URL 畫質參數組裝、`/api/settings` 同步、重置與設定頁表單綁定。
+- **`reader-pages.js`（`window.ReaderPages`）**：負責單頁／雙頁載入、動畫協調、導覽與頁碼膠囊 UI 更新，以及 `resolveNavigation()`／`resolveEdge()`／`resolvePageJump()` 純函式計算。
+- **`reader-scroll.js`（`window.ReaderScroll`）**：專責長條模式建置、`stripObserver` 生命週期釋放（J3）、精準頁碼追蹤、進度更新與畫質切換重建。
+- **`reader-interaction.js`（`window.ReaderInteraction`）**：管理縮放／平移狀態、滾輪翻頁與縮放、拖曳平移、雙擊重設與視窗 `resize` rAF 節流（關閉時自動取消）。
+- **`reader-controls.js`（`window.ReaderControls`）**：綁定導覽按鈕／點擊區／頁碼跳轉／摺疊工具列／Alt 焦點恢復，並統一分發閱讀器開啟時的鍵盤快捷鍵與右鍵關閉邏輯。
 
 ### 覆蓋層位置
 
@@ -654,7 +665,7 @@ card.addEventListener("contextmenu", (e) => {
 
 ## 書架管理前端 — bookshelf.js & bookshelf-assign.js
 
-遵循 J1（雙檔各自 ≤ 500 行）與 J6 動效契約，提供漫畫書架切換、無書架引導建立與右鍵收錄功能：
+遵循 J1（雙檔各自 ≤ 1500 行）與 J6 動效契約，提供漫畫書架切換、無書架引導建立與右鍵收錄功能：
 
 - **頂欄左上角入口（`#btn-bookshelf`）**：位於「共 X 部漫畫」（`#btn-change-folder`）右側；選中書架時按鈕高亮顯示當前書架名稱並於 `#view-summary` 標示所屬書架，切換至空書架時提供「返回全部漫畫」一鍵返回鈕。
 - **自動預設書架與無書架建立引導**：掃描結果若含子資料夾結構（如 `資料庫/ABC/漫畫1`、`資料庫/DEF/漫畫1`），點擊「書架」開啟下拉選單 `#bookshelf-menu` 列出「全部漫畫」、帶「資料夾」標示之預設書架、自訂書架（支援重命名／刪除）與「建立新書架」；若目前無任何書架，點擊即開啟 `#bookshelf-modal` 顯示「目前尚無書架」引導提示並讓使用者直接輸入名稱建立。
@@ -846,7 +857,7 @@ SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定�
 
 ## 作品簡介與中繼資料刮削 — metadata.js / scraper.js / scraper-settings.js
 
-遵循 J1 慣例拆分為三個獨立 IIFE 模組（各檔皆嚴格 ≤ 500 行）：
+遵循 J1 慣例拆分為三個獨立 IIFE 模組（各檔皆嚴格 ≤ 1500 行）：
 
 - **`frontend/js/metadata.js`（`window.Metadata`）**：負責詳情頁 `#preview-summary-section` 簡介區塊的載入（請求序號＋`AbortController` 防競態、`15000ms` 逾時）、長文 4 行折疊／展開切換、來源徽章顯示（本地檔／DLsite／Bangumi／E-Hentai）與內聯手動編輯（支援 `Ctrl+Enter` 儲存、`ESC` 退出編輯不誤關詳情頁，儲存中切換漫畫不污染新頁）。
 - **`frontend/js/scraper.js`（`window.Scraper`）**：專責詳情頁單本刮削對話框（`#scrape-modal`），由動作列「刮削」鈕開啟（含 `Motion.abort()` 與 `45000ms` 搜尋／套用逾時、`AbortController` 取消舊搜尋與 `finally` 狀態重置），自動帶入清洗後標題或 `RJ`/`BJ`/`VJ` 編號搜尋，支援本地檔／DLsite／Bangumi／E-Hentai 勾選切換、「以圖搜圖」（E-Hentai 封面 SHA-1）、候選卡片縮圖（含 Bangumi 玫瑰粉來源徽章 `.scrape-badge-bangumi`，六主題對比適配）與完整簡介／標籤預覽、勾選套用簡介與標籤（`追加合併`／`覆蓋既有`），套用後即時同步更新詳情頁簡介、標籤與篩選面板。

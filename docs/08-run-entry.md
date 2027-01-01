@@ -121,12 +121,14 @@ app.mount("/lang", ...)    # → frontend/lang/
 適用於 Linux NAS / Docker 無頭環境，完全不匯入 `pywebview` 或 `win32_window`：
 
 ```bash
-python server.py --host 0.0.0.0 --port 8765 --manga-dir /manga --config-dir /config --cache-dir /cache --lock-manga-dir --read-only
+python server.py --host 0.0.0.0 --port 8765 --manga-dir /manga --config-dir /config --cache-dir /cache --lock-manga-dir --read-only --auto-scan-interval 30
 ```
 
 預設會設定 `SCVIEWER_HEADLESS=1`，並支援透過 `SCVIEWER_*` 環境變數覆寫（詳見 [設定檔與快取](10-config.md)）。
 
-專案根目錄已提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 與 `.github/workflows/docker.yml`（以 `python:3.11-slim` 搭配 `unar` 支援 RAR/CBR，並內建 `/api/auth/status` 健康檢查）：
+專案根目錄已提供 `Dockerfile`、`docker-entrypoint.sh`、`docker-compose.yml`、`.dockerignore` 與 `.github/workflows/docker.yml`（以 `python:3.11-slim` 搭配 `unar` 支援 RAR/CBR、`gosu` 支援 `PUID`/`PGID` 非 root 降權執行，並內建 `/api/auth/status` 健康檢查）：
+
+- **`docker-entrypoint.sh` 非 root 權限處理**：當設定 `PUID`／`PGID` 時，僅在 `/config` 與 `/cache` 擁有者不符時執行 `chown -R`（避免萬張快取拖慢重啟），**絕不觸碰 `/manga`**，並以 `exec gosu` 移交 PID 1 保留 `SIGTERM` 優雅停機；未設定時 100% 維持原本預設行為。
 
 ```bash
 # 拉取 GHCR 映像檔直接啟動（目標主機只需 docker-compose.yml）

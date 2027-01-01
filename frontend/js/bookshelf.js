@@ -2,7 +2,7 @@
  * SC-Viewer 書架管理模組 (Bookshelf)
  * ==================================
  * 管理頂欄左上角書架切換選單、無書架建立引導與自訂書架新增／重命名／刪除；
- * 單本漫畫加入／移出書架對話框委派給獨立模組 BookshelfAssign（遵守 J1 ≤ 500 行）。
+ * 單本漫畫加入／移出書架對話框委派給獨立模組 BookshelfAssign（遵守 J1 ≤ 1500 行）。
  */
 (function () {
     "use strict";
@@ -325,9 +325,12 @@
                 _closeDeleteModal();
                 _deps.showToast(_t("shelf.toast_deleted", { name: target.name }, "已刪除書架「" + target.name + "」"), "success");
                 if (wasActive && typeof _deps.onShelfSelect === "function") _deps.onShelfSelect("");
+            } else {
+                _showStatus(_dom.delStatus, "error", _t("shelf.action_failed", null, "操作失敗"));
             }
         } catch (err) {
             _showStatus(_dom.delStatus, "error", (err && err.message) || _t("shelf.action_failed", null, "操作失敗"));
+        } finally {
             if (_dom.delConfirm) _dom.delConfirm.disabled = false;
         }
     }

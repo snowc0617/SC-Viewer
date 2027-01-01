@@ -28,6 +28,9 @@
             statusChip: document.getElementById("reader-tools-status"),
             panel: panel,
             modeGroup: document.getElementById("reader-mode-group"),
+            qualityGroup: document.getElementById("reader-panel-quality"),
+            singleSection: document.getElementById("reader-single-controls"),
+            singleAnimToggle: document.getElementById("reader-panel-single-anim-toggle"),
             doubleSection: document.getElementById("reader-double-controls"),
             firstPageGroup: document.getElementById("reader-panel-first-page"),
             directionGroup: document.getElementById("reader-panel-direction"),
@@ -76,6 +79,7 @@
      * @param {boolean} snap.firstPageSingle
      * @param {string} snap.direction - "rtl" | "ltr"
      * @param {boolean} snap.pageTurnAnim
+     * @param {boolean} snap.singlePageAnim
      * @param {boolean} snap.spineShadow
      */
     function sync(snap) {
@@ -92,6 +96,24 @@
                 btn.classList.toggle("active", active);
                 btn.setAttribute("aria-pressed", active ? "true" : "false");
             });
+        }
+
+        // 圖片畫質分段按鈕高亮
+        if (d.qualityGroup) {
+            var targetQ = snap.imageQuality || "original";
+            d.qualityGroup.querySelectorAll("[data-reader-quality]").forEach(function (btn) {
+                var active = btn.getAttribute("data-reader-quality") === targetQ;
+                btn.classList.toggle("active", active);
+                btn.setAttribute("aria-pressed", active ? "true" : "false");
+            });
+        }
+
+        // 單頁專屬區段僅於單頁模式顯示
+        if (d.singleSection) {
+            d.singleSection.style.display = snap.mode === "page" ? "" : "none";
+        }
+        if (d.singleAnimToggle) {
+            d.singleAnimToggle.checked = Boolean(snap.singlePageAnim);
         }
 
         // 雙頁專屬區段僅於雙頁模式顯示
@@ -174,6 +196,17 @@
             });
         }
 
+        if (d.qualityGroup) {
+            d.qualityGroup.addEventListener("click", function (e) {
+                var btn = e.target.closest("[data-reader-quality]");
+                if (!btn) return;
+                if (deps.onImageQualityChange) {
+                    deps.onImageQualityChange(btn.getAttribute("data-reader-quality"));
+                }
+                btn.blur();
+            });
+        }
+
         if (d.firstPageGroup) {
             d.firstPageGroup.addEventListener("click", function (e) {
                 var btn = e.target.closest("[data-first-page]");
@@ -193,6 +226,12 @@
                     deps.onDirectionChange(btn.getAttribute("data-double-dir"));
                 }
                 btn.blur();
+            });
+        }
+
+        if (d.singleAnimToggle) {
+            d.singleAnimToggle.addEventListener("change", function () {
+                if (deps.onSingleAnimChange) deps.onSingleAnimChange(d.singleAnimToggle.checked);
             });
         }
 

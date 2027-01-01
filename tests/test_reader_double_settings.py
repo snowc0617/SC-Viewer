@@ -39,8 +39,10 @@ def test_default_reader_double_settings(isolated_settings_client):
     assert data["reader_double_first_single"] is True
     assert data["reader_double_direction"] == "rtl"
     assert data["reader_page_turn_anim"] is True
+    assert data["reader_single_page_anim"] is True
     assert data["reader_spine_shadow"] is True
     assert mgr.get("reader_double_first_single") is True
+    assert mgr.get("reader_single_page_anim") is True
     assert mgr.get("reader_spine_shadow") is True
 
 
@@ -56,6 +58,7 @@ def test_legacy_settings_file_inherits_reader_defaults(tmp_path, monkeypatch):
     assert mgr.get("reader_double_first_single") is True
     assert mgr.get("reader_double_direction") == "rtl"
     assert mgr.get("reader_page_turn_anim") is True
+    assert mgr.get("reader_single_page_anim") is True
     assert mgr.get("reader_spine_shadow") is True
 
 
@@ -69,6 +72,7 @@ def test_put_settings_updates_and_persists_reader_prefs(isolated_settings_client
             "reader_double_first_single": False,
             "reader_double_direction": "LTR",
             "reader_page_turn_anim": False,
+            "reader_single_page_anim": False,
             "reader_spine_shadow": False,
         },
     )
@@ -77,6 +81,7 @@ def test_put_settings_updates_and_persists_reader_prefs(isolated_settings_client
     assert body["reader_double_first_single"] is False
     assert body["reader_double_direction"] == "ltr"
     assert body["reader_page_turn_anim"] is False
+    assert body["reader_single_page_anim"] is False
     assert body["reader_spine_shadow"] is False
 
     # 重新從磁碟載入確認已持久化
@@ -84,6 +89,7 @@ def test_put_settings_updates_and_persists_reader_prefs(isolated_settings_client
     assert mgr.get("reader_double_first_single") is False
     assert mgr.get("reader_double_direction") == "ltr"
     assert mgr.get("reader_page_turn_anim") is False
+    assert mgr.get("reader_single_page_anim") is False
     assert mgr.get("reader_spine_shadow") is False
 
     # reset() 應還原預設值
@@ -91,6 +97,7 @@ def test_put_settings_updates_and_persists_reader_prefs(isolated_settings_client
     assert mgr.get("reader_double_first_single") is True
     assert mgr.get("reader_double_direction") == "rtl"
     assert mgr.get("reader_page_turn_anim") is True
+    assert mgr.get("reader_single_page_anim") is True
     assert mgr.get("reader_spine_shadow") is True
 
 
@@ -101,6 +108,8 @@ def test_put_settings_updates_and_persists_reader_prefs(isolated_settings_client
         {"reader_double_first_single": 1},
         {"reader_page_turn_anim": "false"},
         {"reader_page_turn_anim": 0},
+        {"reader_single_page_anim": "false"},
+        {"reader_single_page_anim": 0},
         {"reader_spine_shadow": "no"},
         {"reader_spine_shadow": 0},
         {"reader_double_direction": "vertical"},
@@ -142,8 +151,56 @@ def test_i18n_lang_files_aligned_with_reader_double_keys():
         "settings.reader_first_page",
         "settings.reader_direction",
         "settings.reader_page_turn_anim",
+        "settings.reader_single_page_anim",
+        "settings.reader_single_page_anim_desc",
         "settings.reader_spine_shadow",
         "reader.tools_btn",
         "reader.panel_spine",
     }
     assert required.issubset(tw_keys)
+
+    # 單頁閱讀模式三語標籤一致性驗證
+    assert langs["zh-TW"]["preview.page_mode"] == "單頁閱讀"
+    assert langs["zh-TW"]["reader.page_mode"] == "單頁"
+    assert langs["zh-CN"]["preview.page_mode"] == "单页阅读"
+    assert langs["zh-CN"]["reader.page_mode"] == "单页"
+    assert langs["en"]["preview.page_mode"] == "Single Page"
+    assert langs["en"]["reader.page_mode"] == "Single Page"
+
+
+def test_preview_default_highlight_is_double_mode():
+    """詳情預覽頁預設高亮主按鈕應為雙頁閱讀且位於第一位，單頁閱讀為次要按鈕"""
+    html = (PROJECT_ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+    double_marker = 'id="preview-read-double" class="btn-primary"'
+    page_marker = 'id="preview-read-page" class="btn-secondary"'
+    assert double_marker in html
+    assert page_marker in html
+    assert html.index(double_marker) < html.index(page_marker)
+    assert 'data-i18n="preview.page_mode">單頁閱讀</span>' in html
+
+
+def test_reader_tools_full_segmented_group_adapts_column_count():
+    """閱讀器工具面板的滿版分段控制列應依子項數自適應等寬單列（支援 3 檔模式與 4 檔畫質）"""
+    css = (PROJECT_ROOT / "frontend" / "css" / "style.css").read_text(encoding="utf-8")
+    assert "grid-auto-flow: column;" in css
+    assert "grid-auto-columns: minmax(0, 1fr);" in css
+
+
+@pytest.mark.parametrize("valid_per_page", [10, 35, 77, 100])
+def test_put_settings_accepts_custom_per_page_in_range(isolated_settings_client, valid_per_page):
+    """PUT /api/settings 應接受 10 ~ 100 之間任意整數自訂每頁數量並持久化"""
+    mgr, client = isolated_settings_client
+    resp = client.put("/api/settings", json={"per_page": valid_per_page})
+    assert resp.status_code == 200
+    assert resp.json()["per_page"] == valid_per_page
+    mgr.load()
+    assert mgr.get("per_page") == valid_per_page
+
+
+@pytest.mark.parametrize("invalid_per_page", [9, 0, -5, 101, 200, "28", True, 28.5])
+def test_put_settings_rejects_out_of_range_or_invalid_per_page(isolated_settings_client, invalid_per_page):
+    """per_page 超出 10 ~ 100 或型別錯誤時應回傳 HTTP 400 且維持原設定"""
+    mgr, client = isolated_settings_client
+    resp = client.put("/api/settings", json={"per_page": invalid_per_page})
+    assert resp.status_code == 400
+    assert mgr.get("per_page") == 28

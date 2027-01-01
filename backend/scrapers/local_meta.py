@@ -249,7 +249,10 @@ def _read_archive_meta_file(archive_path: Path) -> Optional[tuple[str, bytes]]:
                 for target in _TARGET_NAMES:
                     info = by_base.get(target)
                     if info is not None and info.file_size <= _MAX_META_FILE_BYTES:
-                        return target, zf.read(info.filename)
+                        with zf.open(info, "r") as fp:
+                            data = fp.read(_MAX_META_FILE_BYTES + 1)
+                        if len(data) <= _MAX_META_FILE_BYTES:
+                            return target, data
         except (zipfile.BadZipFile, OSError, RuntimeError) as e:
             _safe_print(f"[scraper:local] zip read skipped ({archive_path.name}): {e}")
         return None
@@ -267,7 +270,10 @@ def _read_archive_meta_file(archive_path: Path) -> Optional[tuple[str, bytes]]:
                 for target in _TARGET_NAMES:
                     info = by_base_rar.get(target)
                     if info is not None and getattr(info, "file_size", 0) <= _MAX_META_FILE_BYTES:
-                        return target, rf.read(info.filename)
+                        with rf.open(info.filename, "r") as fp:
+                            data = fp.read(_MAX_META_FILE_BYTES + 1)
+                        if len(data) <= _MAX_META_FILE_BYTES:
+                            return target, data
         except Exception as e:
             _safe_print(f"[scraper:local] rar read skipped ({archive_path.name}): {e}")
     return None

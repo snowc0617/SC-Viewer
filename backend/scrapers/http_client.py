@@ -276,20 +276,44 @@ class _StrictHostRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _decompress_body(raw: bytes, content_encoding: str) -> bytes:
-    """依 Content-Encoding 解壓 gzip / deflate 回應主體。"""
+# 圖片代理允許的點陣圖 Content-Type 白名單（明文禁止 image/svg+xml 等可攜腳本格式）
+ALLOWED_IMAGE_CONTENT_TYPES = frozenset({
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+})
+
+
+def _decompress_with_limit(raw: bytes, wbits: int, max_bytes: int) -> bytes:
+    """以 zlib.decompressobj 受限解壓，防止高壓縮比 Gzip/Deflate Bomb 耗盡記憶體。"""
+    decompressor = zlib.decompressobj(wbits)
+    out = decompressor.decompress(raw, max_bytes + 1)
+    if len(out) > max_bytes or decompressor.unconsumed_tail:
+        raise ScraperNetworkError("回應解壓後超出大小上限")
+    tail = decompressor.flush(max_bytes + 1 - len(out))
+    if len(out) + len(tail) > max_bytes or decompressor.unconsumed_tail:
+        raise ScraperNetworkError("回應解壓後超出大小上限")
+    return out + tail
+
+
+def _decompress_body(
+    raw: bytes, content_encoding: str, max_bytes: int = 12 * 1024 * 1024
+) -> bytes:
+    """依 Content-Encoding 解壓 gzip / deflate 回應主體，並強制限制解壓後位元組上限。"""
     enc = (content_encoding or "").lower()
     if "gzip" in enc:
         try:
-            return gzip.decompress(raw)
-        except OSError:
+            return _decompress_with_limit(raw, 16 + zlib.MAX_WBITS, max_bytes)
+        except zlib.error:
             return raw
     if "deflate" in enc:
         try:
-            return zlib.decompress(raw)
+            return _decompress_with_limit(raw, zlib.MAX_WBITS, max_bytes)
         except zlib.error:
             try:
-                return zlib.decompress(raw, -zlib.MAX_WBITS)
+                return _decompress_with_limit(raw, -zlib.MAX_WBITS, max_bytes)
             except zlib.error:
                 return raw
     return raw
@@ -412,7 +436,9 @@ class ScraperHttpClient:
                 ctx.raise_if_aborted()
                 raw = b"".join(chunks)
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-                body = _decompress_body(raw, resp_headers.get("content-encoding", ""))
+                body = _decompress_body(
+                    raw, resp_headers.get("content-encoding", ""), max_bytes=max_bytes
+                )
                 return body, resp_headers
         except ScraperCancelledError:
             raise
@@ -504,7 +530,11 @@ class ScraperHttpClient:
             max_bytes=max_bytes,
             strict_image_hosts=True,
         )
-        content_type = resp_headers.get("content-type", "image/jpeg").split(";", 1)[0].strip()
-        if not content_type.startswith("image/"):
-            raise ScraperNetworkError("遠端回應並非有效圖片格式")
+        content_type = (
+            resp_headers.get("content-type", "image/jpeg").split(";", 1)[0].strip().lower()
+        )
+        if content_type == "image/jpg":
+            content_type = "image/jpeg"
+        if content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+            raise ScraperNetworkError("遠端回應並非允許的點陣圖圖片格式")
         return body, content_type

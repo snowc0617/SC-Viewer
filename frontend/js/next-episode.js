@@ -29,6 +29,7 @@
     let bannerText = null;
     let readerNextManga = null;
     let readerCheckedMangaId = null;
+    let readerQuerySeq = 0;
 
     /** 初始化：快取 DOM 參考並綁定點擊事件（詳情頁卡片 + 閱讀器橫幅） */
     function init(dependencies) {
@@ -93,6 +94,7 @@
         const isLastPage = total > 0 && current >= total - 1;
 
         if (!isLastPage) {
+            readerQuerySeq += 1;
             hideBanner();
             return;
         }
@@ -105,12 +107,14 @@
             }
             return;
         }
+        const seq = ++readerQuerySeq;
         readerCheckedMangaId = manga.id;
         readerNextManga = null;
         hideBanner();
 
         deps.apiCall(`/manga/${encodeURIComponent(manga.id)}/next-episode`)
             .then(function (data) {
+                if (seq !== readerQuerySeq || readerCheckedMangaId !== manga.id) return;
                 if (!data || !data.found || !data.next) return;
                 readerNextManga = data.next;
                 showReaderBanner(data.next);
@@ -151,17 +155,18 @@
     /** 關閉閱讀器時呼叫：隱藏橫幅並重置查詢狀態 */
     function hideReaderBanner() {
         // 閱讀器整個 root 已經在播退場動效，橫幅直接收合即可，不必再淡出一次
+        readerQuerySeq += 1;
         hideBanner(true);
         readerNextManga = null;
         readerCheckedMangaId = null;
     }
 
-    /** 點擊閱讀器橫幅「開啟」：關閉閱讀器並開啟候選 */
+    /** 點擊閱讀器橫幅「開啟」：關閉閱讀器並開啟候選（略過重開舊漫畫詳情頁） */
     function onReaderBannerClick() {
         if (!deps || !readerNextManga) return;
         const target = readerNextManga;
         hideReaderBanner();
-        deps.closeReader();
+        deps.closeReader({ skipReturnPreview: true });
         setTimeout(function () {
             deps.openMangaPreview(target);
         }, OPEN_DELAY_MS);

@@ -2886,6 +2886,35 @@ body.has-titlebar .header-inner {
     border-color: var(--accent);
 }
 
+.per-page-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.per-page-select {
+    min-width: 96px;
+}
+
+.settings-number-input {
+    width: 68px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 0.83rem;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.15s;
+}
+
+.settings-number-input:focus {
+    border-color: var(--accent);
+}
+
 /* 設定頁布林切換開關（相容原生 switch 屬性並提供跨瀏覽器膠囊樣式） */
 .settings-switch {
     appearance: none;
@@ -3726,10 +3755,12 @@ body.has-titlebar .header-inner {
     background: var(--accent-hover);
 }
 
-/* 雙頁閱讀模式、可摺疊工具面板與 3D 翻頁動畫 */
+/* 雙頁閱讀模式、可摺疊工具面板、3D 翻頁與單頁微景深呼吸切換動畫 */
 :root {
     --reader-flip-duration: 420ms;
     --reader-flip-ease: cubic-bezier(0.45, 0.05, 0.25, 1);
+    --reader-depth-duration: 280ms;
+    --reader-depth-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 可摺疊閱讀工具區（浮動展開，不擠壓漫畫畫面） */
@@ -3788,7 +3819,7 @@ body.has-titlebar .header-inner {
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    width: min(312px, calc(100vw - 24px));
+    width: min(324px, calc(100vw - 24px));
     display: grid;
     grid-template-rows: 0fr;
     opacity: 0;
@@ -3847,6 +3878,7 @@ label.reader-tools-label {
     cursor: pointer;
 }
 
+.reader-tools-single-group,
 .reader-tools-double-group {
     display: flex;
     flex-direction: column;
@@ -3895,9 +3927,17 @@ label.reader-tools-label {
 
 .reader-mode-group-full {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     width: 100%;
     height: 32px;
+}
+
+.reader-mode-group-full .reader-mode-seg {
+    min-width: 0;
+    padding: 0 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .reader-mode-seg {
@@ -4032,7 +4072,7 @@ label.reader-tools-label {
     display: none;
 }
 
-/* 3D 翻頁動畫疊層（翻頁期間動態顯示） */
+/* 3D 翻頁動畫疊層（翻頁期間先於 is-preparing 離屏解碼，再以 is-active + is-playing 開播） */
 .reader-flip-layer {
     position: absolute;
     inset: 0;
@@ -4041,8 +4081,14 @@ label.reader-tools-label {
     z-index: 4;
 }
 
+.reader-flip-layer.is-preparing {
+    display: block;
+    opacity: 0;
+}
+
 .reader-flip-layer.is-active {
     display: block;
+    opacity: 1;
 }
 
 .reader-flip-scene {
@@ -4086,6 +4132,7 @@ label.reader-tools-label {
     bottom: 0;
     width: 50%;
     z-index: 2;
+    transform: translateZ(1px) rotateY(0deg);
     transform-style: preserve-3d;
     will-change: transform;
 }
@@ -4171,29 +4218,29 @@ label.reader-tools-label {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-    .reader-flip-scene.flip-l2r .reader-flip-leaf {
+    .reader-flip-scene.is-playing.flip-l2r .reader-flip-leaf {
         animation: readerFlipL2R var(--reader-flip-duration) var(--reader-flip-ease) forwards;
     }
 
-    .reader-flip-scene.flip-r2l .reader-flip-leaf {
+    .reader-flip-scene.is-playing.flip-r2l .reader-flip-leaf {
         animation: readerFlipR2L var(--reader-flip-duration) var(--reader-flip-ease) forwards;
     }
 
-    .reader-flip-leaf-shade.shade-front {
+    .reader-flip-scene.is-playing .reader-flip-leaf-shade.shade-front {
         animation: readerFlipShadeFront var(--reader-flip-duration) linear forwards;
     }
 
-    .reader-flip-leaf-shade.shade-back {
+    .reader-flip-scene.is-playing .reader-flip-leaf-shade.shade-back {
         animation: readerFlipShadeBack var(--reader-flip-duration) linear forwards;
     }
 
-    .reader-flip-cast-shadow.cast-reveal-left,
-    .reader-flip-cast-shadow.cast-reveal-right {
+    .reader-flip-scene.is-playing .reader-flip-cast-shadow.cast-reveal-left,
+    .reader-flip-scene.is-playing .reader-flip-cast-shadow.cast-reveal-right {
         animation: readerFlipCastReveal var(--reader-flip-duration) var(--reader-flip-ease) forwards;
     }
 
-    .reader-flip-cast-shadow.cast-cover-left,
-    .reader-flip-cast-shadow.cast-cover-right {
+    .reader-flip-scene.is-playing .reader-flip-cast-shadow.cast-cover-left,
+    .reader-flip-scene.is-playing .reader-flip-cast-shadow.cast-cover-right {
         animation: readerFlipCastCover var(--reader-flip-duration) var(--reader-flip-ease) forwards;
     }
 }
@@ -4231,6 +4278,111 @@ label.reader-tools-label {
     0%   { opacity: 0; }
     38%  { opacity: 0.1; }
     100% { opacity: 0.65; }
+}
+
+/* 單頁微景深呼吸切換（Depth Crossfade）疊層動畫 */
+.reader-single-transition {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: none;
+    overflow: hidden;
+    z-index: 3;
+}
+
+.reader-single-transition.is-preparing {
+    display: block;
+    opacity: 0;
+}
+
+.reader-single-transition.is-active {
+    display: block;
+    opacity: 1;
+}
+
+.reader-depth-scene {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+
+.reader-depth-img {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    user-select: none;
+    -webkit-user-drag: none;
+    will-change: transform, opacity, filter;
+}
+
+/* 初始幀精確定位（與靜態圖無縫銜接，杜絕開播首幀閃爍） */
+.reader-depth-scene.depth-forward .reader-depth-img.is-leaving {
+    opacity: 1;
+    transform: scale(1) translateZ(0);
+    filter: blur(0px);
+    z-index: 1;
+}
+
+.reader-depth-scene.depth-forward .reader-depth-img.is-entering {
+    opacity: 0;
+    transform: scale(1.032) translateZ(0);
+    filter: blur(4px);
+    z-index: 2;
+}
+
+.reader-depth-scene.depth-backward .reader-depth-img.is-leaving {
+    opacity: 1;
+    transform: scale(1) translateZ(0);
+    filter: blur(0px);
+    z-index: 2;
+}
+
+.reader-depth-scene.depth-backward .reader-depth-img.is-entering {
+    opacity: 0;
+    transform: scale(0.962) translateZ(0);
+    filter: blur(4px);
+    z-index: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .reader-depth-scene.is-playing.depth-forward .reader-depth-img.is-leaving {
+        animation: readerDepthOutForward var(--reader-depth-duration) var(--reader-depth-ease) forwards;
+    }
+
+    .reader-depth-scene.is-playing.depth-forward .reader-depth-img.is-entering {
+        animation: readerDepthInForward var(--reader-depth-duration) var(--reader-depth-ease) forwards;
+    }
+
+    .reader-depth-scene.is-playing.depth-backward .reader-depth-img.is-leaving {
+        animation: readerDepthOutBackward var(--reader-depth-duration) var(--reader-depth-ease) forwards;
+    }
+
+    .reader-depth-scene.is-playing.depth-backward .reader-depth-img.is-entering {
+        animation: readerDepthInBackward var(--reader-depth-duration) var(--reader-depth-ease) forwards;
+    }
+}
+
+@keyframes readerDepthOutForward {
+    0%   { opacity: 1; transform: scale(1) translateZ(0); filter: blur(0px); }
+    100% { opacity: 0; transform: scale(0.962) translateZ(0); filter: blur(4px); }
+}
+
+@keyframes readerDepthInForward {
+    0%   { opacity: 0; transform: scale(1.032) translateZ(0); filter: blur(4px); }
+    100% { opacity: 1; transform: scale(1) translateZ(0); filter: blur(0px); }
+}
+
+@keyframes readerDepthOutBackward {
+    0%   { opacity: 1; transform: scale(1) translateZ(0); filter: blur(0px); }
+    100% { opacity: 0; transform: scale(1.032) translateZ(0); filter: blur(4px); }
+}
+
+@keyframes readerDepthInBackward {
+    0%   { opacity: 0; transform: scale(0.962) translateZ(0); filter: blur(4px); }
+    100% { opacity: 1; transform: scale(1) translateZ(0); filter: blur(0px); }
 }
 
 @media (max-width: 600px) {
@@ -4837,9 +4989,14 @@ body.theme-prism .btn-primary:hover {
     opacity: 0.78;
 }
 
-/* 登入驗證對話框（啟用 SCVIEWER_AUTH_PASS 時顯示） */
+/* 封面新增／更換標題保留換行符（以 textContent 取代 innerHTML 防止 XSS） */
+#cover-upload-title {
+    white-space: pre-line;
+}
+
+/* 登入驗證對話框（啟用 SCVIEWER_AUTH_PASS 時顯示，層級須高於右鍵選單 2500） */
 .auth-login-modal {
-    z-index: 2200;
+    z-index: 2600;
 }
 
 .auth-login-modal-content {

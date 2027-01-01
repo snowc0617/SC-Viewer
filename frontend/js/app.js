@@ -24,8 +24,11 @@ const DEFAULT_API_TIMEOUT_MS = 20000;
 /** 長時間作業 API 逾時（毫秒，供重掃、路徑掃描、清除大量快取等使用） */
 const LONG_API_TIMEOUT_MS = 60000;
 
-/** 每頁顯示漫畫數量預設值（作為備用） */
+/** 每頁顯示漫畫數量預設值與上下限 */
 const DEFAULT_PER_PAGE = 28;
+const PER_PAGE_MIN = 10;
+const PER_PAGE_MAX = 100;
+const PER_PAGE_PRESETS = [12, 20, 28, 40, 60, 100];
 
 /** 圖片延遲載入的根元素邊界（提前 200px 開始載入） */
 const OBSERVER_ROOT_MARGIN = "200px";
@@ -100,26 +103,6 @@ const state = {
     previewThumbPage: 0,         // 縮圖網格當前頁碼（0-based）
     PREVIEW_THUMBS_PER_PAGE: 21, // 每頁顯示縮圖數
 
-    /** 漫畫閱讀器狀態 */
-    readerManga: null,        // 目前正在閱讀的漫畫資料
-    readerSourceManga: null,  // 記錄閱讀器從何處開啟（返回預覽頁時使用）
-    readerPages: [],          // 頁面列表 [{index, filename, size_bytes}, ...]
-    readerPageIndex: 0,       // 目前顯示的頁面索引
-    readerSpreadIndex: 0,     // 雙頁模式目前顯示的跨頁索引（0-based）
-    readerMode: "page",       // 閱讀模式："page" = 單頁翻頁，"double" = 雙頁顯示，"scroll" = 長條式
-    readerDoubleFirstSingle: true, // 雙頁模式：首頁是否為半邊（true=單頁起手，false=雙頁起手）
-    readerDoubleDirection: "rtl",  // 雙頁模式閱讀方向："rtl"（右至左，日漫）| "ltr"（左至右）
-    readerPageTurnAnim: true,      // 雙頁模式是否啟用 3D 翻頁動畫
-    readerSpineShadow: true,       // 雙頁模式是否顯示中央書脊陰影（中央黑線）
-    readerZoom: 1.0,          // 目前縮放倍率（1.0 = 適合螢幕）
-    readerPanX: 0,            // 水平平移偏移（px）
-    readerPanY: 0,            // 垂直平移偏移（px）
-    readerDragging: false,    // 是否正在拖曳平移中
-    readerDragStartX: 0,      // 拖曳起始 X（螢幕座標）
-    readerDragStartY: 0,      // 拖曳起始 Y（螢幕座標）
-    readerPanStartX: 0,       // 拖曳開始時的平移 X
-    readerPanStartY: 0,       // 拖曳開始時的平移 Y
-
     /** 伺服器環境能力旗標（由 /api/status 同步，相容無頭／Docker 模式） */
     serverCapabilities: {
         headless: false,
@@ -137,12 +120,6 @@ const state = {
 let _restorePollTimer = null;
 let _restorePollInFlight = false;
 const RESTORE_POLL_INTERVAL_MS = 250;
-
-// 長條模式捲到底部的容差（px，v0.6.1 下一話推薦橫幅觸發用）
-const SCROLL_END_TOLERANCE_PX = 30;
-
-// 長條模式延遲載入 Observer（J3：重建前必須 disconnect，關閉閱讀器時一併釋放）
-let stripObserver = null;
 
 // 詳情頁與燈箱請求序號／控制器（防止快速切換或退場期間舊回應覆寫新狀態）
 let previewLoadSeq = 0;
@@ -187,6 +164,7 @@ const DOM = {
     btnBookmarkFilter: document.getElementById("btn-bookmark-filter"),
     bookmarkFilterIcon: document.getElementById("bookmark-filter-icon"),
     btnRescan: document.getElementById("btn-rescan"),
+    btnRescanFull: document.getElementById("btn-rescan-full"),
     btnLogs: document.getElementById("btn-logs"),
     btnChangeFolder: document.getElementById("btn-change-folder"),
     btnSettings: document.getElementById("btn-settings"),
@@ -250,35 +228,6 @@ const DOM = {
     // 應用程式日誌對話框（v0.7.11）
     logsModal: document.getElementById("logs-modal"),
 
-    // 漫畫閱讀器
-    reader: document.getElementById("reader"),
-    readerClose: document.getElementById("reader-close"),
-    readerTitle: document.getElementById("reader-title"),
-    readerPageInfo: document.getElementById("reader-page-info"),
-    readerImage: document.getElementById("reader-image"),
-    readerViewport: document.getElementById("reader-viewport"),
-    readerPrevBtn: document.getElementById("reader-prev-btn"),
-    readerNextBtn: document.getElementById("reader-next-btn"),
-    readerPrevZone: document.getElementById("reader-prev-zone"),
-    readerNextZone: document.getElementById("reader-next-zone"),
-    readerPageFirst: document.getElementById("reader-page-first"),
-    readerPagePrev: document.getElementById("reader-page-prev"),
-    readerPageNext: document.getElementById("reader-page-next"),
-    readerPageLast: document.getElementById("reader-page-last"),
-    readerPageCounter: document.getElementById("reader-page-counter"),
-    readerSpreadBadge: document.getElementById("reader-spread-badge"),
-    readerPageInput: document.getElementById("reader-page-input"),
-    readerPageTotal: document.getElementById("reader-page-total"),
-    readerZoomControls: document.getElementById("reader-zoom-controls"),
-    readerZoomOut: document.getElementById("reader-zoom-out"),
-    readerZoomReset: document.getElementById("reader-zoom-reset"),
-    readerZoomIn: document.getElementById("reader-zoom-in"),
-    readerSpread: document.getElementById("reader-spread"),
-    readerSpreadStage: document.getElementById("reader-spread-stage"),
-    readerStrip: document.getElementById("reader-strip"),
-    readerPageNav: document.getElementById("reader-page-nav"),
-    readerScrollIndicator: document.getElementById("reader-scroll-indicator"),
-
     // 漫畫詳情頁（合併原 Lightbox + Preview）
     preview: document.getElementById("manga-preview"),
     previewBackdrop: document.getElementById("preview-backdrop"),
@@ -316,10 +265,7 @@ const DOM = {
     settingsClose: document.getElementById("settings-close"),
     settingsDoneBtn: document.getElementById("settings-done-btn"),
     perPageSelect: document.getElementById("per-page-select"),
-    readerFirstPageSelect: document.getElementById("reader-first-page-select"),
-    readerDirectionSelect: document.getElementById("reader-direction-select"),
-    readerPageTurnAnimToggle: document.getElementById("reader-page-turn-anim-toggle"),
-    readerSpineShadowToggle: document.getElementById("reader-spine-shadow-toggle"),
+    perPageInput: document.getElementById("per-page-input"),
     btnClearCache: document.getElementById("btn-clear-cache"),
     cacheStatsText: document.getElementById("cache-stats-text"),
 
@@ -491,12 +437,21 @@ async function apiCall(endpoint, options = {}) {
 // 漫畫資料載入 (Data Loading)
 // ==================================================================
 
+let _loadMangaController = null;
+let _loadMangaSeq = 0;
+
 /**
  * 從後端載入漫畫清單（支援分頁、搜尋、排序、書籤過濾）
+ * 使用 AbortController + 序號中止過期請求，確保快速切換篩選／搜尋／翻頁時永遠呈現最新結果。
  * @param {number} [page] - 目標頁碼（不指定則使用當前 state.page）
  */
 async function loadManga(page) {
-    if (state.loading) return; // 防止重複請求
+    if (_loadMangaController) {
+        _loadMangaController.abort();
+    }
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    _loadMangaController = controller;
+    const seq = ++_loadMangaSeq;
     state.loading = true;
 
     var hadContent = state.mangaItems.length > 0 && DOM.mangaGrid.style.display !== "none";
@@ -541,9 +496,12 @@ async function loadManga(page) {
     }
 
     try {
-        const data = await apiCall(`/manga?${params.toString()}`);
+        const data = await apiCall(
+            `/manga?${params.toString()}`,
+            controller ? { signal: controller.signal } : {}
+        );
 
-        if (!data) return;
+        if (seq !== _loadMangaSeq || !data) return;
 
         // 背景恢復中 → 顯示提示並啟動輪詢（v1.5.4）
         if (data.status === "restoring") {
@@ -553,7 +511,6 @@ async function loadManga(page) {
             DOM.mangaGrid.style.display = "none";
             DOM.appFooter.style.display = "none";
             startRestorePolling();
-            state.loading = false;
             return;
         }
 
@@ -567,7 +524,6 @@ async function loadManga(page) {
         // 若當前頁碼超出範圍，重設到第一頁
         if (state.page > state.totalPages && state.totalPages > 0) {
             state.page = 1;
-            state.loading = false;
             await loadManga(1);
             return;
         }
@@ -591,10 +547,15 @@ async function loadManga(page) {
         }
 
     } catch (error) {
+        if (error && (error.isAborted || error.authRequired)) return;
+        if (seq !== _loadMangaSeq) return;
         console.error("[載入] 漫畫清單載入失敗：", error);
     } finally {
-        state.loading = false;
-        Loading.hideGrid();
+        if (seq === _loadMangaSeq) {
+            _loadMangaController = null;
+            state.loading = false;
+            Loading.hideGrid();
+        }
     }
 }
 
@@ -630,7 +591,11 @@ function startRestorePolling() {
                     await loadManga(1);
                     return;
                 }
-            } catch {
+            } catch (err) {
+                if (err && err.authRequired) {
+                    stopRestorePolling();
+                    return;
+                }
                 // 輪詢失敗不中斷，下個間隔重試
             } finally {
                 _restorePollInFlight = false;
@@ -681,7 +646,7 @@ function hasActiveFilters() {
  * 渲染漫畫封面網格
  * 使用 DocumentFragment 批次插入 DOM，避免多次回流 (reflow)
  */
-function renderGrid() {
+function renderGrid(options = {}) {
     const grid = DOM.mangaGrid;
     const fragment = document.createDocumentFragment();
 
@@ -725,7 +690,7 @@ function renderGrid() {
                             ? _tt("grid.no_filter_match", null, "沒有符合目前篩選條件的漫畫，請調整或清除篩選條件")
                             : _tt("grid.select_folder_hint", null, "請選擇包含漫畫子資料夾的目錄");
         DOM.btnSelectFolderEmpty.style.display =
-            filtering ? "none" : "inline-flex";
+            (!filtering && state.serverCapabilities.canChangeFolder) ? "inline-flex" : "none";
         if (DOM.btnExitShelfEmpty) {
             DOM.btnExitShelfEmpty.style.display = onlyShelfFilter ? "inline-flex" : "none";
         }
@@ -757,8 +722,11 @@ function renderGrid() {
         grid.appendChild(DOM.gridLoadingOverlay);
     }
 
-    // 捲動到頂部
-    document.getElementById("app-main").scrollTop = 0;
+    // 捲動到頂部（僅換頁／篩選時重設，原地書籤切換保留捲動位置）
+    if (!options || !options.preserveScroll) {
+        const appMain = document.getElementById("app-main");
+        if (appMain) appMain.scrollTop = 0;
+    }
 }
 
 /**
@@ -1212,8 +1180,12 @@ async function toggleBookmark(mangaId) {
                 result.bookmarked ? _tt("toast.bookmark_added_full", null, "⭐ 已加入書籤") : _tt("toast.bookmark_removed_full", null, "已取消書籤"),
                 "success"
             );
-            // 重新渲染當前頁面以更新卡片書籤圖示
-            renderGrid();
+            // 「僅顯示書籤」模式下取消書籤時重新載入以即時移出；其餘原地重繪並保留捲動位置
+            if (state.bookmarkFilter && !result.bookmarked) {
+                await loadManga(state.page);
+            } else {
+                renderGrid({ preserveScroll: true });
+            }
         }
         return result ? result.bookmarked : false;
     } catch {
@@ -1467,7 +1439,7 @@ function renderPreviewThumbnails() {
             const manga = state.previewManga;
             closeMangaPreview();
             setTimeout(() => {
-                openReader(manga, { mode: "page", pageIndex: i });
+                if (window.Reader) Reader.open(manga, { mode: "page", pageIndex: i });
             }, MODAL_SWITCH_DELAY_MS);
         });
 
@@ -1552,14 +1524,11 @@ function openSettingsModal() {
     DOM.settingsModal.style.display = "flex";
     openOverlay(DOM.settingsModal);
 
-    // 同步每頁數量下拉選單（直接取 DOM 元素，避免任何參考問題）
-    const perPageEl = document.getElementById("per-page-select");
-    if (perPageEl) {
-        perPageEl.value = String(state.perPage);
-    }
+    // 同步每頁數量選單與自訂輸入框
+    syncPerPageUI(state.perPage);
 
     // 同步閱讀器雙頁與翻頁動畫偏好設定控制項
-    syncReaderSettingsUI();
+    if (window.Reader) Reader.syncSettingsUI();
 
     // 載入快取統計
     loadCacheStats();
@@ -1585,29 +1554,67 @@ function closeSettingsModal() {
     });
 }
 
+/** 將每頁顯示數量夾取至合法範圍 [PER_PAGE_MIN, PER_PAGE_MAX] */
+function clampPerPage(value) {
+    const parsed = parseInt(value, 10);
+    if (Number.isNaN(parsed)) return null;
+    return Math.max(PER_PAGE_MIN, Math.min(PER_PAGE_MAX, parsed));
+}
+
+/** 同步設定對話框中的「每頁顯示數量」下拉選單與自訂數字輸入框（J7） */
+function syncPerPageUI(value) {
+    const val = clampPerPage(value) ?? DEFAULT_PER_PAGE;
+    if (DOM.perPageInput) {
+        DOM.perPageInput.value = String(val);
+    }
+    if (DOM.perPageSelect) {
+        DOM.perPageSelect.value = PER_PAGE_PRESETS.includes(val) ? String(val) : "custom";
+    }
+}
+
 /**
- * 更新每頁顯示漫畫數量
- * 立即生效並重新載入目前頁面
+ * 套用每頁顯示漫畫數量（夾取 10~100，同步 UI、持久化並重新載入漫畫清單）
+ * @param {number|string} rawValue
  */
-function updatePerPage() {
-    const perPageEl = document.getElementById("per-page-select");
-    if (!perPageEl) return;
+function applyPerPage(rawValue) {
+    const clamped = clampPerPage(rawValue);
+    if (clamped === null) {
+        syncPerPageUI(state.perPage);
+        return;
+    }
 
-    const newPerPage = parseInt(perPageEl.value, 10);
-    if (isNaN(newPerPage) || newPerPage === state.perPage) return;
+    syncPerPageUI(clamped);
+    if (clamped === state.perPage) return;
 
-    state.perPage = newPerPage;
+    state.perPage = clamped;
     state.page = 1;
-    state.loading = false;
 
     // 持久化到後端
     apiCall("/settings", {
         method: "PUT",
-        body: JSON.stringify({ per_page: newPerPage }),
+        body: JSON.stringify({ per_page: clamped }),
     }).catch(() => {});
 
     // 重新載入漫畫清單
     loadManga();
+}
+
+/**
+ * 下拉選單變更每頁顯示漫畫數量
+ * 選擇「自訂」時自動聚焦右側數字輸入框；選擇預設值時立即生效
+ */
+function updatePerPage() {
+    if (!DOM.perPageSelect) return;
+
+    if (DOM.perPageSelect.value === "custom") {
+        if (DOM.perPageInput) {
+            DOM.perPageInput.focus();
+            DOM.perPageInput.select();
+        }
+        return;
+    }
+
+    applyPerPage(DOM.perPageSelect.value);
 }
 
 /**
@@ -1658,10 +1665,14 @@ async function handleCacheClearConfirm() {
             closeCacheClearModal();
             showToast(result.message, "success");
             await loadCacheStats();
+        } else {
+            DOM.cacheClearStatus.textContent = _tt("toast.cache_clear_failed", null, "❌ 清除快取失敗");
+            DOM.cacheClearStatus.className = "cover-upload-status error";
         }
     } catch {
         DOM.cacheClearStatus.textContent = _tt("toast.cache_clear_failed", null, "❌ 清除快取失敗");
         DOM.cacheClearStatus.className = "cover-upload-status error";
+    } finally {
         DOM.cacheClearConfirmBtn.disabled = false;
     }
 }
@@ -1680,10 +1691,8 @@ async function handleAppResetComplete(result) {
     // 1. 重設偏好設定與主題（不重複打 PUT /settings）
     applyTheme(defaults.theme || "dark", false);
 
-    state.perPage = defaults.per_page || DEFAULT_PER_PAGE;
-    if (DOM.perPageSelect) {
-        DOM.perPageSelect.value = String(state.perPage);
-    }
+    state.perPage = clampPerPage(defaults.per_page) ?? DEFAULT_PER_PAGE;
+    syncPerPageUI(state.perPage);
 
     state.sort = defaults.sort || "name";
     state.randomSeed = null;
@@ -1702,17 +1711,9 @@ async function handleAppResetComplete(result) {
         ? defaults.scraper_sources
         : ["local", "dlsite", "bangumi", "ehentai"];
 
-    state.readerDoubleFirstSingle = typeof defaults.reader_double_first_single === "boolean"
-        ? defaults.reader_double_first_single
-        : true;
-    state.readerDoubleDirection = defaults.reader_double_direction === "ltr" ? "ltr" : "rtl";
-    state.readerPageTurnAnim = typeof defaults.reader_page_turn_anim === "boolean"
-        ? defaults.reader_page_turn_anim
-        : true;
-    state.readerSpineShadow = typeof defaults.reader_spine_shadow === "boolean"
-        ? defaults.reader_spine_shadow
-        : true;
-    syncReaderSettingsUI();
+    if (window.Reader) {
+        Reader.resetSettings(defaults);
+    }
 
     if (defaults.lang) {
         state.lang = defaults.lang;
@@ -1801,10 +1802,10 @@ function openCoverUploadModal(manga) {
     // 判斷是「新增封面」還是「更換封面」
     const isReplace = manga.has_cover;
 
-    // 重設對話框狀態
-    DOM.coverUploadTitle.innerHTML = isReplace
-        ? _tt("modal.cover_change_title", {name: manga.name}, "更換封面：<br>「" + manga.name + "」")
-        : _tt("modal.cover_add_title", {name: manga.name}, "新增封面：<br>「" + manga.name + "」");
+    // 重設對話框狀態（全程使用 textContent + CSS white-space: pre-line，防範檔名 XSS）
+    DOM.coverUploadTitle.textContent = isReplace
+        ? _tt("modal.cover_change_title", {name: manga.name}, "更換封面：\n「" + manga.name + "」")
+        : _tt("modal.cover_add_title", {name: manga.name}, "新增封面：\n「" + manga.name + "」");
     const descEl = DOM.coverUploadModal.querySelector(".modal-description");
     if (descEl) {
         descEl.textContent = _tt(
@@ -1820,7 +1821,7 @@ function openCoverUploadModal(manga) {
 
     DOM.coverFileInput.value = "";
     DOM.coverPreviewArea.style.display = "none";
-    DOM.coverPreviewImage.src = "";
+    DOM.coverPreviewImage.removeAttribute("src");
     DOM.coverUploadSelectBtn.style.display = "";
     DOM.coverUploadConfirmBtn.style.display = "";
     DOM.coverUploadConfirmBtn.disabled = true;
@@ -2147,10 +2148,14 @@ async function handleDeleteConfirm() {
             await loadManga(1);
             if (window.Tags) window.Tags.refreshAfterFolderScan();
             if (window.Bookshelf) Bookshelf.refresh({ silent: true });
+        } else {
+            DOM.deleteStatus.textContent = _tt("toast.delete_failed", {msg: "未知錯誤"}, "❌ 刪除失敗：未知錯誤");
+            DOM.deleteStatus.className = "cover-upload-status error";
         }
     } catch (err) {
         DOM.deleteStatus.textContent = _tt("toast.delete_failed", {msg: (err.message || "未知錯誤")}, "❌ 刪除失敗：" + (err.message || "未知錯誤"));
         DOM.deleteStatus.className = "cover-upload-status error";
+    } finally {
         DOM.deleteConfirmBtn.disabled = false;
     }
 }
@@ -2193,1189 +2198,21 @@ async function openMangaFolder(mangaId) {
 }
 
 // ==================================================================
-// 漫畫閱讀器 (Manga Reader) — 內建逐頁瀏覽
+// 漫畫閱讀器 (Manga Reader) — 已拆分至獨立模組
+// （reader.js / reader-prefs.js / reader-pages.js / reader-scroll.js /
+//   reader-interaction.js / reader-controls.js，透過 window.Reader 協調）
 // ==================================================================
-
-/**
- * 開啟漫畫閱讀器
- * 從後端取得頁面列表後，以全螢幕模式逐頁瀏覽漫畫圖片
- * @param {object} manga - 漫畫中繼資料
- */
-/** 同步閱讀器摺疊工具面板內的所有控制項與頂欄狀態摘要 */
-function syncReaderToolbar() {
-    if (!window.ReaderToolbar) return;
-    ReaderToolbar.sync({
-        mode: state.readerMode,
-        zoom: state.readerZoom,
-        firstPageSingle: state.readerDoubleFirstSingle,
-        direction: state.readerDoubleDirection,
-        pageTurnAnim: state.readerPageTurnAnim,
-        spineShadow: state.readerSpineShadow,
-    });
-}
-
-/**
- * 同步閱讀器相關設定於「設定對話框」、「雙頁舞台」與「摺疊工具面板」（集中更新，符合 J7）
- */
-function syncReaderSettingsUI() {
-    if (DOM.readerFirstPageSelect) {
-        DOM.readerFirstPageSelect.value = state.readerDoubleFirstSingle ? "single" : "double";
-    }
-    if (DOM.readerDirectionSelect) {
-        DOM.readerDirectionSelect.value = state.readerDoubleDirection;
-    }
-    if (DOM.readerPageTurnAnimToggle) {
-        DOM.readerPageTurnAnimToggle.checked = Boolean(state.readerPageTurnAnim);
-    }
-    if (DOM.readerSpineShadowToggle) {
-        DOM.readerSpineShadowToggle.checked = Boolean(state.readerSpineShadow);
-    }
-    if (DOM.readerSpread) {
-        DOM.readerSpread.classList.toggle("no-spine-shadow", !state.readerSpineShadow);
-    }
-    syncReaderToolbar();
-}
-
-/**
- * 設定雙頁模式是否顯示中央書脊黑線（陰影）
- * @param {boolean} enabled
- * @param {object} [options]
- */
-function setReaderSpineShadow(enabled, options = {}) {
-    const { persist = true } = options;
-    const nextVal = Boolean(enabled);
-    const changed = nextVal !== state.readerSpineShadow;
-    state.readerSpineShadow = nextVal;
-    syncReaderSettingsUI();
-
-    if (persist && changed) {
-        apiCall("/settings", {
-            method: "PUT",
-            body: JSON.stringify({ reader_spine_shadow: nextVal }),
-        }).catch(() => {});
-    }
-}
-
-/**
- * 設定雙頁模式第一頁是否為半邊（單頁起手）
- * @param {boolean} isSingle
- * @param {object} [options]
- */
-function setReaderFirstPageSingle(isSingle, options = {}) {
-    const { persist = true, silent = false } = options;
-    const nextVal = Boolean(isSingle);
-    const changed = nextVal !== state.readerDoubleFirstSingle;
-    state.readerDoubleFirstSingle = nextVal;
-    syncReaderSettingsUI();
-
-    if (persist && changed) {
-        apiCall("/settings", {
-            method: "PUT",
-            body: JSON.stringify({ reader_double_first_single: nextVal }),
-        }).catch(() => {});
-    }
-
-    if (changed && DOM.reader && DOM.reader.style.display !== "none" && state.readerMode === "double" && window.ReaderDouble) {
-        const nextSpreadIdx = ReaderDouble.findSpreadIndexForPage(
-            state.readerPageIndex,
-            state.readerPages.length,
-            state.readerDoubleFirstSingle
-        );
-        loadReaderSpread(nextSpreadIdx, { animate: false });
-    }
-
-    if (changed && !silent) {
-        showToast(
-            nextVal
-                ? _tt("toast.first_page_single", null, "首頁已切換為半邊（單頁起手）")
-                : _tt("toast.first_page_double", null, "首頁已切換為雙邊（雙頁起手）"),
-            "info"
-        );
-    }
-}
-
-/**
- * 設定雙頁模式閱讀方向（"rtl" | "ltr"）
- * @param {string} direction
- * @param {object} [options]
- */
-function setReaderDoubleDirection(direction, options = {}) {
-    const { persist = true, silent = false } = options;
-    const nextDir = direction === "ltr" ? "ltr" : "rtl";
-    const changed = nextDir !== state.readerDoubleDirection;
-    state.readerDoubleDirection = nextDir;
-    syncReaderSettingsUI();
-
-    if (persist && changed) {
-        apiCall("/settings", {
-            method: "PUT",
-            body: JSON.stringify({ reader_double_direction: nextDir }),
-        }).catch(() => {});
-    }
-
-    if (changed && DOM.reader && DOM.reader.style.display !== "none" && state.readerMode === "double") {
-        loadReaderSpread(state.readerSpreadIndex, { animate: false });
-    }
-
-    if (changed && !silent) {
-        showToast(
-            nextDir === "ltr"
-                ? _tt("toast.dir_ltr", null, "雙頁方向已切換為左至右")
-                : _tt("toast.dir_rtl", null, "雙頁方向已切換為右至左（日漫）"),
-            "info"
-        );
-    }
-}
-
-/**
- * 設定雙頁模式 3D 翻頁動畫開關
- * @param {boolean} enabled
- * @param {object} [options]
- */
-function setReaderPageTurnAnim(enabled, options = {}) {
-    const { persist = true } = options;
-    const nextVal = Boolean(enabled);
-    const changed = nextVal !== state.readerPageTurnAnim;
-    state.readerPageTurnAnim = nextVal;
-    syncReaderSettingsUI();
-
-    if (!nextVal && window.ReaderDouble) {
-        ReaderDouble.cancelFlip();
-    }
-
-    if (persist && changed) {
-        apiCall("/settings", {
-            method: "PUT",
-            body: JSON.stringify({ reader_page_turn_anim: nextVal }),
-        }).catch(() => {});
-    }
-}
-
-/**
- * 開啟漫畫閱讀器
- * @param {object} manga - 漫畫資料
- * @param {object} [options] - 可選參數
- * @param {string} [options.mode="page"] - 閱讀模式："page" = 單頁，"double" = 雙頁，"scroll" = 長條式
- * @param {number} [options.pageIndex=0] - 起始頁碼索引（0-based）
- */
-async function openReader(manga, options = {}) {
-    const { mode = "page", pageIndex = 0 } = options;
-
-    // 記錄來源，關閉閱讀器時可返回預覽頁
-    state.readerSourceManga = manga;
-
-    try {
-        const pagesData = await apiCall(`/manga/${encodeURIComponent(manga.id)}/pages`);
-        if (!pagesData || pagesData.total_pages === 0) {
-            showToast(_tt("toast.no_images", null, "❌ 此漫畫資料夾內沒有圖片"), "error");
-            return;
-        }
-
-        // 儲存閱讀器狀態（切換漫畫前先清空上一本的預載快取與暫存計時器）
-        if (window.ReaderPreloader) ReaderPreloader.clearAll();
-        if (window.ReaderDouble) ReaderDouble.reset();
-        if (window.ReaderToolbar) ReaderToolbar.close();
-        DOM.readerImage.removeAttribute("src");
-        DOM.readerImage.style.visibility = "hidden";
-        state.readerManga = manga;
-        state.readerPages = pagesData.pages;
-        state.readerMode = (mode === "scroll" || mode === "double") ? mode : "page";
-        state.readerPageIndex = Math.max(0, Math.min(pageIndex, pagesData.total_pages - 1));
-        state.readerSpreadIndex = window.ReaderDouble
-            ? ReaderDouble.findSpreadIndexForPage(state.readerPageIndex, pagesData.total_pages, state.readerDoubleFirstSingle)
-            : 0;
-
-        // 更新標題
-        DOM.readerTitle.textContent = manga.name;
-
-        // 顯示閱讀器
-        DOM.reader.style.display = "flex";
-        openOverlay(DOM.reader);
-
-        // 根據目前模式初始化
-        applyReaderMode();
-
-    } catch {
-        showToast(_tt("toast.cannot_load_pages", null, "❌ 無法載入漫畫頁面"), "error");
-    }
-}
-
-/**
- * 關閉漫畫閱讀器
- * 退場期間保留目前頁面畫面（不清 src），淡出結束後才做重清理；
- * 若閱讀器是從預覽頁開啟，清理完成後自動返回預覽頁。
- */
-function closeReader() {
-    const sourceManga = state.readerSourceManga;
-
-    // 下一話推薦橫幅清理（v0.6.1）— 先停自動更新與查詢狀態
-    if (window.NextEpisode) {
-        NextEpisode.hideReaderBanner();
-    }
-    if (window.ReaderPreloader) {
-        ReaderPreloader.cancelPageLoad();
-    }
-    if (window.ReaderDouble) {
-        ReaderDouble.cancelFlip();
-    }
-    if (window.ReaderToolbar) {
-        ReaderToolbar.close();
-    }
-    Loading.hideReader(true);
-
-    closeOverlay(DOM.reader, () => {
-        DOM.reader.style.display = "none";
-        // 長條模式清理（Observer 與佔位計時器必須一併釋放，符合 J3）
-        if (stripObserver) {
-            stripObserver.disconnect();
-            stripObserver = null;
-        }
-        if (window.ReaderPreloader) {
-            ReaderPreloader.clearAll();
-        }
-        if (window.ReaderDouble) {
-            ReaderDouble.reset();
-        }
-        if (window.ReaderZoom) {
-            ReaderZoom.resetScrollStyles(DOM.readerStrip);
-        }
-        DOM.readerStrip.innerHTML = "";
-        DOM.readerStrip.style.display = "none";
-        if (DOM.readerSpread) DOM.readerSpread.style.display = "none";
-        if (DOM.readerSpreadBadge) DOM.readerSpreadBadge.style.display = "none";
-        if (DOM.readerPageInput) DOM.readerPageInput.style.display = "";
-        DOM.readerViewport.classList.remove("scroll-mode");
-        // 翻頁模式清理：移除 src 屬性而非設空字串，避免觸發瀏覽器破圖請求
-        DOM.readerImage.onload = null;
-        DOM.readerImage.onerror = null;
-        DOM.readerImage.removeAttribute("src");
-        DOM.readerImage.style.visibility = "";
-        Loading.hideReader(true);
-        DOM.readerImage.style.display = "";
-        DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
-        if (DOM.readerPrevZone) DOM.readerPrevZone.style.pointerEvents = "";
-        if (DOM.readerNextZone) DOM.readerNextZone.style.pointerEvents = "";
-        // 狀態重設
-        state.readerManga = null;
-        state.readerSourceManga = null;
-        state.readerPages = [];
-        state.readerPageIndex = 0;
-        state.readerSpreadIndex = 0;
-        state.readerZoom = 1.0;
-        state.readerPanX = 0;
-        state.readerPanY = 0;
-        state.readerDragging = false;
-        syncReaderZoomUI();
-        DOM.readerScrollIndicator.style.display = "none";
-
-        if (sourceManga) {
-            // 從預覽頁進入的閱讀器：淡出結束後返回預覽頁（不再需要額外延遲）
-            openMangaPreview(sourceManga);
-        }
-    }, window.Motion ? Motion.EXIT_READER_MS : 0);
-}
-
-/**
- * 載入閱讀器的指定頁面（單頁翻頁模式）
- * @param {number} index - 頁面索引（從 0 開始）
- */
-function loadReaderPage(index) {
-    if (!state.readerManga || state.readerPages.length === 0) return;
-
-    const total = state.readerPages.length;
-    if (index < 0 || index >= total) return;
-
-    state.readerPageIndex = index;
-    const page = state.readerPages[index];
-    const encodedId = encodeURIComponent(state.readerManga.id);
-    const buildPageUrl = (idx) => `${API_BASE}/manga/${encodedId}/page/${idx}`;
-    const url = buildPageUrl(index);
-    const altText = _tt("reader.page_alt", {page: index+1, file: page.filename}, "第 " + (index+1) + " 頁 - " + page.filename);
-
-    // 重設縮放與平移狀態（DOM transform 延至新圖就緒時一起套用，避免舊圖先跳回 100%）
-    state.readerZoom = 1.0;
-    state.readerPanX = 0;
-    state.readerPanY = 0;
-
-    // 立即更新頁碼／檔名／按鈕 UI，操作回饋零延遲
-    updateReaderUI();
-
-    // 延遲顯示載入覆蓋層（由 loading.js 門檻控管，快速載入／預載命中零閃爍）
-    Loading.showReader();
-
-    if (window.ReaderPreloader) {
-        ReaderPreloader.loadPage(url, {
-            onReady: function (loadedUrl) {
-                Loading.hideReader();
-                DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
-                applyReaderTransform();
-                DOM.readerImage.alt = altText;
-                DOM.readerImage.src = loadedUrl;
-                DOM.readerImage.style.visibility = "";
-                ReaderPreloader.preloadAround(buildPageUrl, index, total);
-            },
-            onError: function () {
-                Loading.hideReader();
-                showToast(_tt("toast.image_load_failed", null, "❌ 圖片載入失敗"), "error");
-            },
-        });
-        return;
-    }
-
-    // 降級路徑（ReaderPreloader 未載入時）
-    DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
-    applyReaderTransform();
-    DOM.readerImage.onload = function () {
-        Loading.hideReader();
-        DOM.readerImage.style.visibility = "";
-    };
-    DOM.readerImage.onerror = function () {
-        Loading.hideReader();
-        showToast(_tt("toast.image_load_failed", null, "❌ 圖片載入失敗"), "error");
-    };
-    DOM.readerImage.alt = altText;
-    DOM.readerImage.src = url;
-}
-
-/**
- * 載入閱讀器的指定雙頁跨頁（委派至 ReaderDouble，支援 3D 翻頁動畫與預載）
- * @param {number} spreadIndex - 跨頁索引（0-based）
- * @param {object} [options]
- * @param {boolean} [options.animate=false]
- * @param {number} [options.navDelta=0]
- */
-function loadReaderSpread(spreadIndex, options = {}) {
-    if (!state.readerManga || state.readerPages.length === 0 || !window.ReaderDouble) return;
-
-    const { animate = false, navDelta = 0 } = options;
-    const total = state.readerPages.length;
-    const spreads = ReaderDouble.buildSpreads(total, state.readerDoubleFirstSingle);
-    if (spreads.length === 0) return;
-
-    const safeIdx = Math.max(0, Math.min(spreadIndex, spreads.length - 1));
-    const spread = spreads[safeIdx];
-    state.readerSpreadIndex = safeIdx;
-    state.readerPageIndex = spread.pages[0];
-
-    // 重設縮放與平移狀態
-    state.readerZoom = 1.0;
-    state.readerPanX = 0;
-    state.readerPanY = 0;
-    applyReaderTransform();
-
-    // 立即更新頁碼／檔名／按鈕 UI
-    updateReaderUI();
-
-    const encodedId = encodeURIComponent(state.readerManga.id);
-    const buildPageUrl = (idx) => `${API_BASE}/manga/${encodedId}/page/${idx}`;
-
-    ReaderDouble.renderSpread({
-        pages: state.readerPages,
-        spreadIndex: safeIdx,
-        firstPageSingle: state.readerDoubleFirstSingle,
-        direction: state.readerDoubleDirection,
-        animate: animate,
-        navDelta: navDelta,
-        animEnabled: state.readerPageTurnAnim,
-        buildPageUrl: buildPageUrl,
-        buildAlt: (idx, pg) => _tt(
-            "reader.page_alt",
-            { page: idx + 1, file: pg ? pg.filename : "" },
-            "第 " + (idx + 1) + " 頁 - " + (pg ? pg.filename : "")
-        ),
-        onBeforeLoad: () => {
-            Loading.showReader();
-        },
-        onLoaded: (info) => {
-            Loading.hideReader();
-            if (info && info.failedUrls && info.failedUrls.length > 0) {
-                showToast(_tt("toast.image_load_failed", null, "❌ 圖片載入失敗"), "error");
-            }
-        },
-        onError: () => {
-            Loading.hideReader();
-            showToast(_tt("toast.image_load_failed", null, "❌ 圖片載入失敗"), "error");
-        },
-    });
-}
-
-/**
- * 更新閱讀器的 UI 控制項（頁碼、按鈕狀態、檔名，支援單頁與雙頁模式）
- */
-function updateReaderUI() {
-    const total = state.readerPages.length;
-    if (total === 0) return;
-
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        const spreads = ReaderDouble.buildSpreads(total, state.readerDoubleFirstSingle);
-        const safeSpreadIdx = Math.max(0, Math.min(state.readerSpreadIndex, spreads.length - 1));
-        const spread = spreads[safeSpreadIdx];
-        const firstIdx = spread.pages[0];
-        const lastIdx = spread.pages[spread.pages.length - 1];
-        const sep = _tt("label.separator", null, " ｜ ");
-
-        // 統一膠囊頁碼顯示（雙頁顯示「2–3 / 總頁數」，單頁半邊顯示「1 / 總頁數」，點擊後切換輸入框）
-        DOM.readerPageInput.value = firstIdx + 1;
-        DOM.readerPageTotal.textContent = total;
-        if (DOM.readerSpreadBadge) {
-            DOM.readerSpreadBadge.textContent = spread.pages.length >= 2
-                ? (firstIdx + 1) + "–" + (lastIdx + 1)
-                : String(firstIdx + 1);
-            if (document.activeElement !== DOM.readerPageInput) {
-                DOM.readerSpreadBadge.style.display = "";
-                DOM.readerPageInput.style.display = "none";
-            }
-        }
-
-        // 頂欄檔名資訊
-        const firstPage = state.readerPages[firstIdx];
-        const secondPage = spread.pages.length >= 2 ? state.readerPages[lastIdx] : null;
-        if (firstPage && secondPage) {
-            DOM.readerPageInfo.textContent = firstPage.filename + sep + secondPage.filename;
-        } else if (firstPage) {
-            DOM.readerPageInfo.textContent = firstPage.filename;
-        }
-
-        const atFirst = safeSpreadIdx <= 0;
-        const atLast = safeSpreadIdx >= spreads.length - 1;
-        const isRtl = state.readerDoubleDirection !== "ltr";
-
-        // 底部邏輯翻頁按鈕（上一組／下一組）
-        DOM.readerPageFirst.disabled = atFirst;
-        DOM.readerPagePrev.disabled = atFirst;
-        DOM.readerPageNext.disabled = atLast;
-        DOM.readerPageLast.disabled = atLast;
-
-        // 視口左右懸浮鈕與點擊區提示（依 RTL / LTR 動態對應）
-        const leftDisabled = isRtl ? atLast : atFirst;
-        const rightDisabled = isRtl ? atFirst : atLast;
-        DOM.readerPrevBtn.style.display = leftDisabled ? "none" : "";
-        DOM.readerNextBtn.style.display = rightDisabled ? "none" : "";
-        const leftTitle = isRtl
-            ? _tt("reader.nav_next_left", null, "下一頁 (←)")
-            : _tt("reader.nav_prev_left", null, "上一頁 (←)");
-        const rightTitle = isRtl
-            ? _tt("reader.nav_prev_right", null, "上一頁 (→)")
-            : _tt("reader.nav_next_right", null, "下一頁 (→)");
-        DOM.readerPrevBtn.title = leftTitle;
-        DOM.readerPrevZone.title = leftTitle;
-        DOM.readerNextBtn.title = rightTitle;
-        DOM.readerNextZone.title = rightTitle;
-
-        syncReaderZoomUI();
-
-        if (window.NextEpisode) {
-            NextEpisode.onReaderPageChange(state.readerManga, lastIdx, total);
-        }
-        return;
-    }
-
-    // --- 單頁翻頁模式 ---
-    const current = state.readerPageIndex;
-    const page = state.readerPages[current];
-
-    DOM.readerPageInput.value = current + 1;
-    DOM.readerPageTotal.textContent = total;
-    if (DOM.readerSpreadBadge) {
-        DOM.readerSpreadBadge.style.display = "none";
-    }
-    DOM.readerPageInput.style.display = "";
-
-    if (page) {
-        DOM.readerPageInfo.textContent = page.filename;
-    }
-
-    DOM.readerPageFirst.disabled = current <= 0;
-    DOM.readerPagePrev.disabled = current <= 0;
-    DOM.readerPageNext.disabled = current >= total - 1;
-    DOM.readerPageLast.disabled = current >= total - 1;
-
-    DOM.readerPrevBtn.style.display = current <= 0 ? "none" : "";
-    DOM.readerNextBtn.style.display = current >= total - 1 ? "none" : "";
-    const prevTitle = _tt("reader.nav_prev_left", null, "上一頁 (←)");
-    const nextTitle = _tt("reader.nav_next_right", null, "下一頁 (→)");
-    DOM.readerPrevBtn.title = prevTitle;
-    DOM.readerPrevZone.title = prevTitle;
-    DOM.readerNextBtn.title = nextTitle;
-    DOM.readerNextZone.title = nextTitle;
-
-    syncReaderZoomUI();
-
-    if (window.NextEpisode) {
-        NextEpisode.onReaderPageChange(state.readerManga, current, total);
-    }
-}
-
-/**
- * 閱讀器翻頁（邏輯方向：-1 上一頁／上一組，+1 下一頁／下一組）
- * @param {number} direction - -1 或 +1
- */
-function readerNavigate(direction) {
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        const spreads = ReaderDouble.buildSpreads(state.readerPages.length, state.readerDoubleFirstSingle);
-        const newSpread = state.readerSpreadIndex + direction;
-        if (newSpread >= 0 && newSpread < spreads.length) {
-            loadReaderSpread(newSpread, { animate: true, navDelta: direction });
-        }
-        return;
-    }
-    const newIndex = state.readerPageIndex + direction;
-    if (newIndex >= 0 && newIndex < state.readerPages.length) {
-        loadReaderPage(newIndex);
-    }
-}
-
-/**
- * 依畫面左／右操作觸發翻頁（雙頁模式下尊重 RTL／LTR 方向）
- * @param {"left"|"right"} side
- */
-function readerNavigateBySide(side) {
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        const delta = ReaderDouble.getDirectionalStep(side, state.readerDoubleDirection);
-        readerNavigate(delta);
-        return;
-    }
-    readerNavigate(side === "left" ? -1 : 1);
-}
-
-/**
- * 閱讀器跳至首頁或末頁（支援單頁與雙頁模式）
- * @param {"first"|"last"} target
- */
-function readerGoToEdge(target) {
-    if (state.readerPages.length === 0) return;
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        const spreads = ReaderDouble.buildSpreads(state.readerPages.length, state.readerDoubleFirstSingle);
-        if (spreads.length === 0) return;
-        const idx = target === "last" ? spreads.length - 1 : 0;
-        if (idx !== state.readerSpreadIndex) {
-            loadReaderSpread(idx, { animate: false });
-        }
-        return;
-    }
-    loadReaderPage(target === "last" ? state.readerPages.length - 1 : 0);
-}
-
-/** 雙頁模式點擊頁碼膠囊：展開輸入框以輸入跳轉頁碼 */
-function enterReaderSpreadJumpEdit() {
-    if (state.readerMode !== "double" || !DOM.readerSpreadBadge || !DOM.readerPageInput) return;
-    DOM.readerSpreadBadge.style.display = "none";
-    DOM.readerPageInput.style.display = "";
-    DOM.readerPageInput.value = state.readerPageIndex + 1;
-    DOM.readerPageInput.focus();
-    DOM.readerPageInput.select();
-}
-
-/** 雙頁模式結束頁碼輸入並還原顯示統一跨頁膠囊 */
-function exitReaderSpreadJumpEdit() {
-    if (state.readerMode !== "double" || !DOM.readerSpreadBadge || !DOM.readerPageInput) return;
-    DOM.readerPageInput.value = state.readerPageIndex + 1;
-    DOM.readerPageInput.style.display = "none";
-    DOM.readerSpreadBadge.style.display = "";
-}
-
-/**
- * 閱讀器頁碼輸入框：Enter / 失焦時跳轉到指定頁
- * 輸入無效或超出範圍時夾取，載入完成後 updateReaderUI 會同步顯示值
- */
-function handleReaderPageCommit() {
-    const val = parseInt(DOM.readerPageInput.value, 10);
-    if (Number.isNaN(val)) {
-        DOM.readerPageInput.value = state.readerPageIndex + 1;
-        exitReaderSpreadJumpEdit();
-        return;
-    }
-    const idx = Math.max(0, Math.min(val - 1, state.readerPages.length - 1));
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        const targetSpread = ReaderDouble.findSpreadIndexForPage(
-            idx,
-            state.readerPages.length,
-            state.readerDoubleFirstSingle
-        );
-        exitReaderSpreadJumpEdit();
-        if (targetSpread !== state.readerSpreadIndex) {
-            loadReaderSpread(targetSpread, { animate: false });
-        }
-        return;
-    }
-    if (idx !== state.readerPageIndex) {
-        loadReaderPage(idx);
-    } else {
-        DOM.readerPageInput.value = state.readerPageIndex + 1;
-    }
-}
-
-// ==================================================================
-// 閱讀模式切換 (Page ⇄ Double ⇄ Scroll)
-// ==================================================================
-
-/**
- * 套用目前的閱讀模式（單頁翻頁、雙頁顯示或長條式）
- * 在開啟閱讀器與切換模式時呼叫
- */
-function applyReaderMode() {
-    syncReaderSettingsUI();
-
-    if (state.readerMode === "scroll") {
-        // --- 長條模式 ---
-        if (window.ReaderPreloader) ReaderPreloader.cancelPageLoad();
-        if (window.ReaderDouble) ReaderDouble.reset();
-        Loading.hideReader(true);
-        DOM.readerViewport.classList.add("scroll-mode");
-        DOM.readerImage.style.display = "none";
-        DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
-        if (DOM.readerSpread) DOM.readerSpread.style.display = "none";
-        if (DOM.readerSpreadBadge) DOM.readerSpreadBadge.style.display = "none";
-        DOM.readerStrip.style.display = "";
-        DOM.readerPrevZone.style.display = "none";
-        DOM.readerNextZone.style.display = "none";
-        DOM.readerPrevBtn.style.display = "none";
-        DOM.readerNextBtn.style.display = "none";
-        DOM.readerPageNav.style.display = "none";
-        DOM.readerScrollIndicator.style.display = "";
-        state.readerZoom = 1.0;
-        state.readerPanX = 0;
-        state.readerPanY = 0;
-        if (window.ReaderZoom) ReaderZoom.resetScrollStyles(DOM.readerStrip);
-        syncReaderZoomUI();
-
-        buildScrollStrip();
-        DOM.readerViewport.scrollTop = 0;
-        return;
-    }
-
-    // 切離長條模式前統一釋放 Observer 與佔位計時器（J3）
-    if (stripObserver) {
-        stripObserver.disconnect();
-        stripObserver = null;
-    }
-    if (window.ReaderPreloader) ReaderPreloader.clearStripTimers();
-    if (window.ReaderZoom) ReaderZoom.resetScrollStyles(DOM.readerStrip);
-    DOM.readerViewport.classList.remove("scroll-mode");
-    DOM.readerStrip.innerHTML = "";
-    DOM.readerStrip.style.display = "none";
-    DOM.readerPrevZone.style.display = "";
-    DOM.readerNextZone.style.display = "";
-    DOM.readerPrevBtn.style.display = "";
-    DOM.readerNextBtn.style.display = "";
-    DOM.readerPageNav.style.display = "";
-    DOM.readerScrollIndicator.style.display = "none";
-
-    state.readerZoom = 1.0;
-    state.readerPanX = 0;
-    state.readerPanY = 0;
-    DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
-    DOM.readerImage.style.transform = "";
-
-    if (state.readerMode === "double") {
-        // --- 雙頁模式 ---
-        DOM.readerImage.style.display = "none";
-        if (DOM.readerSpread) DOM.readerSpread.style.display = "";
-        if (window.ReaderDouble) {
-            ReaderDouble.reset();
-            state.readerSpreadIndex = ReaderDouble.findSpreadIndexForPage(
-                state.readerPageIndex,
-                state.readerPages.length,
-                state.readerDoubleFirstSingle
-            );
-        }
-        syncReaderZoomUI();
-        loadReaderSpread(state.readerSpreadIndex, { animate: false });
-        return;
-    }
-
-    // --- 單頁翻頁模式 ---
-    if (window.ReaderDouble) ReaderDouble.reset();
-    if (DOM.readerSpread) DOM.readerSpread.style.display = "none";
-    if (DOM.readerSpreadBadge) DOM.readerSpreadBadge.style.display = "none";
-    DOM.readerPageInput.style.display = "";
-    DOM.readerImage.style.display = "";
-    if (!DOM.readerImage.getAttribute("src")) {
-        DOM.readerImage.style.visibility = "hidden";
-    }
-    syncReaderZoomUI();
-    loadReaderPage(state.readerPageIndex);
-}
-
-/**
- * 切換閱讀模式（單頁 ⇄ 雙頁 ⇄ 長條）
- * @param {"page"|"double"|"scroll"} nextMode
- */
-function setReaderMode(nextMode) {
-    if (!state.readerManga) return;
-    if (nextMode !== "page" && nextMode !== "double" && nextMode !== "scroll") return;
-    if (nextMode === state.readerMode) return;
-
-    // 從長條模式切換到單頁／雙頁時，保留目前捲動到的頁碼位置
-    if (state.readerMode === "scroll") {
-        state.readerPageIndex = getScrollCurrentPageIndex();
-    }
-
-    state.readerMode = nextMode;
-    applyReaderMode();
-
-    const modeName = nextMode === "scroll"
-        ? _tt("reader.scroll_mode", null, "長條式")
-        : nextMode === "double"
-            ? _tt("reader.double_mode", null, "雙頁")
-            : _tt("reader.page_mode", null, "翻頁式");
-    showToast("\u{1F4D6} " + _tt("toast.mode_changed", { mode: modeName }, "已切換為" + modeName + "閱讀"), "info");
-}
-
-/**
- * 建構長條模式的圖片內容
- * 使用 Intersection Observer 延遲載入圖片以節省記憶體
- */
-function buildScrollStrip() {
-    const strip = DOM.readerStrip;
-
-    // 重建前先斷開舊 Observer 並清除佔位計時器（J3）
-    if (stripObserver) {
-        stripObserver.disconnect();
-        stripObserver = null;
-    }
-    if (window.ReaderPreloader) {
-        ReaderPreloader.clearStripTimers();
-    }
-
-    strip.innerHTML = "";
-    if (window.ReaderZoom) {
-        ReaderZoom.resetScrollStyles(strip);
-    } else {
-        strip.style.alignItems = "center";
-    }
-
-    if (state.readerPages.length === 0) return;
-
-    const total = state.readerPages.length;
-
-    // 建立每頁的容器（wrapper 包住 placeholder + img）
-    // wrapper 提供 aspect-ratio 佔位高度，確保 IntersectionObserver 能正確偵測
-    const pageWrappers = [];
-    state.readerPages.forEach((page, i) => {
-        const wrapper = document.createElement("div");
-        wrapper.className = "reader-strip-wrapper";
-        wrapper.setAttribute("data-page-index", i);
-
-        // 佔位圖示（預設透明，載入超過門檻才平滑淡入，避免快速載入時閃爍）
-        const placeholder = document.createElement("div");
-        placeholder.className = "reader-strip-placeholder";
-        placeholder.innerHTML = '<img src="/icon/book-open.svg" class="icon-hero" alt="">';
-
-        // 實際圖片元素 — 初始隱藏，載入後才顯示
-        const img = document.createElement("img");
-        img.className = "reader-strip-img";
-        img.alt = `${i + 1} / ${total} — ${page.filename}`;
-        img.setAttribute("data-src", `${API_BASE}/manga/${encodeURIComponent(state.readerManga.id)}/page/${i}`);
-        img.style.display = "none";
-
-        img.onload = () => {
-            if (window.ReaderPreloader) ReaderPreloader.finishStripWrapper(wrapper);
-            placeholder.style.display = "none";
-            img.style.display = "block";
-            // 圖片載入後切換為自然高度（以 class 覆蓋預設 aspect-ratio，橫頁不留空）
-            // 寬度由 #reader-strip 的 --scroll-zoom-width CSS 變數統一控制，自動繼承當前縮放
-            wrapper.classList.add("loaded");
-        };
-        img.onerror = () => {
-            if (window.ReaderPreloader) ReaderPreloader.finishStripWrapper(wrapper);
-            wrapper.classList.add("is-error");
-            placeholder.innerHTML = '<img src="/icon/circle-x.svg" class="icon-hero" alt="">';
-        };
-
-        wrapper.appendChild(placeholder);
-        wrapper.appendChild(img);
-        strip.appendChild(wrapper);
-        pageWrappers.push(wrapper);
-    });
-
-    const triggerLoad = (wrapper) => {
-        if (window.ReaderPreloader) {
-            ReaderPreloader.triggerStripWrapper(wrapper);
-            return;
-        }
-        const img = wrapper.querySelector("img[data-src]");
-        if (!img) return;
-        const src = img.getAttribute("data-src");
-        if (!src) return;
-        img.src = src;
-        img.removeAttribute("data-src");
-    };
-
-    // 前 N 頁立即載入（不依賴 IntersectionObserver），確保開篇捲動零等待
-    const eagerLimit = window.ReaderPreloader ? ReaderPreloader.STRIP_EAGER_COUNT : 6;
-    const EAGER_COUNT = Math.min(eagerLimit, pageWrappers.length);
-    for (let i = 0; i < EAGER_COUNT; i++) {
-        triggerLoad(pageWrappers[i]);
-    }
-
-    // Intersection Observer 延遲載入剩餘頁面（大邊界提前數頁預載）
-    const rootMargin = window.ReaderPreloader
-        ? ReaderPreloader.computeStripRootMargin(DOM.readerViewport)
-        : "2800px 0px";
-    const observer = new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-            if (!entry.isIntersecting) return;
-            const wrapper = entry.target;
-            triggerLoad(wrapper);
-            observer.unobserve(wrapper);
-        });
-    }, {
-        root: DOM.readerViewport,
-        rootMargin: rootMargin,
-        threshold: 0.01,
-    });
-    stripObserver = observer;
-
-    // 只觀察預載頁之後的 wrapper
-    for (let i = EAGER_COUNT; i < pageWrappers.length; i++) {
-        observer.observe(pageWrappers[i]);
-    }
-
-    // 初始化進度
-    updateScrollIndicator();
-}
-
-/**
- * 計算長條模式目前展示的頁碼（依 wrapper 位置精準計算，非比例估算）
- * @returns {number} 頁面索引（0-based）
- */
-function getScrollCurrentPageIndex() {
-    const vp = DOM.readerViewport;
-    const wrappers = vp.querySelectorAll(".reader-strip-wrapper[data-page-index]");
-    if (wrappers.length === 0) return 0;
-
-    // 捲到底部時（例如最後一頁高度小於視窗高度或縮小檢視）直接視為最後一頁
-    const maxScrollTop = vp.scrollHeight - vp.clientHeight;
-    if (maxScrollTop > 0 && vp.scrollTop >= maxScrollTop - SCROLL_END_TOLERANCE_PX) {
-        return wrappers.length - 1;
-    }
-
-    // +1px 容差：頁面頂部恰好與捲動位置壓線時視為進入該頁
-    const scrollTop = vp.scrollTop + 1;
-    let idx = 0;
-    for (let i = 0; i < wrappers.length; i++) {
-        if (wrappers[i].offsetTop <= scrollTop) {
-            idx = i;
-        } else {
-            break;
-        }
-    }
-    return idx;
-}
-
-/**
- * 更新長條模式的捲動進度指示器
- */
-function updateScrollIndicator() {
-    const vp = DOM.readerViewport;
-    if (!vp || state.readerMode !== "scroll") return;
-
-    const scrollTop = vp.scrollTop;
-    const scrollHeight = vp.scrollHeight - vp.clientHeight;
-
-    if (scrollHeight <= 0) {
-        DOM.readerScrollIndicator.textContent = _tt("reader.page_counter_simple", {current:1,total:1}, "1 / 1");
-        const firstPage = state.readerPages[0];
-        if (firstPage) DOM.readerPageInfo.textContent = firstPage.filename;
-        // 內容不足一頁視同已到最後一頁（下一話推薦橫幅，v0.6.1）
-        notifyScrollReachedEnd(true);
-        return;
-    }
-
-    // 依 wrapper 位置精準計算目前展示的頁碼
-    const total = state.readerPages.length;
-    const currentIdx = getScrollCurrentPageIndex();
-    const currentPage = currentIdx + 1;
-
-    // 主動前瞻預載目前頁碼前後數頁（不受單頁極高或快捲影響）
-    if (window.ReaderPreloader && DOM.readerStrip) {
-        ReaderPreloader.preloadStripAround(DOM.readerStrip.children, currentIdx);
-    }
-
-    DOM.readerScrollIndicator.textContent = _tt("reader.page_counter", {current: currentPage, total: total}, currentPage + " / " + total + " 頁");
-
-    // 更新右上角檔名顯示
-    const page = state.readerPages[currentIdx];
-    if (page) {
-        DOM.readerPageInfo.textContent = page.filename;
-    }
-
-    // 捲到底部（含 30px 容差）→ 下一話推薦橫幅（v0.6.1）
-    notifyScrollReachedEnd(scrollTop >= scrollHeight - SCROLL_END_TOLERANCE_PX);
-}
-
-/**
- * 長條模式捲動位置 → 下一話推薦橫幅（v0.6.1）
- * 捲到底部時視為「最後一頁」觸發 NextEpisode，否則隱藏
- * @param {boolean} [atEnd=false] - 是否已捲到底部
- */
-function notifyScrollReachedEnd(atEnd) {
-    if (!window.NextEpisode || !state.readerManga) return;
-    const total = state.readerPages.length;
-    NextEpisode.onReaderPageChange(
-        state.readerManga,
-        atEnd ? total - 1 : 0,
-        total
-    );
-}
-
-/**
- * 將目前的縮放/平移設定套用到圖片或雙頁舞台元素
- * 使用 CSS transform 實現高效縮放與平移
- */
-function applyReaderTransform() {
-    const zoom = state.readerZoom;
-    const px = state.readerPanX;
-    const py = state.readerPanY;
-    const isZoomed = zoom > 1.01;
-
-    if (DOM.readerPrevZone) DOM.readerPrevZone.style.pointerEvents = isZoomed ? "none" : "";
-    if (DOM.readerNextZone) DOM.readerNextZone.style.pointerEvents = isZoomed ? "none" : "";
-
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        ReaderDouble.applyTransform(zoom, px, py);
-        return;
-    }
-
-    if (zoom <= 1.01 && Math.abs(px) < 1 && Math.abs(py) < 1) {
-        // 未放大，移除所有 transform
-        DOM.readerImage.style.transform = "";
-        DOM.readerImage.classList.remove("zoomed", "dragging", "no-transition");
-    } else {
-        DOM.readerImage.style.transform = `scale(${zoom}) translate(${px / zoom}px, ${py / zoom}px)`;
-        DOM.readerImage.classList.add("zoomed");
-    }
-}
-
-/**
- * 同步閱讀器頂部縮放控制組的顯示狀態
- */
-function syncReaderZoomUI() {
-    if (window.ReaderZoom) {
-        ReaderZoom.syncControls({
-            outBtn: DOM.readerZoomOut,
-            resetBtn: DOM.readerZoomReset,
-            inBtn: DOM.readerZoomIn,
-            mode: state.readerMode,
-            zoom: state.readerZoom,
-        });
-    }
-    syncReaderToolbar();
-}
-
-/**
- * 統一設定閱讀器縮放倍率（支援長條模式、單頁模式與雙頁模式）
- * @param {number}  targetZoom - 目標縮放倍率
- * @param {number} [anchorX]   - viewport 內水平錨點（預設中心）
- * @param {number} [anchorY]   - viewport 內垂直錨點（預設中心）
- */
-function setReaderZoom(targetZoom, anchorX, anchorY) {
-    if (DOM.reader.style.display === "none") return;
-
-    if (state.readerMode === "scroll") {
-        applyScrollZoom(targetZoom, anchorX, anchorY);
-        updateScrollIndicator();
-        syncReaderZoomUI();
-        return;
-    }
-
-    // 雙頁模式若正播翻頁動畫，縮放前先即時收尾避免變形錯位
-    if (state.readerMode === "double" && window.ReaderDouble && ReaderDouble.isFlipping()) {
-        ReaderDouble.cancelFlip();
-    }
-
-    // 單頁／雙頁模式：滑鼠指向式或中心縮放
-    const vpRect = DOM.readerViewport.getBoundingClientRect();
-    const cx = vpRect.width / 2;
-    const cy = vpRect.height / 2;
-    const ax = typeof anchorX === "number" ? anchorX : cx;
-    const ay = typeof anchorY === "number" ? anchorY : cy;
-    const oldZoom = state.readerZoom;
-    const nextZoom = window.ReaderZoom
-        ? ReaderZoom.clampZoom(targetZoom, state.readerMode)
-        : Math.max(1.0, Math.min(5.0, targetZoom));
-
-    state.readerZoom = nextZoom;
-
-    if (state.readerZoom <= 1.01) {
-        state.readerZoom = 1.0;
-        state.readerPanX = 0;
-        state.readerPanY = 0;
-    } else if (oldZoom > 1.0) {
-        const scale = state.readerZoom / oldZoom;
-        const rx = ax - cx;
-        const ry = ay - cy;
-        state.readerPanX = rx + (state.readerPanX - rx) * scale;
-        state.readerPanY = ry + (state.readerPanY - ry) * scale;
-    }
-
-    applyReaderTransform();
-    syncReaderZoomUI();
-}
-
-/**
- * 依按鈕或鍵盤方向步進調整縮放倍率（+1 放大 / -1 縮小）
- * @param {number} direction
- */
-function stepReaderZoom(direction) {
-    if (DOM.reader.style.display === "none") return;
-    const nextZoom = window.ReaderZoom
-        ? ReaderZoom.computeSteppedZoom(state.readerZoom, direction, state.readerMode)
-        : state.readerZoom + (direction > 0 ? 0.15 : -0.15);
-    setReaderZoom(nextZoom);
-}
-
-/**
- * 處理閱讀器中的滑鼠滾輪事件 — 縮放
- * - 長條模式：滾輪自然捲動；Ctrl / Alt + 滾輪（含觸控板雙指捏合）縮放（30% ~ 500%）
- * - 翻頁模式：滾輪直接滑鼠指向式縮放（100% ~ 500%）
- */
-function handleReaderWheel(e) {
-    if (DOM.reader.style.display === "none") return;
-
-    // 取得滑鼠在 viewport 內的座標（用於滑鼠指向式縮放）
-    const vpRect = DOM.readerViewport.getBoundingClientRect();
-    const mx = e.clientX - vpRect.left;
-    const my = e.clientY - vpRect.top;
-
-    // 長條模式：滾輪自然捲動，Ctrl / Cmd / Alt + 滾輪（含觸控板捏合）縮放圖片
-    if (state.readerMode === "scroll") {
-        if (e.ctrlKey || e.metaKey || e.altKey) {
-            e.preventDefault();
-            const newZoom = window.ReaderZoom
-                ? ReaderZoom.computeWheelZoom(state.readerZoom, e.deltaY, e.deltaMode, "scroll", e.ctrlKey)
-                : Math.max(0.3, Math.min(5.0, state.readerZoom + (e.deltaY < 0 ? 0.15 : -0.15)));
-            setReaderZoom(newZoom, mx, my);
-        }
-        // 無修飾鍵：不攔截，讓瀏覽器自然捲動
-        return;
-    }
-
-    // 翻頁模式：滾輪縮放（滑鼠指向式）
-    e.preventDefault();
-    const newZoom = window.ReaderZoom
-        ? ReaderZoom.computeWheelZoom(state.readerZoom, e.deltaY, e.deltaMode, "page", e.ctrlKey)
-        : Math.max(1.0, Math.min(5.0, state.readerZoom + (e.deltaY < 0 ? 0.15 : -0.15)));
-    setReaderZoom(newZoom, mx, my);
-}
-
-/**
- * 閱讀器圖片開始拖曳
- */
-function readerDragStart(e) {
-    // 長條模式拖曳：直接拖曳捲動 viewport（利用原生 overflow 捲動機制）
-    if (state.readerMode === "scroll") {
-        e.preventDefault();
-        state.readerDragging = true;
-        state.readerDragStartX = e.clientX;
-        state.readerDragStartY = e.clientY;
-        state.readerPanStartX = DOM.readerViewport.scrollLeft;
-        state.readerPanStartY = DOM.readerViewport.scrollTop;
-        DOM.readerStrip.style.cursor = "grabbing";
-        return;
-    }
-
-    // 單頁／雙頁模式拖曳（僅在放大時）
-    if (state.readerZoom <= 1.01) return;
-    e.preventDefault();
-    state.readerDragging = true;
-    state.readerDragStartX = e.clientX;
-    state.readerDragStartY = e.clientY;
-    state.readerPanStartX = state.readerPanX;
-    state.readerPanStartY = state.readerPanY;
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        ReaderDouble.setDragging(true);
-    } else {
-        DOM.readerImage.classList.add("dragging", "no-transition");
-    }
-}
-
-/**
- * 閱讀器圖片拖曳中
- */
-function readerDragMove(e) {
-    if (!state.readerDragging) return;
-
-    if (state.readerMode === "scroll") {
-        const dx = e.clientX - state.readerDragStartX;
-        const dy = e.clientY - state.readerDragStartY;
-        DOM.readerViewport.scrollLeft = state.readerPanStartX - dx;
-        DOM.readerViewport.scrollTop = state.readerPanStartY - dy;
-        return;
-    }
-
-    // 單頁／雙頁模式
-    e.preventDefault();
-    const dx = e.clientX - state.readerDragStartX;
-    const dy = e.clientY - state.readerDragStartY;
-
-    state.readerPanX = state.readerPanStartX + dx;
-    state.readerPanY = state.readerPanStartY + dy;
-
-    applyReaderTransform();
-}
-
-/**
- * 閱讀器圖片停止拖曳
- */
-function readerDragEnd(e) {
-    if (!state.readerDragging) return;
-    state.readerDragging = false;
-
-    if (state.readerMode === "scroll") {
-        // 拖曳結束後恢復 grab 游標（若仍在縮放狀態）
-        const isDefault = window.ReaderZoom
-            ? ReaderZoom.isDefaultZoom(state.readerZoom)
-            : Math.abs(state.readerZoom - 1.0) < 0.01;
-        DOM.readerStrip.style.cursor = isDefault ? "" : "grab";
-        return;
-    }
-
-    if (state.readerMode === "double" && window.ReaderDouble) {
-        ReaderDouble.setDragging(false);
-    } else {
-        DOM.readerImage.classList.remove("dragging", "no-transition");
-    }
-}
-
-/**
- * 在長條模式中套用縮放 — 委派至獨立模組 ReaderZoom（CSS 變數寬度 + 精準錨點補償）
- *
- * @param {number}  newZoom  - 新縮放倍率
- * @param {number} [anchorX] - 水平錨點（viewport 座標），用於滑鼠指向式縮放
- * @param {number} [anchorY] - 垂直錨點（viewport 座標）
- */
-function applyScrollZoom(newZoom, anchorX, anchorY) {
-    if (window.ReaderZoom) {
-        state.readerZoom = ReaderZoom.applyScrollZoom(
-            DOM.readerViewport,
-            DOM.readerStrip,
-            state.readerZoom,
-            newZoom,
-            anchorX,
-            anchorY
-        );
-        return;
-    }
-    state.readerZoom = newZoom;
-}
-
-/** 判斷滑鼠事件是否在導覽區域（左/右 15%），用於區分點擊翻頁與拖曳 */
-function isClickInNavZone(e) {
-    if (state.readerZoom > 1.01) return false; // 放大時不使用導覽區域
-    const rect = DOM.readerViewport.getBoundingClientRect();
-    const relX = e.clientX - rect.left;
-    const ratio = relX / rect.width;
-    return ratio < 0.3 || ratio > 0.7;
-}
 
 // ==================================================================
 // 操作：重新掃描 (Rescan)
 // ==================================================================
 
-/** 重新掃描目前漫畫目錄 */
-async function rescanFolder() {
+/**
+ * 重新掃描目前漫畫目錄（非同步背景任務 + 輪詢進度，防反向代理逾時）
+ * @param {"incremental"|"full"} [mode="incremental"] - 預設快速增量掃描；"full" 為強制完整重掃
+ */
+async function rescanFolder(mode = "incremental") {
+    const scanMode = mode === "full" ? "full" : "incremental";
     const prevShowGrid = DOM.mangaGrid.style.display !== "none" && state.mangaItems.length > 0;
     const restorePreviousView = () => {
         if (prevShowGrid) {
@@ -3392,40 +2229,75 @@ async function rescanFolder() {
     };
 
     stopRestorePolling();
-    if (window.ScanProgress) {
-        ScanProgress.start("loading-indicator");
-    }
     DOM.loadingIndicator.style.display = "flex";
     if (DOM.viewBar) DOM.viewBar.style.display = "none";
     DOM.mangaGrid.style.display = "none";
     DOM.emptyState.style.display = "none";
     DOM.appFooter.style.display = "none";
 
-    try {
-        const data = await apiCall("/rescan", {
-            method: "POST",
-            timeoutMs: LONG_API_TIMEOUT_MS,
-        });
-        if (data) {
-            state.page = 1;
-            state.mangaItems = data.manga_list || [];
-            state.total = data.total || 0;
-            state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
-            await loadManga(1);
-            showToast(_tt("toast.rescan_complete", {count: state.total}, "🔄 掃描完成，共 " + state.total + " 部漫畫"), "success");
-            if (window.Tags) window.Tags.refreshAfterFolderScan();
-            if (window.Bookshelf) await Bookshelf.refresh();
-        } else {
+    const finalizeRescan = async (status) => {
+        DOM.loadingIndicator.style.display = "none";
+        if (status && status.last_scan_error) {
             restorePreviousView();
+            showToast(
+                _tt("toast.rescan_failed", { error: status.last_scan_error }, "❌ 掃描失敗：" + status.last_scan_error),
+                "error"
+            );
+            return;
+        }
+        state.page = 1;
+        state.total = (status && typeof status.manga_count === "number") ? status.manga_count : state.total;
+        state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
+        await loadManga(1);
+        showToast(
+            _tt("toast.rescan_complete", { count: state.total }, "🔄 掃描完成，共 " + state.total + " 部漫畫"),
+            "success"
+        );
+        if (window.Tags) window.Tags.refreshAfterFolderScan();
+        if (window.Bookshelf) await Bookshelf.refresh();
+    };
+
+    try {
+        const data = await apiCall(`/rescan?mode=${encodeURIComponent(scanMode)}`, {
+            method: "POST",
+        });
+        if (!data) {
+            DOM.loadingIndicator.style.display = "none";
+            restorePreviousView();
+            return;
+        }
+
+        // 後端回傳 202 Accepted：交由 ScanProgress 輪詢直到 scan_state 回到 idle
+        if (window.ScanProgress) {
+            ScanProgress.start("loading-indicator", {
+                stopOnIdle: true,
+                pollIntervalMs: RESTORE_POLL_INTERVAL_MS,
+                onIdle: (status) => {
+                    finalizeRescan(status).catch(() => {
+                        DOM.loadingIndicator.style.display = "none";
+                        restorePreviousView();
+                    });
+                },
+            });
+            return;
+        }
+
+        // 降級路徑（ScanProgress 未載入時）：輪詢 /api/status 直到完成
+        while (true) {
+            await new Promise((r) => setTimeout(r, RESTORE_POLL_INTERVAL_MS));
+            const status = await apiCall("/status");
+            if (!status || status.scan_state === "idle") {
+                await finalizeRescan(status);
+                return;
+            }
         }
     } catch {
         // apiCall 已顯示錯誤提示，還原先前畫面避免整頁變空白
-        restorePreviousView();
-    } finally {
         DOM.loadingIndicator.style.display = "none";
         if (window.ScanProgress) {
             ScanProgress.stop();
         }
+        restorePreviousView();
     }
 }
 
@@ -3614,19 +2486,19 @@ async function loadSettings(options = {}) {
         const settings = await apiCall("/settings");
         if (!settings) return;
 
-        // 套用主題
+        // 套用主題（初始化載入階段不重複發送 PUT /api/settings）
         if (settings.theme) {
-            applyTheme(settings.theme);
+            applyTheme(settings.theme, false);
         }
 
-        // 套用每頁顯示數量
-        if (settings.per_page) {
-            state.perPage = settings.per_page;
-            const perPageEl = document.getElementById("per-page-select");
-            if (perPageEl) {
-                perPageEl.value = String(settings.per_page);
+        // 套用每頁顯示數量（自動夾取至 10~100 並同步預設／自訂控制項）
+        if (settings.per_page !== undefined && settings.per_page !== null) {
+            const loadedPerPage = clampPerPage(settings.per_page);
+            if (loadedPerPage !== null) {
+                state.perPage = loadedPerPage;
             }
         }
+        syncPerPageUI(state.perPage);
 
         // 套用排序設定
         if (settings.sort) {
@@ -3665,20 +2537,10 @@ async function loadSettings(options = {}) {
             state.scraperSources = settings.scraper_sources;
         }
 
-        // 同步閱讀器雙頁與翻頁動畫偏好
-        if (typeof settings.reader_double_first_single === "boolean") {
-            state.readerDoubleFirstSingle = settings.reader_double_first_single;
+        // 同步閱讀器雙頁、畫質與翻頁動畫偏好（由 reader-prefs.js 集中管理）
+        if (window.Reader) {
+            Reader.applySettings(settings);
         }
-        if (settings.reader_double_direction === "ltr" || settings.reader_double_direction === "rtl") {
-            state.readerDoubleDirection = settings.reader_double_direction;
-        }
-        if (typeof settings.reader_page_turn_anim === "boolean") {
-            state.readerPageTurnAnim = settings.reader_page_turn_anim;
-        }
-        if (typeof settings.reader_spine_shadow === "boolean") {
-            state.readerSpineShadow = settings.reader_spine_shadow;
-        }
-        syncReaderSettingsUI();
 
         // 同步伺服器執行環境能力（無頭模式 / 目錄鎖定），並決定是否自動恢復掃描
         let status = null;
@@ -3733,8 +2595,14 @@ async function checkExistingScan(maxRetries = 30) {
                 return;
             }
 
-            // 背景恢復中（v1.5.4）
-            if (status && status.scan_state === "restoring") {
+            // 背景恢復中或新分頁遇空庫掃描進行中 → 接軌進度輪詢
+            if (
+                status
+                && (
+                    status.scan_state === "restoring"
+                    || (status.scan_state === "scanning" && status.manga_count === 0)
+                )
+            ) {
                 Loading.showRestore();
                 DOM.emptyState.style.display = "none";
                 if (DOM.viewBar) DOM.viewBar.style.display = "none";
@@ -3746,38 +2614,20 @@ async function checkExistingScan(maxRetries = 30) {
 
             if (status && !status.ready) {
                 if (status.root_folder) {
-                    console.log("[啟動] 後端未就緒，嘗試觸發重新掃描...");
+                    console.log("[啟動] 後端未就緒，嘗試觸發背景增量掃描...");
                     Loading.showRestore();
-                    if (window.ScanProgress) {
-                        // 不用 stopOnIdle：這裡是「先啟動輪詢、再送出 rescan」，
-                        // 第一個輪詢可能在 POST 設定 scanning 狀態前就回傳 idle。
-                        ScanProgress.start("restore-indicator");
-                    }
                     try {
-                        const rescanData = await apiCall("/rescan", {
+                        const rescanData = await apiCall("/rescan?mode=incremental", {
                             method: "POST",
-                            timeoutMs: LONG_API_TIMEOUT_MS,
                         });
-                        if (rescanData && rescanData.total > 0) {
-                            Loading.hideRestore();
-                            if (window.ScanProgress) {
-                                ScanProgress.stop();
-                            }
-                            state.total = rescanData.total;
-                            state.totalPages = Math.max(1, Math.ceil(state.total / state.perPage));
-                            state.page = 1;
-                            if (window.Bookshelf) await Bookshelf.refresh({ silent: true });
-                            await loadManga(1);
-                            updateHeaderCount();
+                        if (rescanData && rescanData.accepted) {
+                            startRestorePolling();
                             return;
                         }
                     } catch (rescanErr) {
                         console.warn("[啟動] 自動重新掃描失敗：", rescanErr);
                     }
                     Loading.hideRestore();
-                    if (window.ScanProgress) {
-                        ScanProgress.stop();
-                    }
                 }
                 if (attempt < maxRetries) {
                     await new Promise((r) => setTimeout(r, 800));
@@ -3789,7 +2639,27 @@ async function checkExistingScan(maxRetries = 30) {
                 DOM.appFooter.style.display = "none";
                 return;
             }
+
+            // 書庫已就緒但目前為空（0 部漫畫且 idle）→ 直接顯示空狀態，避免空轉 30 次請求
+            if (status && status.ready && status.manga_count === 0 && status.scan_state === "idle") {
+                Loading.hideRestore();
+                if (window.ScanProgress) ScanProgress.stop();
+                state.total = 0;
+                state.totalPages = 1;
+                state.mangaItems = [];
+                if (window.Bookshelf) await Bookshelf.refresh({ silent: true });
+                renderGrid();
+                updateHeaderCount();
+                return;
+            }
+
+            if (attempt < maxRetries) {
+                await new Promise((r) => setTimeout(r, 800));
+            }
         } catch (err) {
+            if (err && err.authRequired) {
+                return;
+            }
             lastError = err;
             if (attempt < maxRetries) {
                 await new Promise((r) => setTimeout(r, 1000));
@@ -3917,7 +2787,10 @@ function bindEvents() {
     // --- 工具列按鈕 ---
     DOM.btnRandom.addEventListener("click", showRandomManga);
     DOM.btnBookmarkFilter.addEventListener("click", toggleBookmarkFilter);
-    DOM.btnRescan.addEventListener("click", rescanFolder);
+    DOM.btnRescan.addEventListener("click", () => rescanFolder("incremental"));
+    if (DOM.btnRescanFull) {
+        DOM.btnRescanFull.addEventListener("click", () => rescanFolder("full"));
+    }
     if (DOM.btnLogs) DOM.btnLogs.addEventListener("click", openLogsModal);
     DOM.btnChangeFolder.addEventListener("click", selectAndScanFolder);
     DOM.btnSettings.addEventListener("click", openSettingsModal);
@@ -4031,7 +2904,7 @@ function bindEvents() {
             apiCall: apiCall,
             tt: _tt,
             openMangaPreview: openMangaPreview,
-            closeReader: closeReader,
+            closeReader: (options) => { if (window.Reader) Reader.close(options); },
         });
     }
 
@@ -4121,138 +2994,18 @@ function bindEvents() {
     DOM.deleteCancelBtn.addEventListener("click", closeDeleteModal);
     DOM.deleteConfirmBtn.addEventListener("click", handleDeleteConfirm);
 
-    // --- 漫畫閱讀器 ---
-    DOM.readerClose.addEventListener("click", closeReader);
-    DOM.readerPrevBtn.addEventListener("click", () => readerNavigateBySide("left"));
-    DOM.readerNextBtn.addEventListener("click", () => readerNavigateBySide("right"));
-    DOM.readerPrevZone.addEventListener("click", () => {
-        if (state.readerZoom <= 1.01) readerNavigateBySide("left");
-    });
-    DOM.readerNextZone.addEventListener("click", () => {
-        if (state.readerZoom <= 1.01) readerNavigateBySide("right");
-    });
-    DOM.readerPageFirst.addEventListener("click", () => readerGoToEdge("first"));
-    DOM.readerPagePrev.addEventListener("click", () => readerNavigate(-1));
-    DOM.readerPageNext.addEventListener("click", () => readerNavigate(1));
-    DOM.readerPageLast.addEventListener("click", () => readerGoToEdge("last"));
-    // 頁碼輸入跳轉（雙頁膠囊點擊開啟輸入；Enter 提交並失焦；失焦還原膠囊）
-    if (DOM.readerSpreadBadge) {
-        DOM.readerSpreadBadge.addEventListener("click", enterReaderSpreadJumpEdit);
-    }
-    DOM.readerPageInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-            e.preventDefault();
-            DOM.readerPageInput.blur();
-        }
-    });
-    DOM.readerPageInput.addEventListener("change", handleReaderPageCommit);
-    DOM.readerPageInput.addEventListener("blur", () => {
-        if (state.readerMode === "double") {
-            exitReaderSpreadJumpEdit();
-        }
-    });
-
-    // 放大/縮小（滑鼠滾輪；在整個閱讀器層攔截 Ctrl/Cmd + 滾輪以防 WebView2 誤縮放整頁）
-    DOM.readerViewport.addEventListener("wheel", handleReaderWheel, { passive: false });
-    DOM.reader.addEventListener("wheel", (e) => {
-        if (DOM.reader.style.display === "none") return;
-        if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-        }
-    }, { passive: false });
-
-    // 頂部工具列縮放控制按鈕（點擊後 blur 避免後續空白鍵誤觸）
-    if (DOM.readerZoomOut) {
-        DOM.readerZoomOut.addEventListener("click", () => {
-            stepReaderZoom(-1);
-            DOM.readerZoomOut.blur();
-        });
-    }
-    if (DOM.readerZoomReset) {
-        DOM.readerZoomReset.addEventListener("click", () => {
-            setReaderZoom(1.0);
-            DOM.readerZoomReset.blur();
-        });
-    }
-    if (DOM.readerZoomIn) {
-        DOM.readerZoomIn.addEventListener("click", () => {
-            stepReaderZoom(1);
-            DOM.readerZoomIn.blur();
-        });
-    }
-
-    // 視窗大小變更時同步重算長條縮放寬度，並收尾雙頁進行中的翻頁動畫（rAF 節流，符合 J3）
-    let readerResizeRaf = 0;
-    window.addEventListener("resize", () => {
-        if (DOM.reader.style.display === "none") return;
-        if (state.readerMode === "double" && window.ReaderDouble && ReaderDouble.isFlipping()) {
-            ReaderDouble.cancelFlip();
-            return;
-        }
-        if (state.readerMode !== "scroll") return;
-        if (!window.ReaderZoom || ReaderZoom.isDefaultZoom(state.readerZoom)) return;
-        if (readerResizeRaf) cancelAnimationFrame(readerResizeRaf);
-        readerResizeRaf = requestAnimationFrame(() => {
-            readerResizeRaf = 0;
-            if (DOM.reader.style.display === "none" || state.readerMode !== "scroll") return;
-            ReaderZoom.handleScrollResize(DOM.readerViewport, DOM.readerStrip, state.readerZoom);
-            updateScrollIndicator();
-        });
-    });
-
-    // 拖曳平移（放大後）
-    DOM.readerImage.addEventListener("mousedown", readerDragStart);
-    if (DOM.readerSpreadStage) {
-        DOM.readerSpreadStage.addEventListener("mousedown", readerDragStart);
-    }
-    DOM.readerStrip.addEventListener("mousedown", readerDragStart);
-    DOM.readerViewport.addEventListener("mousemove", readerDragMove);
-    DOM.readerViewport.addEventListener("mouseup", readerDragEnd);
-    DOM.readerViewport.addEventListener("mouseleave", readerDragEnd);
-
-    // 可摺疊閱讀工具面板（獨立模組 reader-toolbar.js）
-    if (window.ReaderToolbar) {
-        ReaderToolbar.init({
+    // --- 漫畫閱讀器（獨立模組 reader.js 協調各閱讀器子模組）---
+    if (window.Reader) {
+        Reader.init({
+            apiBase: API_BASE,
+            apiCall: apiCall,
+            openOverlay: openOverlay,
+            closeOverlay: closeOverlay,
+            showToast: showToast,
             tt: _tt,
-            onModeChange: (mode) => setReaderMode(mode),
-            onFirstPageChange: (isSingle) => setReaderFirstPageSingle(isSingle),
-            onDirectionChange: (dir) => setReaderDoubleDirection(dir),
-            onAnimChange: (enabled) => setReaderPageTurnAnim(enabled),
-            onSpineShadowChange: (enabled) => setReaderSpineShadow(enabled),
+            openMangaPreview: openMangaPreview,
         });
     }
-
-    // 長條模式 — 捲動進度更新
-    DOM.readerViewport.addEventListener("scroll", () => {
-        if (state.readerMode === "scroll") {
-            updateScrollIndicator();
-        }
-    });
-
-    // 雙擊重設縮放（單頁與雙頁模式）
-    DOM.readerImage.addEventListener("dblclick", () => {
-        if (state.readerMode === "page" && state.readerZoom > 1.01) {
-            setReaderZoom(1.0);
-        }
-    });
-    if (DOM.readerSpreadStage) {
-        DOM.readerSpreadStage.addEventListener("dblclick", () => {
-            if (state.readerMode === "double" && state.readerZoom > 1.01) {
-                setReaderZoom(1.0);
-            }
-        });
-    }
-
-    // 雙擊重設縮放（長條模式：以雙擊位置為錨點重設，保留目前閱讀頁位）
-    DOM.readerStrip.addEventListener("dblclick", (e) => {
-        const isDefault = window.ReaderZoom
-            ? ReaderZoom.isDefaultZoom(state.readerZoom)
-            : Math.abs(state.readerZoom - 1.0) < 0.01;
-        if (state.readerMode === "scroll" && !isDefault) {
-            const vpRect = DOM.readerViewport.getBoundingClientRect();
-            setReaderZoom(1.0, e.clientX - vpRect.left, e.clientY - vpRect.top);
-        }
-    });
 
     // --- 統一漫畫詳情頁 ---
     DOM.previewClose.addEventListener("click", closeMangaPreview);
@@ -4272,21 +3025,21 @@ function bindEvents() {
         if (!state.previewManga) return;
         const manga = state.previewManga;
         closeMangaPreview();
-        setTimeout(() => openReader(manga, { mode: "page", pageIndex: 0 }), MODAL_SWITCH_DELAY_MS);
+        setTimeout(() => { if (window.Reader) Reader.open(manga, { mode: "page", pageIndex: 0 }); }, MODAL_SWITCH_DELAY_MS);
     });
     if (DOM.previewReadDouble) {
         DOM.previewReadDouble.addEventListener("click", () => {
             if (!state.previewManga) return;
             const manga = state.previewManga;
             closeMangaPreview();
-            setTimeout(() => openReader(manga, { mode: "double", pageIndex: 0 }), MODAL_SWITCH_DELAY_MS);
+            setTimeout(() => { if (window.Reader) Reader.open(manga, { mode: "double", pageIndex: 0 }); }, MODAL_SWITCH_DELAY_MS);
         });
     }
     DOM.previewReadScroll.addEventListener("click", () => {
         if (!state.previewManga) return;
         const manga = state.previewManga;
         closeMangaPreview();
-        setTimeout(() => openReader(manga, { mode: "scroll", pageIndex: 0 }), MODAL_SWITCH_DELAY_MS);
+        setTimeout(() => { if (window.Reader) Reader.open(manga, { mode: "scroll", pageIndex: 0 }); }, MODAL_SWITCH_DELAY_MS);
     });
 
     // 詳情頁：書籤 / 開啟資料夾 / 更多管理選單（先存參考再關閉，遵循陷阱 4）
@@ -4378,31 +3131,23 @@ function bindEvents() {
     DOM.settingsBackdrop.addEventListener("click", closeSettingsModal);
     DOM.settingsDoneBtn.addEventListener("click", closeSettingsModal);
 
-    // 每頁數量選單（直接取元素，確保綁定成功）
-    const perPageEl = document.getElementById("per-page-select");
-    if (perPageEl) {
-        perPageEl.addEventListener("change", updatePerPage);
+    // 每頁數量選單與自訂數字輸入框（10 ~ 100）
+    if (DOM.perPageSelect) {
+        DOM.perPageSelect.addEventListener("change", updatePerPage);
     }
-
-    // 閱讀器偏好設定（首頁半邊／雙邊、閱讀方向、翻頁動畫開關）
-    if (DOM.readerFirstPageSelect) {
-        DOM.readerFirstPageSelect.addEventListener("change", () => {
-            setReaderFirstPageSingle(DOM.readerFirstPageSelect.value === "single", { silent: true });
+    if (DOM.perPageInput) {
+        DOM.perPageInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                applyPerPage(DOM.perPageInput.value);
+                DOM.perPageInput.blur();
+            }
         });
-    }
-    if (DOM.readerDirectionSelect) {
-        DOM.readerDirectionSelect.addEventListener("change", () => {
-            setReaderDoubleDirection(DOM.readerDirectionSelect.value, { silent: true });
+        DOM.perPageInput.addEventListener("change", () => {
+            applyPerPage(DOM.perPageInput.value);
         });
-    }
-    if (DOM.readerPageTurnAnimToggle) {
-        DOM.readerPageTurnAnimToggle.addEventListener("change", () => {
-            setReaderPageTurnAnim(DOM.readerPageTurnAnimToggle.checked);
-        });
-    }
-    if (DOM.readerSpineShadowToggle) {
-        DOM.readerSpineShadowToggle.addEventListener("change", () => {
-            setReaderSpineShadow(DOM.readerSpineShadowToggle.checked);
+        DOM.perPageInput.addEventListener("blur", () => {
+            applyPerPage(DOM.perPageInput.value);
         });
     }
 
@@ -4415,10 +3160,7 @@ function bindEvents() {
             await I18n.load(newLang);
             if (window.UiShell) UiShell.syncSort(state.sort);
             updateHeaderCount();
-            syncReaderSettingsUI();
-            if (DOM.reader && DOM.reader.style.display !== "none" && state.readerMode !== "scroll") {
-                updateReaderUI();
-            }
+            if (window.Reader) Reader.refreshLocale();
             loadCacheStats();
             if (window.Tags && typeof window.Tags.refreshSettingsList === "function") {
                 window.Tags.refreshSettingsList();
@@ -4469,13 +3211,7 @@ function bindEvents() {
             e.preventDefault();
             return;
         }
-        if (DOM.reader.style.display !== "none") {
-            e.preventDefault();
-            if (window.ReaderToolbar && ReaderToolbar.isOpen()) {
-                ReaderToolbar.close();
-            } else {
-                closeReader();
-            }
+        if (window.Reader && Reader.handleContextMenu(e)) {
             return;
         }
         if (DOM.coverUploadModal.style.display !== "none") {
@@ -4541,13 +3277,6 @@ function bindEvents() {
         // 右鍵選單由 context-menu.js 自行管理關閉
     });
 
-    // Alt 鍵釋放時恢復閱讀器焦點，防止 Windows 選單列搶走焦點導致滾輪失效
-    document.addEventListener("keyup", (e) => {
-        if (e.key === "Alt" && DOM.reader.style.display !== "none") {
-            DOM.readerViewport.focus({ preventScroll: true });
-        }
-    });
-
     // --- 視窗關閉前儲存設定 ---
     window.addEventListener("beforeunload", () => {
         if (window.Auth && Auth.isOpen()) return;
@@ -4558,22 +3287,38 @@ function bindEvents() {
         if (window.ScraperSettings) {
             ScraperSettings.stopPolling();
         }
+        const readerPayload = window.Reader ? Reader.getSettingsPayload() : {};
         apiCall("/settings", {
             method: "PUT",
-            body: JSON.stringify({
+            keepalive: true,
+            body: JSON.stringify(Object.assign({
                 last_page: state.page,
                 theme: state.theme,
                 sort: state.sort,
                 order: state.order,
                 per_page: state.perPage,
                 lang: state.lang,
-                reader_double_first_single: state.readerDoubleFirstSingle,
-                reader_double_direction: state.readerDoubleDirection,
-                reader_page_turn_anim: state.readerPageTurnAnim,
-                reader_spine_shadow: state.readerSpineShadow,
-            }),
+            }, readerPayload)),
         }).catch(() => {});
     });
+}
+
+/** 判斷目前是否有任何模態框／詳情頁／燈箱開啟（用於隔離背景頁快捷鍵） */
+function _hasAnyModalOpen() {
+    return Boolean(
+        (DOM.coverUploadModal && DOM.coverUploadModal.style.display !== "none")
+        || (window.Scraper && Scraper.isOpen())
+        || (window.FolderBrowser && FolderBrowser.isOpen())
+        || (window.Bookshelf && Bookshelf.isModalOpen())
+        || (DOM.renameModal && DOM.renameModal.style.display !== "none")
+        || (DOM.deleteModal && DOM.deleteModal.style.display !== "none")
+        || (window.AppReset && AppReset.isOpen())
+        || (DOM.cacheClearModal && DOM.cacheClearModal.style.display !== "none")
+        || (DOM.logsModal && DOM.logsModal.style.display !== "none")
+        || (DOM.settingsModal && DOM.settingsModal.style.display !== "none")
+        || (DOM.lightbox && DOM.lightbox.style.display !== "none")
+        || (DOM.preview && DOM.preview.style.display !== "none")
+    );
 }
 
 /**
@@ -4589,23 +3334,20 @@ function handleKeyboardShortcuts(e) {
     const tag = document.activeElement ? document.activeElement.tagName : "";
     const isInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
+    // 閱讀器開啟時優先由閱讀器模組處理 ESC／方向鍵／Home／End／縮放／Alt
+    if (window.Reader && Reader.handleKeydown(e, isInput)) {
+        return;
+    }
+
+    // 任意模態框開啟時僅放行 Escape，避免背景封面牆誤翻頁或觸發重掃
+    if (e.key !== "Escape" && _hasAnyModalOpen()) {
+        return;
+    }
+
     switch (e.key) {
         case "Escape":
             // ESC：依 z-index 由高到低一次只關閉最上層（v0.7.13 / v0.7.28 修正：
             // 對話框 z-index 1700 在詳情頁 1500 之上，必須優先關閉對話框）
-            if (DOM.reader.style.display !== "none") {
-                e.preventDefault();
-                if (document.activeElement === DOM.readerPageInput && state.readerMode === "double") {
-                    DOM.readerPageInput.value = state.readerPageIndex + 1;
-                    DOM.readerPageInput.blur();
-                    exitReaderSpreadJumpEdit();
-                } else if (window.ReaderToolbar && ReaderToolbar.isOpen()) {
-                    ReaderToolbar.close();
-                } else {
-                    closeReader();
-                }
-                break;
-            }
             if (DOM.coverUploadModal.style.display !== "none") {
                 e.preventDefault();
                 closeCoverUploadModal();
@@ -4689,64 +3431,32 @@ function handleKeyboardShortcuts(e) {
             break;
 
         case "ArrowLeft":
-            // ←：閱讀器（單頁→上一頁；雙頁→依 RTL/LTR 翻向左側方向；長條→上捲），否則切換分頁
-            // 焦點在頁碼輸入框時不觸發，保留原生游標移動
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                if (state.readerMode === "scroll") {
-                    DOM.readerViewport.scrollBy({ top: -300, behavior: "smooth" });
-                } else {
-                    readerNavigateBySide("left");
-                }
-            } else if (!isInput && state.page > 1) {
+            // ←：切換至上一頁（焦點在輸入框時保留原生游標移動）
+            if (!isInput && state.page > 1) {
                 e.preventDefault();
                 goToPage(state.page - 1);
             }
             break;
 
         case "ArrowRight":
-            // →：閱讀器（單頁→下一頁；雙頁→依 RTL/LTR 翻向右側方向；長條→下捲），否則切換分頁
-            // 焦點在頁碼輸入框時不觸發，保留原生游標移動
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                if (state.readerMode === "scroll") {
-                    DOM.readerViewport.scrollBy({ top: 300, behavior: "smooth" });
-                } else {
-                    readerNavigateBySide("right");
-                }
-            } else if (!isInput && state.page < state.totalPages) {
+            // →：切換至下一頁（焦點在輸入框時保留原生游標移動）
+            if (!isInput && state.page < state.totalPages) {
                 e.preventDefault();
                 goToPage(state.page + 1);
             }
             break;
 
         case "Home":
-            // Home：閱讀器（單頁／雙頁→第一頁；長條→捲到頂），否則第一頁
-            // 焦點在頁碼輸入框時不觸發，保留原生游標移動
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                if (state.readerMode === "scroll") {
-                    DOM.readerViewport.scrollTo({ top: 0, behavior: "smooth" });
-                } else {
-                    readerGoToEdge("first");
-                }
-            } else if (!isInput) {
+            // Home：跳至第一頁
+            if (!isInput) {
                 e.preventDefault();
                 goToPage(1);
             }
             break;
 
         case "End":
-            // End：閱讀器（單頁／雙頁→最後一頁；長條→捲到底），否則最後一頁
-            // 焦點在頁碼輸入框時不觸發，保留原生游標移動
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                if (state.readerMode === "scroll") {
-                    DOM.readerViewport.scrollTo({ top: DOM.readerViewport.scrollHeight, behavior: "smooth" });
-                } else {
-                    readerGoToEdge("last");
-                }
-            } else if (!isInput) {
+            // End：跳至最後一頁
+            if (!isInput) {
                 e.preventDefault();
                 goToPage(state.totalPages);
             }
@@ -4777,39 +3487,6 @@ function handleKeyboardShortcuts(e) {
             if (e.ctrlKey && e.shiftKey && !isInput && state.serverCapabilities.canChangeFolder) {
                 e.preventDefault();
                 selectAndScanFolder();
-            }
-            break;
-
-        case "+":
-        case "=":
-            // + / =（含 Ctrl/Cmd 組合與小鍵盤）：閱讀器放大，同時阻止瀏覽器整頁縮放
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                stepReaderZoom(1);
-            }
-            break;
-
-        case "-":
-        case "_":
-            // - / _（含 Ctrl/Cmd 組合與小鍵盤）：閱讀器縮小，同時阻止瀏覽器整頁縮放
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                stepReaderZoom(-1);
-            }
-            break;
-
-        case "0":
-            // 0（含 Ctrl/Cmd 組合與小鍵盤）：閱讀器重設縮放為 100%
-            if (DOM.reader.style.display !== "none" && !isInput) {
-                e.preventDefault();
-                setReaderZoom(1.0);
-            }
-            break;
-
-        case "Alt":
-            // 閱讀器開啟時阻止 Alt 鍵預設行為，避免 Windows 選單列搶走焦點
-            if (DOM.reader.style.display !== "none") {
-                e.preventDefault();
             }
             break;
 
@@ -4868,11 +3545,54 @@ async function initApp() {
     // 初始化登入認證模組（僅在後端設定 SCVIEWER_AUTH_PASS 時顯示登入框）
     if (window.Auth) {
         let _i18nPreloadedForAuth = false;
+        const _teardownSensitiveUiForAuth = function () {
+            if (_loadMangaController) {
+                _loadMangaController.abort();
+                _loadMangaController = null;
+            }
+            stopRestorePolling();
+            if (window.ScanProgress) ScanProgress.stop();
+            if (window.ScraperSettings) ScraperSettings.stopPolling();
+            if (window.Logs && typeof Logs.stopAutoRefresh === "function") Logs.stopAutoRefresh();
+            if (window.Scraper && Scraper.isOpen()) Scraper.closeSingleModal();
+            if (window.UiShell) UiShell.closeAllMenus();
+            if (window.Bookshelf) Bookshelf.resetUI();
+            state.shelfId = "";
+            if (window.ContextMenu) ContextMenu.hide(true);
+            if (window.FolderBrowser && FolderBrowser.isOpen()) FolderBrowser.close();
+            if (window.AppReset && AppReset.isOpen()) AppReset.close();
+            if (window.Reader && Reader.isOpen()) Reader.close({ skipReturnPreview: true });
+            if (DOM.coverUploadModal && DOM.coverUploadModal.style.display !== "none") closeCoverUploadModal();
+            if (DOM.renameModal && DOM.renameModal.style.display !== "none") closeRenameModal();
+            if (DOM.deleteModal && DOM.deleteModal.style.display !== "none") closeDeleteModal();
+            if (DOM.cacheClearModal && DOM.cacheClearModal.style.display !== "none") closeCacheClearModal();
+            if (DOM.logsModal && DOM.logsModal.style.display !== "none") closeLogsModal();
+            if (DOM.settingsModal && DOM.settingsModal.style.display !== "none") closeSettingsModal();
+            if (DOM.lightbox && DOM.lightbox.style.display !== "none") closeLightbox();
+            if (DOM.preview && DOM.preview.style.display !== "none") closeMangaPreview();
+            if (window.FilterPanel) {
+                FilterPanel.setDefinitions([]);
+                FilterPanel.close();
+            }
+            state.mangaItems = [];
+            state.total = 0;
+            state.previewManga = null;
+            state.lightboxManga = null;
+            if (DOM.mangaGrid) {
+                DOM.mangaGrid.innerHTML = "";
+                if (DOM.gridLoadingOverlay) DOM.mangaGrid.appendChild(DOM.gridLoadingOverlay);
+                DOM.mangaGrid.style.display = "none";
+            }
+            if (DOM.viewBar) DOM.viewBar.style.display = "none";
+            if (DOM.appFooter) DOM.appFooter.style.display = "none";
+            if (DOM.emptyState) DOM.emptyState.style.display = "none";
+        };
         Auth.init({
             tt: _tt,
             openOverlay: openOverlay,
             closeOverlay: closeOverlay,
             onBeforePrompt: async function () {
+                _teardownSensitiveUiForAuth();
                 if (!_i18nPreloadedForAuth) {
                     _i18nPreloadedForAuth = true;
                     await I18n.load(state.lang);
@@ -4881,51 +3601,14 @@ async function initApp() {
             onAuthenticated: async function () {
                 await loadSettings();
                 await I18n.load(state.lang);
-                syncReaderSettingsUI();
+                if (window.Reader) Reader.syncSettingsUI();
                 if (window.UiShell) {
                     UiShell.syncSort(state.sort);
                     UiShell.syncTheme(state.theme);
                 }
             },
             onLogout: function () {
-                stopRestorePolling();
-                if (window.ScanProgress) ScanProgress.stop();
-                if (window.ScraperSettings) {
-                    ScraperSettings.stopPolling();
-                }
-                if (window.Scraper && Scraper.isOpen()) {
-                    Scraper.closeSingleModal();
-                }
-                if (window.UiShell) UiShell.closeAllMenus();
-                if (window.Bookshelf) Bookshelf.resetUI();
-                state.shelfId = "";
-                if (window.ContextMenu) ContextMenu.hide(true);
-                if (window.FolderBrowser && FolderBrowser.isOpen()) FolderBrowser.close();
-                if (window.AppReset && AppReset.isOpen()) AppReset.close();
-                if (DOM.reader && DOM.reader.style.display !== "none") closeReader();
-                if (DOM.coverUploadModal && DOM.coverUploadModal.style.display !== "none") closeCoverUploadModal();
-                if (DOM.renameModal && DOM.renameModal.style.display !== "none") closeRenameModal();
-                if (DOM.deleteModal && DOM.deleteModal.style.display !== "none") closeDeleteModal();
-                if (DOM.cacheClearModal && DOM.cacheClearModal.style.display !== "none") closeCacheClearModal();
-                if (DOM.logsModal && DOM.logsModal.style.display !== "none") closeLogsModal();
-                if (DOM.settingsModal && DOM.settingsModal.style.display !== "none") closeSettingsModal();
-                if (DOM.lightbox && DOM.lightbox.style.display !== "none") closeLightbox();
-                if (DOM.preview && DOM.preview.style.display !== "none") closeMangaPreview();
-                if (window.FilterPanel) {
-                    FilterPanel.setDefinitions([]);
-                    FilterPanel.close();
-                }
-                state.mangaItems = [];
-                state.total = 0;
-                state.previewManga = null;
-                state.lightboxManga = null;
-                if (DOM.mangaGrid) {
-                    DOM.mangaGrid.innerHTML = "";
-                    DOM.mangaGrid.style.display = "none";
-                }
-                if (DOM.viewBar) DOM.viewBar.style.display = "none";
-                if (DOM.appFooter) DOM.appFooter.style.display = "none";
-                if (DOM.emptyState) DOM.emptyState.style.display = "none";
+                _teardownSensitiveUiForAuth();
                 showToast(_tt("auth.logged_out", null, "已登出"), "info");
             },
         });
@@ -4937,7 +3620,7 @@ async function initApp() {
 
     // 初始化語言（須在 loadSettings 之後，確保 state.lang 已設定）
     await I18n.load(state.lang);
-    syncReaderSettingsUI();
+    if (window.Reader) Reader.syncSettingsUI();
     if (window.UiShell) {
         UiShell.syncSort(state.sort);
         UiShell.syncTheme(state.theme);

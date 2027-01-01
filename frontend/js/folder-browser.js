@@ -24,6 +24,7 @@
     let _dom = null;
     let _initialized = false;
     let _loading = false;
+    let _loadSeq = 0;
     let _currentPath = "";
     let _parentPath = null;
 
@@ -109,7 +110,8 @@
     }
 
     async function _loadDirectory(targetPath) {
-        if (_loading || !_dom || typeof _deps.apiCall !== "function") return;
+        if (!_dom || typeof _deps.apiCall !== "function") return;
+        const seq = ++_loadSeq;
         _loading = true;
         if (_dom.upBtn) _dom.upBtn.disabled = true;
         if (_dom.confirmBtn) _dom.confirmBtn.disabled = true;
@@ -118,6 +120,7 @@
         const query = targetPath ? "?path=" + encodeURIComponent(targetPath) : "";
         try {
             const data = await _deps.apiCall("/folders" + query);
+            if (seq !== _loadSeq) return;
             if (!data) {
                 throw new Error("empty_response");
             }
@@ -134,6 +137,7 @@
             _renderList(data.folders || []);
             _setStatus("", "");
         } catch (err) {
+            if (seq !== _loadSeq) return;
             const detail = err && err.message && err.message !== "empty_response" ? "：" + err.message : "";
             _setStatus(
                 _t("folder_browser.load_failed", null, "無法讀取目錄清單") + detail,
@@ -142,12 +146,16 @@
             if (_dom.upBtn) _dom.upBtn.disabled = _parentPath === null;
             if (_dom.confirmBtn) _dom.confirmBtn.disabled = !_currentPath;
         } finally {
-            _loading = false;
+            if (seq === _loadSeq) {
+                _loading = false;
+            }
         }
     }
 
     function open(initialPath) {
         if (!_dom || !_dom.modal) return;
+        _loadSeq += 1;
+        _loading = false;
         _currentPath = "";
         _parentPath = null;
         if (_dom.list) _dom.list.innerHTML = "";
@@ -161,6 +169,8 @@
 
     function close() {
         if (!_dom || !_dom.modal) return;
+        _loadSeq += 1;
+        _loading = false;
         const modal = _dom.modal;
         if (typeof _deps.closeOverlay === "function") {
             _deps.closeOverlay(modal, function () {

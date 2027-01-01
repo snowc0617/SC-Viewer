@@ -12,6 +12,7 @@ SC-Viewer 標籤管理模組
 """
 
 import json
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -19,6 +20,14 @@ from typing import Any, Callable, Optional
 
 from .paths import CONFIG_DIR
 from .utils import atomic_write_json, safe_print as _safe_print
+
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+DEFAULT_TAG_COLOR = "#6366f1"
+
+
+def is_valid_hex_color(color: object) -> bool:
+    """驗證標籤色碼是否為合法 6 位 #RRGGBB 格式。"""
+    return isinstance(color, str) and bool(HEX_COLOR_RE.match(color))
 
 USER_CONFIG_DIR = CONFIG_DIR
 TAG_DEFINITIONS_FILE = USER_CONFIG_DIR / "tag_definitions.json"
@@ -160,7 +169,31 @@ class TagManager:
             self._unsaved_auto_def_ids.clear()
             return False
 
-    def add_definition(self, name: str, color: str = "#6366f1", is_auto: bool = False) -> Optional[dict]:
+    def get_definition(self, tag_id: str) -> Optional[dict]:
+        """依 ID 取得單一標籤定義（不存在回傳 None）。"""
+        with self._lock:
+            for tag in self._definitions:
+                if tag["id"] == tag_id:
+                    return dict(tag)
+            return None
+
+    def is_auto_tag(self, tag_id: str) -> bool:
+        """判斷指定標籤 ID 是否為系統自動解析之標籤。"""
+        with self._lock:
+            return any(t.get("id") == tag_id and bool(t.get("is_auto")) for t in self._definitions)
+
+    def has_definition_name(self, name: str, exclude_id: Optional[str] = None) -> bool:
+        """檢查是否已存在同名標籤定義（不分大小寫；可排除指定 tag_id 供改名檢查）。"""
+        norm = name.strip().lower()
+        if not norm:
+            return False
+        with self._lock:
+            return any(
+                t["id"] != exclude_id and t.get("name", "").strip().lower() == norm
+                for t in self._definitions
+            )
+
+    def add_definition(self, name: str, color: str = DEFAULT_TAG_COLOR, is_auto: bool = False) -> Optional[dict]:
         """
         新增標籤定義
         :param name: 標籤名稱
@@ -339,15 +372,21 @@ class TagManager:
 
     def import_definitions(self, data: bytes) -> tuple[int, int]:
         """
-        從 JSON 位元組匯入標籤定義（合併模式：保留現有，追加新標籤）
+        從 JSON 位元組匯入標籤定義（合併模式：保留現有，追加新標籤）。
+        若 JSON 無法解析或頂層結構非 {"tags": [...]}，擲出 ValueError 供 API 回傳 400。
         :param data: JSON 位元組
         :return: (added_count, skipped_count)
         """
         try:
             imported = json.loads(data.decode("utf-8"))
-            imported_tags = imported.get("tags", [])
-        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
-            return 0, 0
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as e:
+            raise ValueError("無法解析 JSON 檔案") from e
+
+        if not isinstance(imported, dict):
+            raise ValueError("匯入檔案頂層必須為 JSON 物件")
+        imported_tags = imported.get("tags")
+        if not isinstance(imported_tags, list):
+            raise ValueError("匯入檔案缺少有效的 tags 陣列")
 
         with self._lock:
             existing_names = {t["name"].lower() for t in self._definitions}
@@ -355,16 +394,23 @@ class TagManager:
             skipped = 0
 
             for tag in imported_tags:
-                name = tag.get("name", "").strip()
+                if not isinstance(tag, dict):
+                    continue
+                raw_name = tag.get("name")
+                if not isinstance(raw_name, str):
+                    continue
+                name = raw_name.strip()
                 if not name:
                     continue
                 if name.lower() in existing_names:
                     skipped += 1
                     continue
+                raw_color = tag.get("color", DEFAULT_TAG_COLOR)
+                color = raw_color if is_valid_hex_color(raw_color) else DEFAULT_TAG_COLOR
                 new_tag = {
                     "id": uuid.uuid4().hex[:8],
                     "name": name,
-                    "color": tag.get("color", "#6366f1"),
+                    "color": color,
                 }
                 self._definitions.append(new_tag)
                 existing_names.add(name.lower())
@@ -373,7 +419,7 @@ class TagManager:
             if added > 0 and not self._save_definitions():
                 # 寫盤失敗：回滾本次新增定義
                 del self._definitions[-added:]
-                return 0, skipped
+                raise OSError("標籤定義寫入失敗")
 
             return added, skipped
 

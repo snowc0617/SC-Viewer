@@ -39,7 +39,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 ENTRY = "run.py"
 OUTPUT_DIR = "dist"
 APP_NAME = "SC-Viewer"
-APP_VERSION = "0.9.1"
+APP_VERSION = "0.9.2"
 EXE_NAME = f"{APP_NAME}.exe"
 
 # 執行期在 exe 旁自動建立的個人資料目錄（發布前必須清除，避免洩漏開發者設定）

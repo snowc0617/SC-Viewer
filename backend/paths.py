@@ -133,16 +133,14 @@ def is_read_only() -> bool:
 def get_cors_origins() -> list[str]:
     """
     取得允許的 CORS 來源清單：
-    - 若明確設定 SCVIEWER_CORS_ORIGINS（逗號分隔），採用該清單
-    - 無頭模式或已啟用認證且未指定白名單時，回傳空清單（僅允許同源請求）
-    - 本機桌面模式預設回傳 ["*"] 維持向後相容
+    - 僅在使用者明確設定 SCVIEWER_CORS_ORIGINS（逗號分隔）時開放指定來源
+    - 無論桌面模式或無頭／認證模式，預設皆回傳空清單（僅允許同源請求），
+      避免本機瀏覽外部惡意網頁時被跨站存取 localhost API
     """
     raw = os.environ.get("SCVIEWER_CORS_ORIGINS", "").strip()
     if raw:
         return [origin.strip() for origin in raw.split(",") if origin.strip()]
-    if is_headless() or bool(os.environ.get("SCVIEWER_AUTH_PASS", "").strip()):
-        return []
-    return ["*"]
+    return []
 
 
 def get_trusted_proxies() -> list[str]:
@@ -194,6 +192,22 @@ def get_cache_prune_interval_sec() -> int:
         return max(0, int(raw))
     except ValueError:
         return 1800
+
+
+def get_auto_scan_interval_min() -> int:
+    """
+    取得背景定時增量掃描的間隔分鐘數，預設 0（停用）。
+    設為正整數時啟用（最小 1 分鐘），適用於 NAS 外部工具新增漫畫時自動同步。
+    可由 SCVIEWER_AUTO_SCAN_INTERVAL_MIN 覆寫。
+    """
+    raw = os.environ.get("SCVIEWER_AUTO_SCAN_INTERVAL_MIN", "").strip()
+    if not raw:
+        return 0
+    try:
+        val = int(raw)
+        return val if val > 0 else 0
+    except ValueError:
+        return 0
 
 
 # 匯入時計算一次預設常數（供各管理器維持原變數名稱並相容測試 monkeypatch）

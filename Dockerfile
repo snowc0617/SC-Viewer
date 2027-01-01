@@ -18,9 +18,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 安裝可選系統相依：unar 供 rarfile 讀取 RAR/CBR（Debian main 套件，支援 RAR4/RAR5）
+# 安裝可選系統相依：
+# - unar：供 rarfile 讀取 RAR/CBR（Debian main 套件，支援 RAR4/RAR5）
+# - gosu：供 docker-entrypoint.sh 依 PUID/PGID 降權為非 root 執行
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unar \
+    && apt-get install -y --no-install-recommends unar gosu \
     && rm -rf /var/lib/apt/lists/*
 
 # 先安裝 Python 依賴以善用 Docker 層快取
@@ -34,6 +36,11 @@ COPY frontend /app/frontend
 COPY icon /app/icon
 COPY logo /app/logo
 
+# 複製非 root 降權入口腳本並強制 LF 換行（避免 Windows 簽出帶入 CRLF）
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # 建立預設掛載目錄
 RUN mkdir -p /manga /config /cache
 
@@ -44,4 +51,5 @@ EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import os, urllib.request; port = os.environ.get('SCVIEWER_PORT', '8765'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/auth/status', timeout=3)" || exit 1
 
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["python", "server.py"]

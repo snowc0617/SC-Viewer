@@ -75,6 +75,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="啟用唯讀模式，禁止修改或刪除漫畫檔案（對應 SCVIEWER_READ_ONLY=1）",
     )
+    parser.add_argument(
+        "--auto-scan-interval",
+        type=int,
+        default=None,
+        help="背景定時增量掃描間隔分鐘數，0 為停用（覆寫 SCVIEWER_AUTO_SCAN_INTERVAL_MIN）",
+    )
     return parser.parse_args()
 
 
@@ -90,6 +96,8 @@ def _apply_env_from_args(args: argparse.Namespace) -> None:
         os.environ["SCVIEWER_LOCK_MANGA_DIR"] = "1"
     if args.read_only:
         os.environ["SCVIEWER_READ_ONLY"] = "1"
+    if args.auto_scan_interval is not None:
+        os.environ["SCVIEWER_AUTO_SCAN_INTERVAL_MIN"] = str(max(0, args.auto_scan_interval))
     if not os.environ.get("SCVIEWER_HEADLESS", "").strip():
         os.environ["SCVIEWER_HEADLESS"] = "1"
 

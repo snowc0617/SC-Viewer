@@ -83,18 +83,47 @@
     }
 
     /**
-     * 啟動單張 URL 的背景預載（若已在快取中則刷新 LRU 順序）
+     * 確保快取條目的圖片已完成點陣圖解碼（共用同一 Promise，避免重複呼叫 decode）
      * @param {string} url
-     * @returns {{ img: HTMLImageElement, status: string }}
+     * @param {{ img: HTMLImageElement, status: string, decoded: boolean, decodePromise: Promise<void>|null }} entry
+     * @returns {Promise<void>}
+     */
+    function _decodeEntry(url, entry) {
+        if (!entry || entry.decoded) {
+            return Promise.resolve();
+        }
+        if (entry.decodePromise) {
+            return entry.decodePromise;
+        }
+        var finish = function () {
+            entry.decoded = true;
+            entry.decodePromise = null;
+            if (preloadCache.get(url) === entry) {
+                entry.status = "ready";
+            }
+        };
+        if (typeof entry.img.decode === "function") {
+            entry.decodePromise = entry.img.decode().then(finish, finish);
+            return entry.decodePromise;
+        }
+        finish();
+        return Promise.resolve();
+    }
+
+    /**
+     * 啟動單張 URL 的背景預載與背景解碼（若已在快取中則刷新 LRU 順序）
+     * @param {string} url
+     * @returns {{ img: HTMLImageElement, status: string, decoded: boolean, decodePromise: Promise<void>|null }}
      */
     function _ensurePreloadEntry(url) {
         var existing = preloadCache.get(url);
         if (existing) {
-            // 若圖片已完整且有效，直接標記為 ready；若曾失敗則丟棄重抓
+            // 若圖片已完整且有效，刷新 LRU 並補齊背景解碼；若曾失敗則丟棄重抓
             if (existing.img.complete) {
                 if (existing.img.naturalWidth > 0) {
                     existing.status = "ready";
                     _cacheSet(url, existing);
+                    if (!existing.decoded) _decodeEntry(url, existing);
                     return existing;
                 }
                 preloadCache.delete(url);
@@ -106,12 +135,12 @@
 
         var img = new Image();
         img.decoding = "async";
-        var entry = { img: img, status: "loading" };
+        var entry = { img: img, status: "loading", decoded: false, decodePromise: null };
         _cacheSet(url, entry);
 
         img.addEventListener("load", function () {
             if (preloadCache.get(url) === entry) {
-                entry.status = "ready";
+                _decodeEntry(url, entry);
             }
         }, { once: true });
 
@@ -126,15 +155,33 @@
     }
 
     /**
-     * 等待圖片解碼完成後執行回呼（decode 不可用或拒絕時安全降級）
-     * @param {HTMLImageElement} img
-     * @param {function} done
+     * 等待一組 DOM <img> 皆完成解碼（供雙頁 3D 翻頁動畫於開播前確保紋理就緒）
+     * @param {HTMLImageElement[]} imgs
+     * @param {function(): void} done
      */
-    function _decodeThen(img, done) {
-        if (typeof img.decode === "function") {
-            img.decode().then(done, done);
-        } else {
-            done();
+    function decodeImages(imgs, done) {
+        var cb = typeof done === "function" ? done : function () {};
+        if (!Array.isArray(imgs) || imgs.length === 0) {
+            cb();
+            return;
+        }
+        var remaining = imgs.length;
+        function settle() {
+            remaining -= 1;
+            if (remaining === 0) cb();
+        }
+        for (var i = 0; i < imgs.length; i += 1) {
+            var el = imgs[i];
+            if (!el) {
+                settle();
+            } else if (typeof el.decode === "function") {
+                el.decode().then(settle, settle);
+            } else if (el.complete) {
+                settle();
+            } else {
+                el.addEventListener("load", settle, { once: true });
+                el.addEventListener("error", settle, { once: true });
+            }
         }
     }
 
@@ -158,20 +205,24 @@
         var entry = _ensurePreloadEntry(url);
         var img = entry.img;
 
-        // 已在記憶體中載入完成：立即回調，完全不觸發載入覆蓋層
+        // 已在記憶體中載入且完成解碼：立即回調，完全不觸發載入覆蓋層
         if (img.complete && img.naturalWidth > 0) {
-            entry.status = "ready";
-            onReady(url, true);
+            if (entry.decoded) {
+                entry.status = "ready";
+                onReady(url, true);
+                return seq;
+            }
+            _decodeEntry(url, entry).then(function () {
+                if (seq !== pageLoadSeq) return;
+                onReady(url, false);
+            });
             return seq;
         }
 
         var handleSuccess = function () {
             if (seq !== pageLoadSeq) return;
-            _decodeThen(img, function () {
+            _decodeEntry(url, entry).then(function () {
                 if (seq !== pageLoadSeq) return;
-                if (preloadCache.get(url) === entry) {
-                    entry.status = "ready";
-                }
                 onReady(url, false);
             });
         };
@@ -219,7 +270,7 @@
         for (var j = 0; j < validUrls.length; j += 1) {
             var entry = _ensurePreloadEntry(validUrls[j]);
             entries.push({ url: validUrls[j], entry: entry });
-            if (!(entry.img.complete && entry.img.naturalWidth > 0)) {
+            if (!(entry.img.complete && entry.img.naturalWidth > 0 && entry.decoded)) {
                 allInstant = false;
             }
         }
@@ -251,19 +302,24 @@
         entries.forEach(function (item) {
             var img = item.entry.img;
             if (img.complete && img.naturalWidth > 0) {
-                item.entry.status = "ready";
-                imageMap[item.url] = img;
-                settleOne();
+                if (item.entry.decoded) {
+                    item.entry.status = "ready";
+                    imageMap[item.url] = img;
+                    settleOne();
+                    return;
+                }
+                _decodeEntry(item.url, item.entry).then(function () {
+                    if (seq !== pageLoadSeq) return;
+                    imageMap[item.url] = img;
+                    settleOne();
+                });
                 return;
             }
 
             img.addEventListener("load", function () {
                 if (seq !== pageLoadSeq) return;
-                _decodeThen(img, function () {
+                _decodeEntry(item.url, item.entry).then(function () {
                     if (seq !== pageLoadSeq) return;
-                    if (preloadCache.get(item.url) === item.entry) {
-                        item.entry.status = "ready";
-                    }
                     imageMap[item.url] = img;
                     settleOne();
                 });
@@ -417,6 +473,7 @@
         STRIP_EAGER_COUNT: STRIP_EAGER_COUNT,
         loadPage: loadPage,
         loadPages: loadPages,
+        decodeImages: decodeImages,
         preloadAround: preloadAround,
         preloadUrls: preloadUrls,
         cancelPageLoad: cancelPageLoad,

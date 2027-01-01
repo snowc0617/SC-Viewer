@@ -54,7 +54,8 @@
         if (!text) return null;
         if (params && typeof params === "object") {
             Object.keys(params).forEach(function (k) {
-                text = text.replace("{" + k + "}", params[k]);
+                var val = params[k] === undefined || params[k] === null ? "" : String(params[k]);
+                text = text.replace("{" + k + "}", function () { return val; });
             });
         }
         return text;

@@ -189,7 +189,12 @@
         var ok = true;
         try {
             status = await deps.apiCall("/status");
-        } catch {
+        } catch (err) {
+            if (err && err.authRequired) {
+                inFlight = false;
+                stop();
+                return;
+            }
             // 掃描期間後端可能忙碌，忽略單次失敗，下個週期重試
             ok = false;
         } finally {

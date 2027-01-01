@@ -10,9 +10,41 @@
 
 ## v0.9.2-alpha — 閱讀器雙頁顯示、首頁半邊／雙邊調整與 3D 翻頁動畫
 
-**日期**：2026-12-31
+**日期**：2026-12-31（2027-01-01 QA 與資安全面加固）
+
+### 資安加固與 QA 漏洞修復（2027-01-01）
+
+- **高風險資安修補（S1–S3）**：
+  - **[S1] 跨站本機存取防護（`backend/paths.py`、`backend/main.py`）**：收緊桌面模式預設 CORS 為 `[]`（僅允許同源，除非明確設定 `SCVIEWER_CORS_ORIGINS`）；限制 `GET /api/folders` 與 `POST /api/select-folder-path` 僅在無頭模式開放（桌面模式回 403）；中介層新增跨站狀態變更請求防護（`Origin`／`Sec-Fetch-Site` 檢查，未授權跨來源 `POST`/`PUT`/`DELETE`/`PATCH` 回 403）。
+  - **[S2] 縮圖路徑穿越防護（`backend/thumbnail.py`、`backend/main.py`）**：新增 `SAFE_CACHE_ID_RE` 與 `_safe_resolve_under()` 嚴格驗證漫畫 ID 與快取路徑邊界，並強制 `/api/thumbnail/{manga_id}` 僅對書庫內有效漫畫提供縮圖。
+  - **[S3] 封面標題 DOM XSS 修復（`frontend/js/app.js`、`i18n.js`、`css/style.css`、`lang/*.json`）**：將 `#cover-upload-title` 由 `innerHTML` 改為 `textContent` 搭配 CSS `white-space: pre-line` 與 `\n` 換行符；同步修正 `I18n.t()` 改用函式回傳替換值避免 `$&` 特殊字元誤替換。
+- **中高風險資安與輸入驗證加固（S4–S7）**：
+  - **[S4] 圖片代理與防解壓炸彈（`backend/scrapers/http_client.py`、`backend/main.py`）**：圖片代理改採嚴格點陣圖白名單（`jpeg`/`png`/`webp`/`gif`/`avif`，明文拒絕 `image/svg+xml`），回應附加 `Content-Security-Policy: default-src 'none'; sandbox`；`gzip`/`deflate` 解壓改以 `zlib.decompressobj` 受限解壓防 Gzip Bomb OOM。
+  - **[S5] 上傳分塊控管與壓縮檔讀取上限（`backend/main.py`、`backend/scrapers/local_meta.py`）**：`POST /api/set-cover/{id}`（20MB）與 `POST /api/tags/import`（2MB）改為前置副檔名驗證＋分塊串流上限控管（超額即回 HTTP 413）；壓縮檔讀取改用 `open().read(max_bytes + 1)` 限制實際解壓大小。
+  - **[S6] 401 認證生命週期補強（`frontend/js/app.js`、`logs.js`、`scraper-settings.js`、`scan-progress.js`、`css/style.css`）**：`Auth.onBeforePrompt` 統一停止全部背景輪詢、關閉右鍵選單與閱讀器（不重開詳情頁）並清空敏感 DOM；各輪詢器遇 `err.authRequired` 立即中止；`.auth-login-modal` `z-index` 提升至 `2600`（高於 `.context-menu` `2500`）。
+  - **[S7] CSP 標頭與參數白名單驗證（`backend/main.py`、`backend/tags.py`、`frontend/js/tags.js`）**：補齊預設 `Content-Security-Policy` 標頭；`PUT /api/settings` 補齊 `theme`、`sort`、`order`、`lang`、`last_page` 嚴格驗證；標籤色碼驗證 `#RRGGBB`；標籤匯出 `window.open` 補上 `noopener,noreferrer`。
+- **前後端功能性 QA 修復（B1–B6）**：
+  - **[B1]** 修復 `GET /api/manga` 的 `file_type` 過濾（依真實掃描器 `type` 欄位比對並相容舊式測試旗標）。
+  - **[B2]** 對 `X-Page-Filename` 標頭套用百分號編碼，解決內頁含中文／日文等非 ASCII 檔名觸發 HTTP 500。
+  - **[B3]** 修復 `PUT /api/manga/{id}/rename` 遷移順序，保留新自動標籤與使用者手動標籤、同步更新自訂封面路徑、清理舊 ID 快取並修正日誌輸出（同步於 `TagManager` 補上公開 `is_auto_tag()` 消除私有 `_definitions` 跨模組存取）。
+  - **[B4]** 標籤定義 CRUD 改採 Pydantic 驗證模型，區分重複名稱（409）與寫盤失敗（500），改名補齊重名檢查，並強化 `POST /api/tags/import` 結構驗證（非物件 JSON 回 400）。
+  - **[B5]** 修復空書庫 `checkExistingScan()` 30 次無延遲迴圈；`loadManga()` 改採 `AbortController` + 請求序號中止過期請求；`Reader.close({ skipReturnPreview: true })` 與退場序號保護；空書庫尊重 `canChangeFolder`；補齊 `tags.js`、`next-episode.js`、`cover-picker.js`、`folder-browser.js` 非同步競態防護。
+  - **[B6]** 切換書籤保留捲動位置並於「僅顯示書籤」模式下即時移出；模態框開啟時隔離背景頁快捷鍵；閱讀器右鍵不誤觸發拖曳；修復 4 處對話框按鈕鎖死 `disabled`；移除 `index.html` 空白 `<img src="">`、修復 `logs.js` 智慧捲底與 J6 降級分支、啟動主題載入傳 `persist=false`、`beforeunload` 補 `keepalive: true`；後端改名／刪除補上掃描互斥（409）、Windows 非法字元／保留裝置名阻擋與大小寫原地改名支援。
+  - 新增 `tests/test_qa_security_fixes.py`（11 項回歸測試），全量 `pytest` **322 passed**。
 
 ### 新增功能
+
+- **單頁微景深呼吸切換（Depth Crossfade）、詳情頁預設高亮「雙頁閱讀」與全模式滾輪翻頁（`frontend/js/reader-single.js`、`reader-wheel.js`、`reader-toolbar.js`、`app.js`、`backend/settings.py`、`backend/main.py`）**：
+  - **單頁微景深呼吸切換動畫（`reader_single_page_anim`）**：新增獨立模組 `reader-single.js`，於單頁翻頁時在 `#reader-single-transition` 疊層播放 280ms 具方向感的微景深呼吸切換（往後翻：舊頁退後微縮並 `4px` 失焦淡出、新頁自微前景對焦淡入；往前翻：鏡像對稱），採離屏解碼就緒＋雙 `rAF` 同步開播、快速連翻／縮放即時收尾並自動尊重 `prefers-reduced-motion`；同步於後端 `SettingsManager`／`PUT /api/settings`、設定頁「閱讀器偏好」與單頁模式摺疊工具面板新增獨立開關並持久化，三語語言包同步對齊（總計 455 個鍵）。
+  - **詳情頁預設高亮改為「雙頁閱讀」並移至第一位，並將「翻頁式閱讀」更名為「單頁閱讀」**：調整 `#manga-preview` 動作列，將 `#preview-read-double`（雙頁閱讀，`btn-primary`）移至最左側第一位，`#preview-read-page`（單頁閱讀）調整為次要按鈕 `btn-secondary`，並同步更新三語語言包（`preview.page_mode`、`reader.page_mode`、`reader.page`）與閱讀模式切換提示文字。
+  - **設定頁「每頁顯示數量」支援自訂輸入（10～100）**：於下拉選單旁新增自訂數字輸入框（`#per-page-input`，自動夾取 `10`～`100`，支援 Enter／失焦套用並與預設下拉選單雙向同步）；`PUT /api/settings` 同步驗證 `per_page` 為 `10`～`100` 整數；修復閱讀器工具面板 4 檔圖片畫質於舊 3 欄格線中換行破版問題。
+  - **全模式滑鼠滾輪翻頁與統一縮放手勢（`reader-wheel.js`）**：單頁與雙頁模式改為無修飾鍵滑鼠滾輪直接翻頁（向下＝下一頁／下一組、向上＝上一頁／上一組，並相容水平滾輪），內建 50px 觸控板累積門檻與 220ms 冷卻防連跳；長條模式維持原生平滑上下捲動瀏覽；三模式統一由 `Ctrl / Cmd / Alt + 滾輪`（含觸控板捏合）執行滑鼠指向式縮放。
+
+- **Linux NAS / Docker P3 體驗強化（非同步增量重掃、背景定時掃描、閱讀器圖片壓縮傳輸與 `PUID`/`PGID` 非 root 降權）**：
+  - **非同步重掃與增量／完整雙模式（`backend/main.py`、`frontend/js/app.js`、`index.html`）**：`POST /api/rescan` 改為立即回傳 HTTP `202 Accepted` 並於背景執行（防反向代理 60 秒 504 逾時），預設走快速增量掃描（`mode=incremental`），另提供 `mode=full` 與頂欄「⋯」更多選單「完整重新掃描」項目；`_ScanState` 新增原子防重入 `try_begin()` 與 `scan_generation`／`last_scan_error`／`last_scan_mode`／`last_scan_at` 狀態快照。
+  - **背景定時增量掃描（`backend/paths.py`、`backend/main.py`、`server.py`、`docker-compose.yml`）**：新增 `SCVIEWER_AUTO_SCAN_INTERVAL_MIN` 環境變數與 `--auto-scan-interval` CLI 參數（預設 `0` 停用）；於 `lifespan` 背景定期以 ScanCache v2 檢查書庫變更，無變動零寫盤直接跳過，偵測到外部增刪才背景執行增量同步。
+  - **閱讀器圖片選配壓縮傳輸與 PDF 輸出 WebP／JPEG（`backend/thumbnail.py`、`backend/pdf.py`、`backend/settings.py`、`backend/main.py`、`frontend/js/reader-toolbar.js`、`app.js`、`index.html`）**：`GET /api/manga/{id}/page/{idx}` 新增 `quality=original|high|balanced|saver` 與 `fmt=auto|webp|jpeg` 參數，透過 `ThumbnailManager` 共用轉檔管線與 `.thumb_cache/page_transcode/` 磁碟快取（納入 `prune_page_thumbs()` 統一 LRU 淘汰與 `clean_orphans()` 孤兒清理），動態 GIF 與 ≤ 150KB 且未超寬之 JPEG/WebP 智慧旁路保留原檔；PDF 改由 `render_pdf_page_pil()` 直接編碼為高效率 WebP／JPEG 取代無損 PNG；閱讀器摺疊工具面板與設定頁同步新增「圖片畫質」切換並持久化 `reader_image_quality`，三語語言包補齊 10 個翻譯鍵（總計 453 個鍵 100% 對齊）。
+  - **Docker 非 root 權限降權（`docker-entrypoint.sh`、`Dockerfile`、`docker-compose.yml`）**：新增 `gosu` 與 LF 換行之 `docker-entrypoint.sh`，支援 `PUID`/`PGID` 環境變數並精準修正 `/config` 與 `/cache` 擁有者不符之檔案（相容從舊版 root 升級、不拖慢萬張快取重啟且絕不觸碰 `/manga`），未設定時 100% 維持既有行為；同步補齊切換目錄 409 競態保護、`CancelledError` 狀態鎖釋放、EXIF 方向自動轉正與長條畫質切換縮放同步；新增 `tests/test_p3_nas_features.py`（10 項測試，全量 `pytest` **295 passed**）與真實 `server.py` 端對端驗證通過。
 
 - **書架分類功能（`backend/shelves.py`、`backend/main.py`、`frontend/js/bookshelf.js`、`bookshelf-assign.js`、`context-menu.js`、`app.js`、`style.css`）**：
   - 新增 `ShelfManager`（`user_config/shelves.json`，執行緒安全 `RLock` ＋原子寫入＋P3 寫盤失敗回滾）：當漫畫目錄具備子資料夾結構（如 `資料庫/ABC/漫畫1`、`資料庫/DEF/漫畫1`）時，自動依第一層子資料夾產生預設書架（`ABC`、`DEF`）；亦支援使用者自訂書架建立、重命名與刪除，並完整整合漫畫改名遷移、刪除清理與 `/api/app/reset` 重置，絕不移動或刪除原始漫畫檔案。
@@ -36,13 +68,20 @@
   - 對話框標題列新增「全部展開／全部收合」切換鈕（`#settings-toggle-all`，`settings.expand_all` / `settings.collapse_all` 三語對齊，總計 399 個翻譯鍵），採原生 Invoker Commands 搭配 `click` 降級並即時同步各分類開合狀態。
 - **雙頁模式 3D 翻頁動畫與設定持久化**：
   - 雙頁切換時播放 420ms 3D 翻書動畫（繞書脊中線翻轉並搭配翻面明暗與落影，僅動畫化 `transform`／`opacity` 走 GPU 合成器；快速連翻與縮放時自動收尾、並自動尊重系統 `prefers-reduced-motion`）。
+  - **修復首次雙頁翻頁透明框閃現**：`ReaderPreloader` 背景預載補齊主動 `img.decode()` 與 `decoded` 狀態追蹤（不再因命中快取而跳過解碼），並提供 `decodeImages()`；`ReaderDouble` 改為兩階段啟動（先於 `.is-preparing` 等待翻頁 4 張 `<img>` 解碼完成，再切 `.is-active` 並經雙 `rAF` 提交首幀紋理後才加 `.is-playing` 啟動 3D 動畫，並以 `animationend`＋600ms 保底計時器收尾）。
   - 設定對話框新增「閱讀器偏好」卡片（首頁排版、閱讀方向、3D 翻頁動畫與中央書脊黑線四項設定），後端 `backend/settings.py` 與 `PUT /api/settings` 同步持久化並進行型別與值域驗證。
   - 三語語言包（`zh-TW`、`zh-CN`、`en`）同步新增 41 個翻譯鍵（總計 397 個鍵 100% 對齊）。
 
+### 架構重構
+
+- **閱讀器核心自 `app.js` 模組化抽離（`frontend/js/reader.js`、`reader-prefs.js`、`reader-pages.js`、`reader-scroll.js`、`reader-interaction.js`、`reader-controls.js`、`app.js`、`index.html`）**：
+  - 將原本駐留於 `app.js` 的閱讀器生命週期、6 項偏好設定、單／雙頁載入與 UI 更新、長條模式 `stripObserver`、縮放平移手勢與鍵盤／右鍵分發完整拆為 6 個獨立 IIFE 模組（各自嚴格 ≤ 500 行，遵守 J1–J8 與 G1），透過單一門面 `window.Reader` 與主程式接線。
+  - 順手補強閱讀器快速連開請求序號競態防護、關閉時取消待執行之 `resize` rAF（J3）及移除未使用的 `isClickInNavZone()` 死碼；`app.js` 由 **5,232 行**瘦身至 **3,400 行**（減少 **1,832 行 / 35%**）。
+
 ### 驗證
 
-- `python -m py_compile`、`node --check`、Node.js `reader-double.js` 純邏輯斷言測試全數通過
-- `python -m pytest tests/ -v` 全部 **285 passed**（含新增 `tests/test_shelves.py` 9 項書架自動推導、自訂 CRUD、右鍵歸屬、篩選 API 與回滾測試、`tests/test_duplicates.py` 13 項重複漫畫偵測與篩選 API 測試、`tests/test_scanner_recursive.py` 6 項遞迴／混合資料夾／快取升級與級聯同步測試、`tests/test_reader_double_settings.py` 12 項設定測試）
+- `python -m py_compile`、`node --check`、Node.js `reader-single.js`／`reader-wheel.js`／`reader-double.js` 純邏輯斷言測試全數通過
+- `python -m pytest tests/ -v` 全部 **298 passed**（含新增 `tests/test_p3_nas_features.py`、`tests/test_shelves.py`、`tests/test_duplicates.py`、`tests/test_scanner_recursive.py` 與更新之 `tests/test_reader_double_settings.py` 單頁動畫設定與詳情頁高亮驗證）
 - 真實無頭伺服器 + 瀏覽器 E2E 驗證（首頁半邊／雙邊、書脊 0px 接縫、統一頁碼膠囊與跳頁輸入、摺疊工具面板展開／ESC 收合、關閉中央書脊黑線與 3D 翻頁動畫啟閉持久化、0 Console 錯誤與 0 HTTP 4xx/5xx 失敗）全數通過
 
 ---

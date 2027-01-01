@@ -106,7 +106,9 @@ DEFAULT_SETTINGS = {
     "reader_double_first_single": True,   # 雙頁模式首頁半邊顯示（True=單頁起手，False=雙頁起手）
     "reader_double_direction": "rtl",     # 雙頁模式閱讀方向：rtl（右至左，日漫）/ ltr（左至右）
     "reader_page_turn_anim": True,        # 雙頁模式 3D 翻頁動畫開關
+    "reader_single_page_anim": True,      # 單頁模式微景深呼吸切換動畫開關
     "reader_spine_shadow": True,          # 雙頁模式中央書脊黑線陰影開關
+    "reader_image_quality": "original",   # 閱讀器圖片畫質：original / high / balanced / saver
 }
 ```
 

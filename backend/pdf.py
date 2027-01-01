@@ -125,6 +125,17 @@ def render_pdf_page_png(pdf_path: Path, page_index: int) -> Optional[bytes]:
     return _render_pdf_page(pdf_path, page_index, PDF_PAGE_MAX_WIDTH)
 
 
+def render_pdf_page_pil(
+    pdf_path: Path, page_index: int, max_width: int = PDF_PAGE_MAX_WIDTH
+) -> Optional[Image.Image]:
+    """
+    渲染 PDF 頁面為閱讀用 PIL Image（略過 PNG 中間編解碼，
+    供 ThumbnailManager 直接編碼為 WebP／JPEG 並落盤快取）。
+    """
+    effective_width = max_width if max_width and max_width > 0 else PDF_PAGE_MAX_WIDTH
+    return _render_pdf_pil(pdf_path, page_index, effective_width)
+
+
 def render_pdf_page_thumb_pil(pdf_path: Path, page_index: int) -> Optional[Image.Image]:
     """渲染 PDF 頁面為縮圖用 PIL Image（略過 PNG 編解碼，供 ThumbnailManager 直接存 JPEG）"""
     return _render_pdf_pil(pdf_path, page_index, PDF_THUMB_MAX_WIDTH)

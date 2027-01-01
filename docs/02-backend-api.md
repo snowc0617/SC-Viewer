@@ -42,11 +42,11 @@ async def lifespan(app: FastAPI):
 | `restoring` | 背景啟動恢復掃描進行中 |
 | `scanning` | 使用者觸發的掃描進行中（select-folder / rescan） |
 
-### CORS 設定
+### CORS 與安全標頭設定
 依執行環境動態決定（`backend.paths.get_cors_origins()`）：
-- 設定 `SCVIEWER_CORS_ORIGINS`（逗號分隔）時僅允許指定來源
-- 無頭模式或已啟用認證且未指定白名單時不開放跨來源（僅允許同源請求）
-- 本機桌面模式預設維持 `allow_origins=["*"]`
+- 僅在明確設定 `SCVIEWER_CORS_ORIGINS`（逗號分隔）時開放指定跨來源
+- 無論本機桌面模式、無頭模式或認證模式，未指定白名單時預設皆回傳 `[]`（僅允許同源請求）
+- 內建跨站狀態變更請求防護（對未獲授權之跨來源 `POST`/`PUT`/`DELETE`/`PATCH` 回傳 HTTP 403）與預設安全標頭（`Content-Security-Policy`、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`）
 
 ---
 
@@ -60,10 +60,10 @@ async def lifespan(app: FastAPI):
 | POST | /api/auth/logout | 清除 Session Cookie 登出 |
 | GET | /api/logs | 取得最近的應用程式日誌（v0.7.11） |
 | DELETE | /api/logs | 清除應用程式日誌與輪替備份（v0.7.11） |
-| GET | /api/folders | 列出伺服器端指定目錄的子資料夾（無頭模式網頁版目錄選擇器；支援 `SCVIEWER_MANGA_DIR` 沙盒與鎖定 403） |
-| POST | /api/select-folder-path | 以伺服器端路徑選取漫畫根目錄並掃描（無頭模式網頁版目錄選擇器；支援沙盒與鎖定 403） |
+| GET | /api/folders | 列出伺服器端指定目錄的子資料夾（僅無頭模式開放，桌面模式回 403；支援 `SCVIEWER_MANGA_DIR` 沙盒與鎖定 403） |
+| POST | /api/select-folder-path | 以伺服器端路徑選取漫畫根目錄並掃描（僅無頭模式開放，桌面模式回 403；支援沙盒與鎖定 403） |
 | POST | /api/select-folder | 選取漫畫根目錄（原生 tkinter 對話框；無頭模式回 400、鎖定時回 403） |
-| POST | /api/rescan | 重新掃描漫畫目錄 |
+| POST | /api/rescan | 非同步觸發背景重新掃描（預設增量 `mode=incremental`，可選 `mode=full`，立即回傳 HTTP `202 Accepted`） |
 | GET | /api/manga | 取得漫畫清單（支援分頁、書架 `shelf_id`、標題與簡介搜尋、排序、書籤／多標籤 `tag_ids` + `tag_mode`／檔案類型／無封面／重複漫畫 `duplicates_only` 過濾） |
 | GET | /api/thumbnail/{manga_id} | 取得漫畫封面縮圖 |
 | POST | /api/open/{manga_id} | 以系統程式開啟漫畫 |
@@ -79,7 +79,7 @@ async def lifespan(app: FastAPI):
 | GET | /api/settings | 取得設定 |
 | PUT | /api/settings | 更新設定 |
 | GET | /api/manga/{id}/pages | 取得漫畫頁面清單 |
-| GET | /api/manga/{id}/page/{index} | 取得頁面原始圖片 |
+| GET | /api/manga/{id}/page/{index} | 取得閱讀頁面圖片（支援 `quality=original\|high\|balanced\|saver` 與 `fmt=auto\|webp\|jpeg` 即時壓縮轉檔；PDF 預設輸出 WebP/JPEG） |
 | GET | /api/manga/{id}/page/{index}/thumb | 取得頁面縮圖 |
 | POST | /api/cache/clear | 清除縮圖快取（保留自訂封面） |
 | GET | /api/cache/stats | 快取統計 |
@@ -118,18 +118,23 @@ async def lifespan(app: FastAPI):
 ### 狀態檢查
 
 **`GET /api/status`**
-回傳伺服器狀態（目錄就緒、漫畫數量、掃描狀態、掃描進度、快取路徑）
+回傳伺服器狀態、掃描進度／完成代號與環境能力旗標：
 
 ```json
 {
     "ready": true, "root_folder": "/path", "manga_count": 30,
     "scan_state": "idle",
     "scan_progress": { "current": 0, "total": 0, "percent": 0, "name": "", "phase": "" },
+    "scan_generation": 1,
+    "last_scan_error": null,
+    "last_scan_mode": "incremental",
+    "last_scan_at": "2027-01-01T07:00:00+00:00",
+    "auto_scan_interval_min": 0,
     "thumb_cache": "..."
 }
 ```
 
-`scan_state`（v1.5.4）：`idle` | `restoring` | `scanning`
+`scan_state`：`idle` | `restoring` | `scanning`；`scan_generation` 每次掃描成功完成單調遞增，`last_scan_error` 記錄最近一次背景掃描失敗訊息，`auto_scan_interval_min` 回報背景定時增量掃描間隔（分鐘，`0` 表示停用）。
 
 `scan_progress`（v0.7.10）：
 
@@ -190,11 +195,16 @@ async def lifespan(app: FastAPI):
   因此切回曾經掃描過的舊庫時會秒開，不會完整重掃（選擇**新**資料夾仍會完整掃描）
 
 **`POST /api/rescan`**
-重新掃描目前已選擇的根目錄（用於新增漫畫後更新）。**永遠執行完整掃描**，以反映資料夾內容的變化。
+非同步觸發背景重新掃描目前已選擇的根目錄，立即回傳 **HTTP `202 Accepted`**（防 Nginx / Cloudflare Tunnel 反向代理 60 秒 504 逾時）。
 
-- 需要先選過目錄，否則 400 錯誤
-- 回傳 `{ "manga_list": [...], "total": N }`
-- 掃描在執行緒中執行（`_scan_root_full`），期間可輪詢 `GET /api/status` 取得 `scan_progress`
+| Query 參數 | 類型 | 預設 | 說明 |
+|-----------|------|------|------|
+| `mode` | str | `"incremental"` | `"incremental"`（依 ScanCache v2 執行快速遞迴增量掃描）或 `"full"`（強制完整重新掃描）；非法值回 400 |
+
+- 需要先選過目錄，否則回 400
+- 回傳（202）：`{ "accepted": true, "already_running": false, "mode": "incremental", "scan_state": "scanning" }`
+- 若當下已有掃描進行中，同樣安全回傳 202 且 `already_running: true`，不中斷現有任務
+- 前端透過輪詢 `GET /api/status` 追蹤 `scan_state`、`scan_progress` 與 `last_scan_error`，回到 `idle` 後重新載入清單
 
 ---
 
@@ -345,7 +355,7 @@ v0.7.6 起：寫入 `user_config/bookmarks.json` 失敗時回 500（記憶體狀
 回傳完整設定字典。
 
 **`PUT /api/settings`**
-部分更新設定。允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`, `lang`, `scraper_sources`（合法值 `local` / `dlsite` / `bangumi` / `ehentai`）, `scraper_delay_sec`, `scraper_proxy`, `scraper_ehtag_namespaces`, `reader_double_first_single`（bool，雙頁模式第一頁是否半邊起手）, `reader_double_direction`（`"rtl"` / `"ltr"`，雙頁閱讀方向）, `reader_page_turn_anim`（bool，雙頁模式 3D 翻頁動畫開關）, `reader_spine_shadow`（bool，雙頁模式中央書脊黑線陰影顯示開關）。非法型別或值域回傳 HTTP 400。
+部分更新設定。允許的鍵：`theme`（`dark` / `light` / `sepia` / `midnight` / `obsidian` / `prism`）, `sort`（`name` / `date_modified` / `file_count` / `random`）, `order`（`asc` / `desc`）, `per_page`（int，`10`～`100`）, `last_page`（int，`>= 1`）, `lang`（`zh-TW` / `zh-CN` / `en`）, `scraper_sources`（合法值 `local` / `dlsite` / `bangumi` / `ehentai`）, `scraper_delay_sec`, `scraper_proxy`, `scraper_ehtag_namespaces`, `reader_double_first_single`（bool，雙頁模式第一頁是否半邊起手）, `reader_double_direction`（`"rtl"` / `"ltr"`，雙頁閱讀方向）, `reader_page_turn_anim`（bool，雙頁模式 3D 翻頁動畫開關）, `reader_single_page_anim`（bool，單頁模式微景深呼吸切換動畫開關）, `reader_spine_shadow`（bool，雙頁模式中央書脊黑線陰影顯示開關）, `reader_image_quality`（`"original"` / `"high"` / `"balanced"` / `"saver"`，閱讀器圖片傳輸畫質）。非法型別或值域回傳 HTTP 400。
 
 v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 
@@ -374,13 +384,16 @@ v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 ⚠ 壓縮檔與 PDF 的 `size_bytes` 固定為 0（無法精確取得解壓後/渲染後大小）
 
 **`GET /api/manga/{id}/page/{index}`**
-回傳指定頁面的原始圖片檔案（同步 `def` + `PageListCache`）。
+回傳指定頁面圖片（同步 `def` + `PageListCache`），支援選配即時壓縮轉檔與磁碟快取（`.thumb_cache/page_transcode/`）：
 
-- page_index 從 0 開始
-- 資料夾 → `FileResponse`
-- 壓縮檔 → `Response(content=bytes)` 從記憶體讀取，不解壓到硬碟
-- PDF → `Response(content=bytes)` 於記憶體渲染頁面為 PNG（`image/png`，由 `_PDF_LOCK` 保護執行緒安全）
-- 回應標頭：`Cache-Control: public, max-age=3600`
+| Query 參數 | 類型 | 預設 | 說明 |
+|-----------|------|------|------|
+| `quality` | str | `"original"` | 畫質檔位：`original`（原圖；PDF 為 1600px 高畫質 WebP/JPEG）、`high`（1600px）、`balanced`（1280px）、`saver`（960px） |
+| `fmt` | str | `"auto"` | 壓縮輸出格式：`auto`（依 `Accept` 標頭與 Pillow 能力優先 WebP，否則 JPEG）、`webp`、`jpeg` |
+
+- 資料夾／壓縮檔：`quality=original` 時零重壓原檔直出（壓縮檔仍全於記憶體讀取不解壓）；其餘檔位走 `ThumbnailManager` 共用轉檔管線並落盤至 `page_transcode/`，動態 GIF 與 ≤ 150KB 且未超寬的 JPEG/WebP 會智慧旁路透傳原檔
+- PDF：全檔位透過 `render_pdf_page_pil()` 直接編碼為高效率 WebP／JPEG 並快取於 `page_transcode/`（大幅節省遠端流量與重複渲染開銷）
+- 回應標頭：`Cache-Control: public, max-age=3600`、`X-Page-Quality`，`fmt=auto` 轉檔回應另附 `Vary: Accept`
 
 ---
 

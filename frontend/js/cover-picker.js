@@ -214,6 +214,8 @@
         if (!_manga || _selectedIndex === null || _applying || !_deps.apiCall) {
             return false;
         }
+        const targetManga = _manga;
+        const seq = _loadSeq;
         _applying = true;
         if (typeof _deps.onStatus === "function") {
             _deps.onStatus("loading", _t("modal.uploading", null, "⏳ 正在套用封面…"));
@@ -221,7 +223,7 @@
 
         try {
             const result = await _deps.apiCall(
-                "/manga/" + encodeURIComponent(_manga.id) + "/cover-from-page",
+                "/manga/" + encodeURIComponent(targetManga.id) + "/cover-from-page",
                 {
                     method: "POST",
                     body: JSON.stringify({ page_index: _selectedIndex }),
@@ -229,13 +231,13 @@
             );
             if (result && result.success) {
                 if (typeof _deps.onApplySuccess === "function") {
-                    _deps.onApplySuccess(_manga, result);
+                    _deps.onApplySuccess(targetManga, result);
                 }
                 return true;
             }
             return false;
         } catch (err) {
-            if (typeof _deps.onStatus === "function") {
+            if (seq === _loadSeq && typeof _deps.onStatus === "function") {
                 const msg = (err && err.message) ? err.message : "未知錯誤";
                 _deps.onStatus("error", _t("toast.upload_failed", { msg: msg }, "❌ 設定封面失敗：" + msg));
             }

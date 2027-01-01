@@ -336,7 +336,11 @@
                     if (typeof _deps.onBatchFinished === "function") _deps.onBatchFinished(st);
                 }
             }
-        } catch {
+        } catch (err) {
+            if (err && err.authRequired) {
+                stopPolling();
+                return;
+            }
             if (_pollActive) _scheduleNextPoll();
             return;
         }

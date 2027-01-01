@@ -21,6 +21,8 @@
     }
 
     var _definitions = [];
+    var _renderSeq = 0;
+    var _comboSeq = 0;
 
     // ---- DOM 參考（延遲初始化） ----
     var _dom = {};
@@ -143,9 +145,11 @@
     async function renderMangaTags(mangaId, containerEl) {
         if (!containerEl) return;
         _ensureDom();
+        var seq = ++_renderSeq;
         containerEl.innerHTML = "";
         try {
             var data = await _api("/manga/" + encodeURIComponent(mangaId) + "/tags");
+            if (seq !== _renderSeq) return;
             if (!data) { containerEl.innerHTML = ""; return; }
             var tags = data.tags || [];
             var autoTags = data.auto_tags || [];
@@ -182,7 +186,9 @@
                 hint.textContent = _tt("tags.no_tags", null, "尚無標籤");
                 containerEl.appendChild(hint);
             }
-        } catch (e) { containerEl.innerHTML = ""; }
+        } catch (e) {
+            if (seq === _renderSeq) containerEl.innerHTML = "";
+        }
     }
 
     async function _removeTagFromCurrentManga(tagId) {
@@ -215,12 +221,17 @@
         _ensureDom();
         if (!_dom.previewTagsCombo || !_dom.previewTagsDropdown) return;
 
+        var seq = ++_comboSeq;
         var currentIds = [];
         try {
             var d = await _api("/manga/" + encodeURIComponent(mangaId) + "/tags");
+            if (seq !== _comboSeq) return;
             if (d && d.tags) currentIds = d.tags.map(function (t) { return t.id; });
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+            if (seq !== _comboSeq) return;
+        }
 
+        if (seq !== _comboSeq) return;
         _dom.previewTagsCombo._currentIds = currentIds;
         _dom.previewTagsCombo._mangaId = mangaId;
         _dom.previewTagsDropdown.innerHTML = "";
@@ -423,7 +434,7 @@
         }
     }
 
-    function _exportTags() { window.open("/api/tags/export", "_blank"); }
+    function _exportTags() { window.open("/api/tags/export", "_blank", "noopener,noreferrer"); }
     function _triggerImport() { _ensureDom(); if (_dom.tagsImportInput) _dom.tagsImportInput.click(); }
 
     async function _handleImportFile(event) {

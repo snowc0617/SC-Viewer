@@ -101,6 +101,9 @@
 
         loading = true;
         var seq = ++loadSeq;
+        // 僅在尚未捲離底部時自動貼底，避免每 2 秒輪詢強制拉回干擾回溯閱讀
+        var wasNearBottom = el.content.scrollHeight - el.content.scrollTop - el.content.clientHeight <= 40
+            || el.content.classList.contains("is-empty");
         try {
             var data = await deps.apiCall("/logs?lines=" + LOG_LINES);
             // 對話框在請求途中被關閉或日誌被清除 → 丟棄結果
@@ -119,9 +122,15 @@
             if (data && data.log_file) {
                 el.content.title = data.log_file;
             }
-            el.content.scrollTop = el.content.scrollHeight;
+            if (wasNearBottom) {
+                el.content.scrollTop = el.content.scrollHeight;
+            }
             clearStatus();
-        } catch {
+        } catch (err) {
+            if (err && err.authRequired) {
+                stopAutoRefresh();
+                return;
+            }
             // apiCall 已顯示 Toast；這裡在面板內保留具體錯誤
             if (visible && seq === loadSeq) {
                 showStatus(t("logs.load_failed", null, "讀取日誌失敗。"), "error");
@@ -176,8 +185,6 @@
         el.modal.style.display = "flex";
         if (window.Motion) {
             Motion.enter(el.modal);
-        } else {
-            document.body.style.overflow = "hidden";
         }
         clearStatus();
         load();
@@ -211,7 +218,6 @@
             Motion.exit(el.modal, cleanup);
         } else {
             cleanup();
-            document.body.style.overflow = "";
         }
     }
 
@@ -237,5 +243,6 @@
         init: init,
         open: open,
         close: close,
+        stopAutoRefresh: stopAutoRefresh,
     };
 })();

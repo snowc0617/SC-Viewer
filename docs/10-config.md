@@ -17,7 +17,12 @@
   "scraper_sources": ["local", "dlsite", "bangumi", "ehentai"],
   "scraper_delay_sec": 3.0,
   "scraper_proxy": "",
-  "scraper_ehtag_namespaces": ["female", "male", "mixed", "parody", "character", "artist", "group"]
+  "scraper_ehtag_namespaces": ["female", "male", "mixed", "parody", "character", "artist", "group"],
+  "reader_double_first_single": true,
+  "reader_double_direction": "rtl",
+  "reader_page_turn_anim": true,
+  "reader_spine_shadow": true,
+  "reader_image_quality": "original"
 }
 ```
 預設值由 `backend/settings.py` 定義，`lang` 在首次啟動與重置（`SettingsManager.reset()`）時自動偵測 OS 語系（依序檢查 `LC_ALL` / `LC_MESSAGES` / `LANG` 環境變數、Windows Win32 `GetUserDefaultUILanguage()` LCID、與 `locale.getlocale()` 長名稱相容回退）。`sort` 合法值：`name` / `date_modified` / `file_count` / `random`（`random` 僅持久化排序模式，種子不持久化，每次啟動由前端重新產生）。`scraper_sources` 合法值：`local` / `dlsite` / `bangumi` / `ehentai`。
@@ -47,8 +52,10 @@
 | `SCVIEWER_SESSION_TTL_SEC` | `604800` | Session 有效秒數（預設 7 天） |
 | `SCVIEWER_TRUSTED_PROXIES` | 空（不信任） | 逗號分隔受信任反向代理 IP／CIDR（如 `127.0.0.1,172.16.0.0/12`），供登入限流與 `server.py` 解析 `X-Forwarded-For` 真實來源 IP，避免反向代理下單一攻擊者觸發全站 429 |
 | `SCVIEWER_CORS_ORIGINS` | 依模式決定 | 逗號分隔允許來源；無頭或認證模式預設空（僅同源），本機桌面預設 `*`（僅非 `*` 白名單啟用 credentials） |
-| `SCVIEWER_PAGE_THUMB_MAX_MB` | `200` | 頁面縮圖 LRU 淘汰高水位（MB，下限 10；低水位為 75%） |
-| `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC` | `1800` | 長期運行背景定期清理頁面縮圖間隔秒數（設 `0` 停用） |
+| `SCVIEWER_PAGE_THUMB_MAX_MB` | `200` | 頁面縮圖與閱讀頁轉檔快取（`page_thumbs/` + `page_transcode/`）統一 LRU 淘汰高水位（MB，下限 10；低水位為 75%） |
+| `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC` | `1800` | 長期運行背景定期清理快取間隔秒數（設 `0` 停用） |
+| `SCVIEWER_AUTO_SCAN_INTERVAL_MIN` | `0` | 背景定時增量掃描間隔分鐘數（預設 `0` 停用；設為正整數時定期以 ScanCache v2 檢查外部新增／刪除並增量更新，無變動零寫盤） |
+| `PUID` / `PGID` | 空（沿用容器預設） | Docker 專用：`docker-entrypoint.sh` 依指定 UID/GID 降權執行（透過 `gosu`），僅調整 `/config` 與 `/cache` 擁有者，絕不修改 `/manga` |
 | `SCVIEWER_HOST` | `server.py`: `0.0.0.0` / `main.py`: `127.0.0.1` | HTTP 監聽位址 |
 | `SCVIEWER_PORT` | `8765` | HTTP 監聽埠號 |
 

@@ -1,30 +1,18 @@
 /**
  * SC-Viewer 閱讀器雙頁顯示與 3D 翻頁動畫模組
- * ===========================================
- * 專責管理漫畫閱讀器的雙頁模式（Spread Mode）：
- * - 跨頁配對與排版計算（純函式，支援單元測試）：
- *   支援「第一頁半邊（單頁起手／封面獨立）」與「第一頁雙邊（雙頁起手）」即時切換，
- *   以及「右至左（RTL，日漫）」與「左至右（LTR）」閱讀方向切換。
- * - 3D 翻頁動畫引擎（可於設定關閉，並自動尊重 prefers-reduced-motion）：
- *   僅針對 transform 與 opacity 製作動畫，全程走 GPU 合成器；
- *   快速連翻即時收尾，並以固定計時器釋放暫時 DOM（符合 J3）。
- *
- * 設計原則：純 Vanilla JS、IIFE 封裝、僅暴露 window.ReaderDouble（符合 G1 / J1 / J5）。
+ * 支援首頁半邊／雙邊、RTL／LTR 閱讀方向、相鄰跨頁預載與 GPU 合成器 3D 翻頁動畫。
+ * 純 Vanilla JS、IIFE 封裝，僅暴露 window.ReaderDouble（符合 G1 / J1 / J3 / J5）。
  */
 
 (function () {
     "use strict";
 
-    // ==================================================================
-    // 命名常數（J5）
-    // ==================================================================
-
     /** 3D 翻頁動畫時長（毫秒；須與 style.css 的 --reader-flip-duration 同值） */
     var FLIP_DURATION_MS = 420;
-
+    /** animationend 未觸發時的安全保底寬限（毫秒） */
+    var FLIP_FALLBACK_EXTRA_MS = 180;
     /** 圖片尺寸尚未可得時的預設漫畫寬高比（約 B5/A5 比例） */
     var DEFAULT_ASPECT_RATIO = 0.707;
-
     /** 雙頁模式相鄰預載跨頁偏移（優先向後兩組、向前一組） */
     var PRELOAD_SPREAD_OFFSETS = [1, 2, -1];
 
@@ -90,23 +78,10 @@
     /** 規劃 3D 翻頁動畫的四張面圖分配（底層左／右、翻動書頁正面／背面） */
     function computeFlipPlan(oldSlots, newSlots, navDelta, direction) {
         var isRtl = direction !== "ltr";
-        var leftToRight = (isRtl && navDelta > 0) || (!isRtl && navDelta < 0);
-        if (leftToRight) {
-            return {
-                flipDirection: "left-to-right",
-                underLeft: newSlots.left,
-                underRight: oldSlots.right,
-                leafFront: oldSlots.left,
-                leafBack: newSlots.right,
-            };
+        if ((isRtl && navDelta > 0) || (!isRtl && navDelta < 0)) {
+            return { flipDirection: "left-to-right", underLeft: newSlots.left, underRight: oldSlots.right, leafFront: oldSlots.left, leafBack: newSlots.right };
         }
-        return {
-            flipDirection: "right-to-left",
-            underLeft: oldSlots.left,
-            underRight: newSlots.right,
-            leafFront: oldSlots.right,
-            leafBack: newSlots.left,
-        };
+        return { flipDirection: "right-to-left", underLeft: oldSlots.left, underRight: newSlots.right, leafFront: oldSlots.right, leafBack: newSlots.left };
     }
 
     /** 計算圖片在單側半槽內的精確 contain 顯示像素尺寸 */
@@ -142,6 +117,11 @@
     var currentSlots = { left: null, right: null };
     var currentSlotMeta = { left: null, right: null };
     var flipTimer = null;
+    var flipRafId = null;
+    var flipEndTarget = null;
+    var flipEndHandler = null;
+    var flipPendingMeta = null;
+    var flipSeq = 0;
     var flipping = false;
 
     /** 快取雙頁模式 DOM 節點（J2） */
@@ -167,32 +147,36 @@
 
     /** 使用者是否於作業系統啟用減少動態效果 */
     function prefersReducedMotion() {
-        return !!(
-            typeof window !== "undefined" &&
-            window.matchMedia &&
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        );
+        return !!(typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     }
 
-    /** 立即結束並清理進行中的 3D 翻頁動畫（J3：釋放計時器與暫時 DOM） */
+    /** 立即結束並清理進行中的 3D 翻頁動畫（J3：釋放計時器、rAF、監聽器與暫時 DOM） */
     function cancelFlip() {
-        if (flipTimer !== null) {
-            clearTimeout(flipTimer);
-            flipTimer = null;
+        flipSeq += 1;
+        if (flipTimer !== null) { clearTimeout(flipTimer); flipTimer = null; }
+        if (flipRafId !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(flipRafId);
+            flipRafId = null;
+        }
+        if (flipEndTarget && flipEndHandler) {
+            flipEndTarget.removeEventListener("animationend", flipEndHandler);
+            flipEndTarget = null;
+            flipEndHandler = null;
         }
         flipping = false;
+        var pending = flipPendingMeta;
+        flipPendingMeta = null;
         var d = _ensureDom();
         if (!d) return;
+        if (pending) _paintStaticSpread(pending);
         if (d.flipLayer) {
-            d.flipLayer.classList.remove("is-active");
+            d.flipLayer.classList.remove("is-preparing", "is-active");
             d.flipLayer.innerHTML = "";
         }
         if (d.base) d.base.style.visibility = "";
     }
 
-    function isFlipping() {
-        return flipping;
-    }
+    function isFlipping() { return flipping; }
 
     /** 將單側靜態頁面套用到 DOM（null 代表留空半邊） */
     function _applyStaticHalf(boxEl, imgEl, meta) {
@@ -207,6 +191,7 @@
         var ar = (meta.natW > 0 && meta.natH > 0) ? (meta.natW / meta.natH) : DEFAULT_ASPECT_RATIO;
         boxEl.style.setProperty("--page-ar", String(ar));
         boxEl.style.display = "";
+        imgEl.decoding = "sync";
         imgEl.alt = meta.alt || "";
         imgEl.src = meta.url;
     }
@@ -219,7 +204,7 @@
     }
 
     /** 建立 3D 翻頁動畫內單一頁面槽位容器（含圖片、書脊陰影與光影層，共用輔助符合 G5） */
-    function _buildFlipSlot(slotClass, meta, slotW, slotH, spineSide, shadeClass) {
+    function _buildFlipSlot(slotClass, meta, slotW, slotH, spineSide, shadeClass, imgs) {
         var container = document.createElement("div");
         container.className = slotClass;
         if (!meta || !meta.url) return container;
@@ -232,8 +217,10 @@
 
         var img = document.createElement("img");
         img.className = "reader-spread-img";
+        img.decoding = "sync";
         img.src = meta.url;
         img.alt = "";
+        if (imgs) imgs.push(img);
         box.appendChild(img);
 
         var spine = document.createElement("span");
@@ -258,7 +245,7 @@
         return null;
     }
 
-    /** 播放 3D 翻頁動畫（420ms 後自動清理並顯示底層新跨頁） */
+    /** 播放 3D 翻頁動畫：先等待 4 張翻頁圖解碼並提交 0° 首幀，再啟動動畫並以 animationend 收尾 */
     function _playFlipAnimation(plan, prevMeta, newMeta) {
         var d = _ensureDom();
         if (!d || !d.flipLayer || !d.leftHalf || !d.base) {
@@ -284,37 +271,75 @@
         var isL2R = plan.flipDirection === "left-to-right";
         var scene = document.createElement("div");
         scene.className = "reader-flip-scene " + (isL2R ? "flip-l2r" : "flip-r2l");
+        var flipImgs = [];
 
         scene.appendChild(_buildFlipSlot(
             "reader-flip-under reader-flip-under-left", ulMeta, slotW, slotH, "left",
-            isL2R ? "reader-flip-cast-shadow cast-reveal-left" : "reader-flip-cast-shadow cast-cover-left"
+            isL2R ? "reader-flip-cast-shadow cast-reveal-left" : "reader-flip-cast-shadow cast-cover-left",
+            flipImgs
         ));
         scene.appendChild(_buildFlipSlot(
             "reader-flip-under reader-flip-under-right", urMeta, slotW, slotH, "right",
-            isL2R ? "reader-flip-cast-shadow cast-cover-right" : "reader-flip-cast-shadow cast-reveal-right"
+            isL2R ? "reader-flip-cast-shadow cast-cover-right" : "reader-flip-cast-shadow cast-reveal-right",
+            flipImgs
         ));
 
         var leafEl = document.createElement("div");
         leafEl.className = "reader-flip-leaf";
         leafEl.appendChild(_buildFlipSlot(
             "reader-flip-face reader-flip-face-front", frontMeta, slotW, slotH,
-            isL2R ? "left" : "right", "reader-flip-leaf-shade shade-front"
+            isL2R ? "left" : "right", "reader-flip-leaf-shade shade-front", flipImgs
         ));
         leafEl.appendChild(_buildFlipSlot(
             "reader-flip-face reader-flip-face-back", backMeta, slotW, slotH,
-            isL2R ? "right" : "left", "reader-flip-leaf-shade shade-back"
+            isL2R ? "right" : "left", "reader-flip-leaf-shade shade-back", flipImgs
         ));
         scene.appendChild(leafEl);
 
-        // 先在底層無聲填入新跨頁並隱藏，動畫結束瞬間零閃爍切換
-        _paintStaticSpread(newMeta);
-        d.base.style.visibility = "hidden";
+        var seq = ++flipSeq;
+        flipping = true;
+        flipPendingMeta = newMeta;
         d.flipLayer.innerHTML = "";
         d.flipLayer.appendChild(scene);
-        d.flipLayer.classList.add("is-active");
-        flipping = true;
+        d.flipLayer.classList.remove("is-active");
+        d.flipLayer.classList.add("is-preparing");
 
-        flipTimer = setTimeout(cancelFlip, FLIP_DURATION_MS);
+        function launchCssAnim() {
+            flipRafId = null;
+            if (seq !== flipSeq) return;
+            flipEndTarget = leafEl;
+            flipEndHandler = function (e) {
+                if ((e && e.target !== leafEl) || seq !== flipSeq) return;
+                cancelFlip();
+            };
+            leafEl.addEventListener("animationend", flipEndHandler);
+            scene.classList.add("is-playing");
+            flipTimer = setTimeout(cancelFlip, FLIP_DURATION_MS + FLIP_FALLBACK_EXTRA_MS);
+        }
+
+        function startPlayback() {
+            if (seq !== flipSeq) return;
+            _paintStaticSpread(newMeta);
+            flipPendingMeta = null;
+            d.base.style.visibility = "hidden";
+            d.flipLayer.classList.remove("is-preparing");
+            d.flipLayer.classList.add("is-active");
+            if (typeof requestAnimationFrame === "function") {
+                // 雙 rAF 確保 0° 起始幀與解碼紋理已提交光柵化後再開轉，杜絕透明遮罩空翻
+                flipRafId = requestAnimationFrame(function () {
+                    if (seq !== flipSeq) return;
+                    flipRafId = requestAnimationFrame(launchCssAnim);
+                });
+            } else {
+                launchCssAnim();
+            }
+        }
+
+        if (typeof window !== "undefined" && window.ReaderPreloader && window.ReaderPreloader.decodeImages) {
+            window.ReaderPreloader.decodeImages(flipImgs, startPlayback);
+        } else {
+            startPlayback();
+        }
     }
 
     /** 建立單側圖片中繼資料（供靜態渲染與翻頁動畫計算尺寸） */
@@ -351,12 +376,7 @@
         var changed = prevSlots.left !== newSlots.left || prevSlots.right !== newSlots.right;
         var navDelta = typeof opts.navDelta === "number" ? opts.navDelta : 0;
         var shouldAnimate = Boolean(
-            opts.animate &&
-            opts.animEnabled !== false &&
-            navDelta !== 0 &&
-            hasPrev &&
-            changed &&
-            !prefersReducedMotion()
+            opts.animate && opts.animEnabled !== false && navDelta !== 0 && hasPrev && changed && !prefersReducedMotion()
         );
 
         var leftUrl = newSlots.left !== null ? opts.buildPageUrl(newSlots.left) : null;
@@ -386,24 +406,14 @@
                 window.ReaderPreloader.preloadUrls(preloadUrls);
             }
             if (typeof opts.onLoaded === "function") {
-                opts.onLoaded({
-                    spread: spread,
-                    spreadIndex: safeIdx,
-                    totalSpreads: spreads.length,
-                    slots: newSlots,
-                    failedUrls: failedUrls || [],
-                });
+                opts.onLoaded({ spread: spread, spreadIndex: safeIdx, totalSpreads: spreads.length, slots: newSlots, failedUrls: failedUrls || [] });
             }
         }
 
         if (typeof window !== "undefined" && window.ReaderPreloader && window.ReaderPreloader.loadPages) {
             window.ReaderPreloader.loadPages(urlsToLoad, {
-                onReady: function (imageMap, _wasInstant, failedUrls) {
-                    commitLoaded(imageMap, failedUrls);
-                },
-                onError: function () {
-                    if (typeof opts.onError === "function") opts.onError();
-                },
+                onReady: function (imageMap, _wasInstant, failedUrls) { commitLoaded(imageMap, failedUrls); },
+                onError: function () { if (typeof opts.onError === "function") opts.onError(); },
             });
         } else {
             var fallbackMap = {};
@@ -438,6 +448,7 @@
 
     /** 清除雙頁模式畫面與內部狀態（關閉閱讀器或切離雙頁模式時呼叫） */
     function reset() {
+        flipPendingMeta = null;
         cancelFlip();
         currentSlots = { left: null, right: null };
         currentSlotMeta = { left: null, right: null };

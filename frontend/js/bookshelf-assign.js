@@ -151,6 +151,9 @@
                 if (typeof _deps.onMembershipChanged === "function") {
                     _deps.onMembershipChanged(shelf.id, target.id, willAdd);
                 }
+            } else {
+                checkbox.checked = !willAdd;
+                checkbox.disabled = false;
             }
         } catch (err) {
             checkbox.checked = !willAdd;

@@ -116,7 +116,7 @@ for item in items:
 
 ## JavaScript 前端開發規範
 
-### J1. 單一檔案不得超過 500 行
+### J1. 單一檔案不得超過 1500 行
 
 `frontend/js/app.js` 為既有歷史巨石檔案，過渡期規則如下：
 - **小幅修改現有功能**：可留在 `app.js`

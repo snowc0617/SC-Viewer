@@ -164,7 +164,7 @@ def test_cors_origins_policy_across_modes(monkeypatch):
     monkeypatch.delenv("SCVIEWER_CORS_ORIGINS", raising=False)
     monkeypatch.delenv("SCVIEWER_AUTH_PASS", raising=False)
     monkeypatch.setenv("SCVIEWER_HEADLESS", "0")
-    assert paths_mod.get_cors_origins() == ["*"]
+    assert paths_mod.get_cors_origins() == []
 
     monkeypatch.setenv("SCVIEWER_HEADLESS", "1")
     assert paths_mod.get_cors_origins() == []

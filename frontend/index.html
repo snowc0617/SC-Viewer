@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SC-Viewer - 本地漫畫管理工具</title>
     <link rel="icon" type="image/png" href="/logo/sclogo.png">
-    <link rel="stylesheet" href="css/style.css?v=4.2">
+    <link rel="stylesheet" href="css/style.css?v=4.5">
 </head>
 <body>
 
@@ -90,6 +90,10 @@
                             <img src="/icon/refresh-cw.svg" class="icon-svg-sm" alt="">
                             <span data-i18n="header.rescan">重新掃描</span>
                             <span class="popover-menu-hint">Ctrl+R</span>
+                        </button>
+                        <button id="btn-rescan-full" class="popover-menu-item" type="button" role="menuitem" data-i18n-title="header.rescan_full">
+                            <img src="/icon/refresh-cw.svg" class="icon-svg-sm" alt="">
+                            <span data-i18n="header.rescan_full">完整重新掃描</span>
                         </button>
                         <button id="btn-logs" class="popover-menu-item" type="button" role="menuitem" data-i18n-title="header.logs">
                             <img src="/icon/file-text.svg" class="icon-svg-sm" alt="">
@@ -380,7 +384,7 @@
                 <svg class="ui-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
             <div class="lightbox-image-wrapper">
-                <img id="lightbox-image" src="" alt="漫畫封面大圖">
+                <img id="lightbox-image" alt="漫畫封面大圖">
                 <div id="lightbox-loading-overlay" class="lightbox-loading-overlay"><div class="spinner"></div></div>
             </div>
         </div>
@@ -407,7 +411,7 @@
                 <!-- 上半部雙欄：左側大封面（點擊看原圖） + 右側標題／資訊／標籤／操作 -->
                 <div class="preview-header">
                     <div id="preview-cover-wrap" class="preview-cover-wrap" data-i18n-title="preview.zoom_cover_hint" title="點擊檢視大圖封面">
-                        <img id="preview-cover" class="preview-cover" src="" alt="漫畫封面">
+                        <img id="preview-cover" class="preview-cover" alt="漫畫封面">
                         <span class="preview-cover-zoom-hint">
                             <svg class="ui-svg ui-svg-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
                             <span data-i18n="preview.zoom_cover">檢視大圖</span>
@@ -454,11 +458,11 @@
 
                         <!-- 主次分明動作列 -->
                         <div class="preview-mode-actions">
-                            <button id="preview-read-page" class="btn-primary" type="button">
-                                <img src="/icon/book-open-text.svg" class="icon-svg-sm" alt=""><span data-i18n="preview.page_mode">翻頁式閱讀</span>
-                            </button>
-                            <button id="preview-read-double" class="btn-secondary" type="button">
+                            <button id="preview-read-double" class="btn-primary" type="button">
                                 <img src="/icon/book-open.svg" class="icon-svg-sm" alt=""><span data-i18n="preview.double_mode">雙頁閱讀</span>
+                            </button>
+                            <button id="preview-read-page" class="btn-secondary" type="button">
+                                <img src="/icon/book-open-text.svg" class="icon-svg-sm" alt=""><span data-i18n="preview.page_mode">單頁閱讀</span>
                             </button>
                             <button id="preview-read-scroll" class="btn-secondary" type="button">
                                 <img src="/icon/scroll-text.svg" class="icon-svg-sm" alt=""><span data-i18n="preview.scroll_mode">長條式閱讀</span>
@@ -582,6 +586,25 @@
                                 </div>
                             </div>
 
+                            <!-- 圖片畫質（遠端省流／原圖切換） -->
+                            <div class="reader-tools-section">
+                                <span class="reader-tools-label" data-i18n="reader.panel_quality">圖片畫質</span>
+                                <div id="reader-panel-quality" class="reader-mode-group reader-mode-group-full" role="group" title="調整閱讀器圖片傳輸畫質（遠端網路建議使用平衡或省流）" data-i18n-title="reader.quality_hint">
+                                    <button type="button" class="reader-mode-seg active" data-reader-quality="original" data-i18n="reader.quality_original">原圖</button>
+                                    <button type="button" class="reader-mode-seg" data-reader-quality="high" data-i18n="reader.quality_high">高畫質</button>
+                                    <button type="button" class="reader-mode-seg" data-reader-quality="balanced" data-i18n="reader.quality_balanced">平衡</button>
+                                    <button type="button" class="reader-mode-seg" data-reader-quality="saver" data-i18n="reader.quality_saver">省流</button>
+                                </div>
+                            </div>
+
+                            <!-- 單頁專屬選項（僅單頁模式顯示） -->
+                            <div id="reader-single-controls" class="reader-tools-single-group">
+                                <div class="reader-tools-row">
+                                    <label class="reader-tools-label" for="reader-panel-single-anim-toggle" data-i18n="reader.panel_anim">翻頁動畫</label>
+                                    <input type="checkbox" id="reader-panel-single-anim-toggle" class="settings-switch reader-switch" role="switch" switch checked>
+                                </div>
+                            </div>
+
                             <!-- 雙頁專屬選項（僅雙頁模式顯示） -->
                             <div id="reader-double-controls" class="reader-tools-double-group" style="display: none;">
                                 <div class="reader-tools-row">
@@ -624,6 +647,7 @@
         <div id="reader-viewport" class="reader-viewport" tabindex="-1">
             <div id="reader-loading-overlay" class="reader-loading-overlay"><div class="spinner"></div><span><span data-i18n="loading.reader">載入圖片…</span></span></div>
             <img id="reader-image" class="reader-image" alt="漫畫頁面">
+            <div id="reader-single-transition" class="reader-single-transition" aria-hidden="true"></div>
 
             <div id="reader-spread" class="reader-spread" style="display: none;">
                 <div id="reader-spread-stage" class="reader-spread-stage">
@@ -734,7 +758,7 @@
                     style="display: none;"
                 >
                 <div id="cover-preview-area" class="cover-preview-area" style="display: none;">
-                    <img id="cover-preview-image" src="" alt="封面預覽">
+                    <img id="cover-preview-image" alt="封面預覽">
                 </div>
 
                 <div id="cover-upload-status" class="cover-upload-status" style="display: none;"></div>
@@ -832,15 +856,33 @@
                     </summary>
                     <div class="settings-group-body">
                         <div class="settings-item">
-                            <label class="settings-item-label" for="per-page-select"><img src="/icon/list.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.per_page">每頁顯示數量</span></label>
-                            <select id="per-page-select" class="settings-select">
-                                <option value="12" data-i18n="settings.per_page_12">12 部</option>
-                                <option value="20" data-i18n="settings.per_page_20">20 部</option>
-                                <option value="28" data-i18n="settings.per_page_28">28 部</option>
-                                <option value="40" data-i18n="settings.per_page_40">40 部</option>
-                                <option value="60" data-i18n="settings.per_page_60">60 部</option>
-                                <option value="100" data-i18n="settings.per_page_100">100 部</option>
-                            </select>
+                            <div class="settings-item-info">
+                                <label class="settings-item-label" for="per-page-input"><img src="/icon/list.svg" class="icon-svg-sm" alt=""><span data-i18n="settings.per_page">每頁顯示數量</span></label>
+                                <span class="settings-item-desc" data-i18n="settings.per_page_desc">可選預設值或自行輸入（10 ~ 100 部）</span>
+                            </div>
+                            <div class="per-page-control">
+                                <select id="per-page-select" class="settings-select per-page-select" aria-label="每頁顯示數量預設值">
+                                    <option value="12" data-i18n="settings.per_page_12">12 部</option>
+                                    <option value="20" data-i18n="settings.per_page_20">20 部</option>
+                                    <option value="28" data-i18n="settings.per_page_28">28 部</option>
+                                    <option value="40" data-i18n="settings.per_page_40">40 部</option>
+                                    <option value="60" data-i18n="settings.per_page_60">60 部</option>
+                                    <option value="100" data-i18n="settings.per_page_100">100 部</option>
+                                    <option value="custom" data-i18n="settings.per_page_custom">自訂</option>
+                                </select>
+                                <input
+                                    type="number"
+                                    id="per-page-input"
+                                    class="settings-number-input"
+                                    min="10"
+                                    max="100"
+                                    step="1"
+                                    value="28"
+                                    inputmode="numeric"
+                                    data-i18n-title="settings.per_page_input_hint"
+                                    title="輸入每頁顯示數量（10 ~ 100），按 Enter 套用"
+                                >
+                            </div>
                         </div>
 
                         <div class="settings-item">
@@ -893,10 +935,31 @@
 
                         <div class="settings-item">
                             <div class="settings-item-info">
+                                <label class="settings-item-label" for="reader-single-page-anim-toggle" data-i18n="settings.reader_single_page_anim">單頁翻頁動畫</label>
+                                <span class="settings-item-desc" data-i18n="settings.reader_single_page_anim_desc">在單頁模式切換頁面時播放微景深呼吸切換動畫（關閉後立即切換）</span>
+                            </div>
+                            <input type="checkbox" id="reader-single-page-anim-toggle" class="settings-switch" role="switch" switch checked>
+                        </div>
+
+                        <div class="settings-item">
+                            <div class="settings-item-info">
                                 <label class="settings-item-label" for="reader-spine-shadow-toggle" data-i18n="settings.reader_spine_shadow">雙頁中央書脊黑線</label>
                                 <span class="settings-item-desc" data-i18n="settings.reader_spine_shadow_desc">在雙頁中縫顯示模擬實體書本的中央暗線陰影（關閉可無縫顯示跨頁圖）</span>
                             </div>
                             <input type="checkbox" id="reader-spine-shadow-toggle" class="settings-switch" role="switch" switch checked>
+                        </div>
+
+                        <div class="settings-item">
+                            <div class="settings-item-info">
+                                <label class="settings-item-label" for="reader-image-quality-select" data-i18n="settings.reader_image_quality">圖片傳輸畫質</label>
+                                <span class="settings-item-desc" data-i18n="settings.reader_image_quality_desc">透過 NAS 或行動網路遠端閱讀時，可啟用壓縮轉檔（WebP／JPEG）大幅節省流量</span>
+                            </div>
+                            <select id="reader-image-quality-select" class="settings-select">
+                                <option value="original" data-i18n="reader.quality_original">原圖</option>
+                                <option value="high" data-i18n="reader.quality_high">高畫質</option>
+                                <option value="balanced" data-i18n="reader.quality_balanced">平衡</option>
+                                <option value="saver" data-i18n="reader.quality_saver">省流</option>
+                            </select>
                         </div>
                     </div>
                 </details>
@@ -1468,9 +1531,17 @@
     <script src="js/filter-panel.js?v=1.0"></script>
     <script src="js/loading.js?v=1.1"></script>
     <script src="js/reader-preloader.js?v=1.1"></script>
+    <script src="js/reader-single.js?v=1.0"></script>
     <script src="js/reader-double.js?v=1.0"></script>
-    <script src="js/reader-toolbar.js?v=1.0"></script>
+    <script src="js/reader-wheel.js?v=1.0"></script>
+    <script src="js/reader-toolbar.js?v=1.1"></script>
     <script src="js/reader-zoom.js?v=1.0"></script>
+    <script src="js/reader-scroll.js?v=1.0"></script>
+    <script src="js/reader-prefs.js?v=1.0"></script>
+    <script src="js/reader-pages.js?v=1.0"></script>
+    <script src="js/reader-interaction.js?v=1.0"></script>
+    <script src="js/reader-controls.js?v=1.0"></script>
+    <script src="js/reader.js?v=1.0"></script>
     <script src="js/scan-progress.js?v=1.2"></script>
     <script src="js/context-menu.js?v=1.1"></script>
     <script src="js/bookshelf-assign.js?v=1.0"></script>
@@ -1484,6 +1555,6 @@
     <script src="js/cover-picker.js?v=1.0"></script>
     <script src="js/folder-browser.js?v=1.0"></script>
     <script src="js/auth.js?v=1.0"></script>
-    <script src="js/app.js?v=4.1"></script>
+    <script src="js/app.js?v=4.4"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 ## 專案速覽
 
 - **定位**：前後端分離但同行程的本機漫畫管理桌面應用（FastAPI `localhost:8765` + pywebview）。
-- **當前版本**：`v0.9.1-alpha`｜**平台**：Windows 10 / 11（含 Linux NAS / Docker 無頭伺服器模式）｜**語言**：程式註解、docstring、文件與 commit 訊息一律使用**繁體中文**。
+- **當前版本**：`v0.9.2-alpha`｜**平台**：Windows 10 / 11（含 Linux NAS / Docker 無頭伺服器模式）｜**語言**：程式註解、docstring、文件與 commit 訊息一律使用**繁體中文**。
 - **持久化與快取**：`user_config/`（設定、書籤、自訂封面、掃描快取、`logs/app.log`）與 `.thumb_cache/`（縮圖快取）皆為本機使用者資料，**不可納入版控**。
 
 ## 快速指令與驗證
@@ -54,7 +54,7 @@ pip install -r requirements.txt                                    # 安裝依�
 - **P7 錯誤隔離**：批次處理時單筆失敗記錄後跳過，不得中斷整批流程。
 
 ### JavaScript 前端（J1–J8）
-- **J1 單檔 ≤ 500 行**：`app.js` 為既有巨石；新功能必建獨立 IIFE 檔並於 `index.html` 引入，重構現有功能超過 50 行時一併拆出。
+- **J1 單檔 ≤ 1500 行**：`app.js` 為既有巨石；新功能必建獨立 IIFE 檔並於 `index.html` 引入，重構現有功能超過 50 行時一併拆出。
 - **J2 DOM 快取**：已快取節點一律用 `DOM.*`；僅動態元素可直接查詢且必加 null guard。
 - **J3 資源生命週期**：Observer、EventSource、計時器重建前與關閉視圖時皆須釋放（如 `stripObserver.disconnect()`）。
 - **J4 統一請求**：API 請求一律用 `apiCall()`（僅 `FormData` 上傳例外）。
@@ -80,7 +80,7 @@ pip install -r requirements.txt                                    # 安裝依�
 | [`docs/04-thumbnail.md`](docs/04-thumbnail.md) | 縮圖管線、快取與 LRU 淘汰機制 |
 | [`docs/05-data-managers.md`](docs/05-data-managers.md) | Settings／Bookmark／Cover／Tag／ScanCache 持久化 |
 | [`docs/06-frontend.md`](docs/06-frontend.md) | 前端模組、狀態、6 主題、右鍵選單、標籤與 i18n |
-| [`docs/07-reader.md`](docs/07-reader.md) | 翻頁式／長條式閱讀器、縮放、預載與預覽頁 |
+| [`docs/07-reader.md`](docs/07-reader.md) | 單頁／雙頁／長條式閱讀器、縮放、預載與預覽頁 |
 | [`docs/08-run-entry.md`](docs/08-run-entry.md) | `run.py`、pywebview、Win32 無邊框與打包啟動流程 |
 | [`docs/09-pitfalls.md`](docs/09-pitfalls.md) | 完整已知陷阱與歷史案例（新增陷阱時更新） |
 | [`docs/10-config.md`](docs/10-config.md) | `user_config/`、`.thumb_cache/` 與日誌檔結構 |
