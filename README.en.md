@@ -78,6 +78,11 @@ python run.py
 - **Precision zoom controls**: 30%–500% zoom with a top toolbar `[ − ] [ 100% ] [ + ]` pill, `Ctrl` / `Alt` + mouse wheel, and trackpad pinch-to-zoom
 - **Next-episode recommendations**: Automatically detects series and episode numbers from filenames to suggest the next volume in both the detail view and the end-of-chapter banner
 
+### 🏷 Synopsis & Metadata Scraping
+- **Multi-source metadata scraping**: Supports **Local embedded files** (`ComicInfo.xml` / `info.json` / `galleryinfo.txt`, read directly in memory without extraction), **DLsite** (`RJ`/`BJ`/`VJ` code & keyword lookup with dynamic UI-language adaptation), **Bangumi** (official public REST API v0 for tankobon & manga), and **E-Hentai** (title search, cover SHA-1 hash lookup, plus optional online **EhTagTranslation** Chinese tag dictionary)
+- **Interactive single-item & batch auto-scraping**: Preview candidates and apply synopses/tags (append or replace) directly from the detail view; configure high-confidence batch auto-scraping, request delay, and optional HTTP proxy in Settings
+- **Synopsis management & search**: Collapsible synopsis panel with inline editing (`Ctrl+Enter` to save), indexed alongside titles by the main search bar
+
 ### 🎨 Themes & Desktop Integration
 - **6 themes & 3 UI languages**: Dark (default), Light, Sepia, Midnight Blue, Obsidian, and Prism; built-in English, Traditional Chinese, and Simplified Chinese UI
 - **Windows 11 native window integration**: Frameless custom title bar retaining native window behavior — supports Win11 Snap Layouts, Aero Snap, edge resizing, and a dedicated taskbar icon
@@ -137,7 +142,7 @@ Runtime data is stored alongside the application (excluded from version control)
 | `last_page` | `1` | Last visited page number |
 | `lang` | OS locale | UI language: `en` / `zh-TW` / `zh-CN` |
 
-- **Other runtime files**: `user_config/` also holds `bookmarks.json`, `custom_covers.json`, `tag_definitions.json`, `manga_tags.json`, `scan_cache.json`, and `logs/app.log`. Generated thumbnails are stored in `.thumb_cache/`.
+- **Other runtime files**: `user_config/` also holds `bookmarks.json`, `custom_covers.json`, `tag_definitions.json`, `manga_tags.json`, `metadata.json`, `ehtag_dict.json`, `scan_cache.json`, and `logs/app.log`. Generated thumbnails are stored in `.thumb_cache/`.
 
 ---
 
@@ -250,6 +255,13 @@ See [`docs/02-backend-api.md`](docs/02-backend-api.md) for full request/response
 | PUT | `/api/manga/{manga_id}/rename` | Rename manga and migrate associated metadata |
 
 </details>
+
+---
+
+## Disclaimer
+
+> [!IMPORTANT]
+> The built-in **Metadata Scraping** feature is intended strictly for organizing your personal local manga library. It only fetches public metadata (tags and synopses) and **never downloads manga images, archives, or copyrighted content**. Users are solely responsible for complying with applicable local laws and the Terms of Service and rate-limit policies of each metadata provider (DLsite, Bangumi, E-Hentai, etc.).
 
 ---
 

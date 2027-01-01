@@ -1,7 +1,7 @@
 ﻿# 漫畫閱讀器系統
 
-> 內建漫畫閱讀器，支援兩種閱讀模式 + 預覽頁入口。
-> 佔據 `app.js` 約 40% 程式碼量，是全專案最複雜的前端組件。
+> 內建漫畫閱讀器，支援三種閱讀模式（單頁翻頁式／雙頁顯示／長條式）＋預覽頁入口。
+> 核心邏輯已逐步模組化至 `reader-preloader.js`、`reader-double.js`、`reader-zoom.js`。
 
 ## PDF 支援
 
@@ -20,11 +20,12 @@ PDF 漫畫（`type: "pdf"`）由後端在記憶體中將每頁渲染為 PNG 圖�
   └── 統一雙欄詳情預覽頁（#manga-preview，z-index: 1500）
         ├── 左欄：封面（點擊開啟純大圖燈箱 #lightbox，z-index: 1650）
         ├── 右欄上：標題、資訊、書籤、開啟資料夾、⋯ 更多選單（換封面/改名/刪除）、標籤區、下一話推薦卡片
-        ├── 閱讀模式按鈕（📄 翻頁式 / 📜 長條式）
+        ├── 閱讀模式按鈕（📄 翻頁式 / 📖 雙頁閱讀 / 📜 長條式）
         └── 右欄下：頁面縮圖網格（21 張/頁，點擊跳轉）
               └── 點擊縮圖 / 模式按鈕
                     └── 閱讀器（#reader，z-index: 2000）
-                          ├── 翻頁式（Page Mode）
+                          ├── 單頁翻頁式（Page Mode）
+                          ├── 雙頁顯示（Double Mode，含首頁半邊／雙邊、RTL/LTR、3D 翻頁動畫）
                           └── 長條式（Scroll Mode）
 ```
 
@@ -93,13 +94,14 @@ ESC / 右鍵 關閉順序：閱讀器 → 對話框（封面／改名／刪除�
 ### openReader() 參數化設計
 ```javascript
 async function openReader(manga, options = {})
-// options.mode: "page"（預設）| "scroll"
+// options.mode: "page"（預設）| "double" | "scroll"
 // options.pageIndex: 0（預設，0-based）
 ```
 
-預覽頁的三種進入路徑：
+預覽頁的四種進入路徑：
 - 點擊縮圖 → `openReader(manga, { mode: "page", pageIndex: i })`
 - 「📄 翻頁式閱讀」→ `openReader(manga, { mode: "page", pageIndex: 0 })`
+- 「📖 雙頁閱讀」→ `openReader(manga, { mode: "double", pageIndex: 0 })`
 - 「📜 長條式閱讀」→ `openReader(manga, { mode: "scroll", pageIndex: 0 })`
 
 ---
@@ -141,6 +143,27 @@ async function openReader(manga, options = {})
 - 點擊橫幅「開啟」→ 關閉閱讀器 → 開啟候選的預覽頁
 - 翻回非最後一頁或關閉閱讀器時橫幅隱藏（`hideReaderBanner()` 重置查詢狀態）
 - ⚠ 橫幅為初步呈現方式，後期可能改為其他提示形式；改動範圍：`frontend/js/next-episode.js` 與 `index.html` 橫幅區塊
+
+---
+
+## 雙頁顯示模式（Double Mode，`reader-double.js`）
+
+### 特點
+- **無縫書脊跨頁與可關閉中央黑線（`reader_spine_shadow`）**：左右頁緊貼中央書脊（間距 0px），透過 CSS `container-type: size` 與 `--page-ar` 依原圖比例精準適應半槽並維持左右等高；預設帶有柔和中央書脊陰影，可於設定頁「閱讀器偏好」或摺疊工具面板關閉「中央書脊黑線」讓跨頁圖完全無縫銜接。
+- **首頁半邊／雙邊即時調整（`reader_double_first_single`）**：
+  - **半邊（單頁起手，預設）**：第 1 頁獨立顯示於封面半邊（RTL 置於書脊左側、LTR 置於右側），後續以 `[2,3]`、`[4,5]`… 成對並排，適用於帶封面或單邊起手的漫畫。
+  - **雙邊（雙頁起手）**：自第 1 頁起成對並排 `[1,2]`、`[3,4]`…，適用於無封面或開篇即跨頁的作品。
+  - 可於閱讀器摺疊工具面板或設定頁「閱讀器偏好」即時切換，立即保留當前頁位並持久化至 `user_config/settings.json`。
+- **閱讀方向切換（`reader_double_direction`）**：
+  - 預設 **右至左（RTL，日漫順序）**：較先頁在右、較後頁在左；點擊左側區域／按 `←` 翻下一組、點擊右側／按 `→` 翻上一組。
+  - 可切換為 **左至右（LTR）**：較先頁在左、較後頁在右；點擊右側／按 `→` 翻下一組。
+- **3D 翻頁動畫（`reader_page_turn_anim`）**：
+  - 翻頁時於 `#reader-flip-layer` 播放 420ms 3D 翻書動畫（依翻頁方向繞書脊中線執行 `rotateY(0 → ±180deg)`，並搭配翻面明暗與落影過渡，全程僅動畫化 `transform` 與 `opacity` 走合成器）。
+  - 快速連翻或觸發縮放／視窗縮放時會立即收尾前段動畫（`ReaderDouble.cancelFlip()`），不卡住畫面。
+  - 可於設定頁「閱讀器偏好」或摺疊工具面板關閉（關閉後立即無動畫切換），亦自動尊重系統 `prefers-reduced-motion`。
+- **統一頁碼膠囊跳轉（`#reader-spread-badge`）**：底部頁碼以單一膠囊呈現（如 `[ 2–3 ] / 20` 或半邊 `[ 1 ] / 20`），點擊後原地切換為頁碼輸入框供輸入跳頁，失焦／Enter 或按 ESC 還原膠囊。
+- **縮放與平移**：雙頁舞台（`#reader-spread-stage`）支援與單頁模式相同的 100%～500% 滑鼠指向式縮放、拖曳平移與雙擊重設；放大時自動停用左右點擊翻頁區，方便全區拖曳瀏覽跨頁細節。
+- **無閃爍預載與下一話橫幅**：透過 `ReaderPreloader.loadPages()` 並行離屏解碼左右雙圖並背景預載相鄰跨頁（`+1 / +2 / -1`）；翻到包含末頁的最後一組跨頁時自動觸發下一話推薦橫幅。
 
 ---
 
@@ -223,19 +246,26 @@ async function openReader(manga, options = {})
 
 ---
 
-## 模式切換
+## 模式切換與可摺疊工具面板（`reader-toolbar.js`）
+
+閱讀器頂欄採極簡配置（關閉鈕、標題、精簡狀態與「工具 ▾」按鈕），點擊展開浮動摺疊面板（`#reader-tools-panel`），內含三段式模式切換（`單頁` / `雙頁` / `長條`）、縮放控制、雙頁設定區與目前頁檔名：
 
 ```javascript
-function toggleReaderMode() {
-    state.readerMode = state.readerMode === "page" ? "scroll" : "page";
-    applyReaderMode();  // 初始化對應模式的 DOM 狀態
+function setReaderMode(nextMode) {
+    // 離開長條模式前先保留目前捲動頁碼
+    if (state.readerMode === "scroll") {
+        state.readerPageIndex = getScrollCurrentPageIndex();
+    }
+    state.readerMode = nextMode; // "page" | "double" | "scroll"
+    applyReaderMode();
 }
 ```
 
 `applyReaderMode()` 負責：
-- 顯示/隱藏對應 DOM 元素
-- 重設縮放/平移狀態
-- 翻頁模式 → `loadReaderPage()` 載入當前頁
+- 同步三段式模式按鈕高亮與雙頁專屬工具列（`#reader-double-controls`）顯隱
+- 釋放離開模式的 Observer／計時器／3D 翻頁動畫與縮放狀態
+- 單頁模式 → `loadReaderPage(state.readerPageIndex)`
+- 雙頁模式 → 依當前頁碼定位所屬跨頁並呼叫 `loadReaderSpread()`
 - 長條模式 → `buildScrollStrip()` 建構長條內容
 
 ---

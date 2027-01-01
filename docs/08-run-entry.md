@@ -116,7 +116,7 @@ app.mount("/lang", ...)    # → frontend/lang/
 
 所有前端資源透過 FastAPI StaticFiles 掛載，無需額外 web server。
 
-## 純 Web 伺服器進入點（`server.py`）
+## 純 Web 伺服器進入點（`server.py`）與 Docker 部署
 
 適用於 Linux NAS / Docker 無頭環境，完全不匯入 `pywebview` 或 `win32_window`：
 
@@ -125,6 +125,15 @@ python server.py --host 0.0.0.0 --port 8765 --manga-dir /manga --config-dir /con
 ```
 
 預設會設定 `SCVIEWER_HEADLESS=1`，並支援透過 `SCVIEWER_*` 環境變數覆寫（詳見 [設定檔與快取](10-config.md)）。
+
+專案根目錄已提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 與 `.github/workflows/docker.yml`（以 `python:3.11-slim` 搭配 `unar` 支援 RAR/CBR，並內建 `/api/auth/status` 健康檢查）：
+
+```bash
+# 拉取 GHCR 映像檔直接啟動（目標主機只需 docker-compose.yml）
+SCVIEWER_IMAGE=ghcr.io/snowc0617/sc-viewer:test \
+SCVIEWER_HOST_MANGA_DIR=/path/to/manga \
+docker compose up -d
+```
 
 ## pywebview private_mode（v0.4.0-alpha 變更）
 

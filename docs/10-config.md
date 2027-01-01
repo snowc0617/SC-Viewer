@@ -13,10 +13,14 @@
   "order": "asc",
   "per_page": 28,
   "last_page": 1,
-  "lang": "zh-TW"
+  "lang": "zh-TW",
+  "scraper_sources": ["local", "dlsite", "bangumi", "ehentai"],
+  "scraper_delay_sec": 3.0,
+  "scraper_proxy": "",
+  "scraper_ehtag_namespaces": ["female", "male", "mixed", "parody", "character", "artist", "group"]
 }
 ```
-預設值由 `backend/settings.py` 定義，`lang` 在首次啟動時自動偵測 OS locale。`sort` 合法值：`name` / `date_modified` / `file_count` / `random`（`random` 僅持久化排序模式，種子不持久化，每次啟動由前端重新產生）。
+預設值由 `backend/settings.py` 定義，`lang` 在首次啟動與重置（`SettingsManager.reset()`）時自動偵測 OS 語系（依序檢查 `LC_ALL` / `LC_MESSAGES` / `LANG` 環境變數、Windows Win32 `GetUserDefaultUILanguage()` LCID、與 `locale.getlocale()` 長名稱相容回退）。`sort` 合法值：`name` / `date_modified` / `file_count` / `random`（`random` 僅持久化排序模式，種子不持久化，每次啟動由前端重新產生）。`scraper_sources` 合法值：`local` / `dlsite` / `bangumi` / `ehentai`。
 
 ### `user_config/bookmarks.json`
 ```json
@@ -82,6 +86,41 @@
 ```
 漫畫 ID → 標籤 ID 列表的對應表。**此檔案不可匯出/匯入**，因為漫畫 ID 與本機資料夾綁定，跨裝置無效。
 掃描時的自動標籤（`[xxx]` 檔名解析）改為**批次寫入**：整個掃描結束後僅寫入一次，且僅在標記有實際變更時才寫入。
+
+### `user_config/shelves.json`
+```json
+{
+  "shelves": [
+    {"id": "shelf_a1b2c3d4", "name": "我的收藏"}
+  ],
+  "manual_members": {
+    "shelf_a1b2c3d4": ["abc123def456"]
+  },
+  "excluded_members": {
+    "auto_0123456789": ["789012abc345"]
+  }
+}
+```
+儲存使用者自訂書架與漫畫手動加入／排除歸屬表（子資料夾自動書架由目前掃描清單即時推導，不重複寫入定義；刪除漫畫時自動清理、改名時遷移 ID、重置時清空）。
+
+### `user_config/metadata.json`
+```json
+{
+  "items": {
+    "abc123def456": {
+      "summary": "作品簡介文字…",
+      "source": "dlsite",
+      "source_id": "RJ01234567",
+      "source_url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html",
+      "scraped_at": "2026-12-29T15:00:00+00:00"
+    }
+  }
+}
+```
+儲存各漫畫的作品簡介與刮削來源紀錄（重新命名時隨新 ID 遷移，刪除時同步移除，重置時清空）。
+
+### `user_config/ehtag_dict.json`
+由設定頁「更新字典」線上抓取 `EhTagTranslation` 並建置的精簡平鋪對照表（`namespace:raw -> 中文譯名`），用於將 E-Hentai 英文標籤轉為中文顯示；未下載時優雅退回英文原標籤。
 
 ### `user_config/scan_cache.json`（v0.7.0-alpha 新增）
 ```json
@@ -161,7 +200,7 @@ user_config/logs/
 在設定對話框「資源管理 → 重置所有本地資料」觸發，將應用程式回復至初始狀態：
 1. 刪除 `.thumb_cache/` 內所有封面縮圖、`page_thumbs/` 與 `custom_covers/` 圖片
 2. 將 `user_config/settings.json` 重設為預設值（`root_folder` 歸為 `null`）
-3. 清空 `bookmarks.json`、`custom_covers.json`、`tag_definitions.json`、`manga_tags.json`、`scan_cache.json`
+3. 清空 `bookmarks.json`、`custom_covers.json`、`tag_definitions.json`、`manga_tags.json`、`shelves.json`、`metadata.json`、`scan_cache.json` 與 `ehtag_dict.json`
 4. 清除 `user_config/logs/` 日誌與輪替備份
 5. **絕不觸碰**使用者的漫畫原始資料夾、壓縮檔或 PDF 檔案
 
@@ -184,7 +223,7 @@ SC-Viewer 在 `setup_static_files()` 中掛載以下靜態目錄：
 | `/css` | `frontend/css/` | 前端樣式表 |
 | `/js` | `frontend/js/` | 前端 JavaScript |
 | `/logo` | `logo/` | 應用程式 Logo（`sclogo.png`、`sclogo.ico`、`sclogo.svg`） |
-| `/icon` | `icon/` | Lucide SVG 圖標（30 款） |
+| `/icon` | `icon/` | Lucide SVG 圖標（31 款） |
 | `/lang` | `frontend/lang/` | 多語言 JSON 語言包（`zh-TW`、`zh-CN`、`en`） |
 
 ### SVG 圖標配色

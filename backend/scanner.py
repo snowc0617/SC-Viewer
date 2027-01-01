@@ -1,19 +1,24 @@
 """
 SC-Viewer 漫畫掃描模組
 ======================
-負責掃描使用者指定的「漫畫總資料夾」，找出所有子資料夾與壓縮檔（漫畫），
+負責遞迴掃描使用者指定的「漫畫總資料夾」，找出所有含圖片的資料夾、壓縮檔與 PDF（漫畫），
 並為每個漫畫提取封面圖片、計算檔案數量等中繼資料。
+
+目錄判定規則：
+- 含有圖片的資料夾會列為漫畫；若其下仍有子資料夾／壓縮檔／PDF（混合資料夾），會同時繼續向下遞迴掃描
+- 僅含子項目而無直接圖片的分類資料夾視為容器，僅遞迴深入、不列為 0 頁漫畫
+- 完全空的資料夾（無圖片亦無子漫畫）直接忽略
+- 具備最大深度限制（MAX_SCAN_DEPTH）與符號連結循環／越界防護
 
 封面提取優先順序：
 1. cover.* / Cover.* / COVER.*
-2. 01.* / 001.* / 0001.*
-3. 自然排序後的第一個圖片檔（natsort）
-4. 使用者自訂封面（若以上皆無且使用者曾手動設定）
-
-無封面的漫畫仍會顯示在清單中，讓使用者可以手動新增封面。
+2. folder.* / Folder.*
+3. 001.* / 0001.* / 01.* / vol.01.* / vol_01.*
+4. 自然排序後的第一個圖片檔（natsort）
+5. 使用者自訂封面（若以上皆無且使用者曾手動設定）
 
 支援格式：
-- 實體資料夾（傳統漫畫目錄）
+- 實體資料夾（傳統漫畫目錄，支援多層巢狀分類）
 - ZIP / CBZ 壓縮檔
 - RAR / CBR 壓縮檔（需安裝 unrar 命令列工具）
 - PDF 檔（需安裝 pypdfium2，頁面於記憶體渲染為圖片）
@@ -24,6 +29,7 @@ import hashlib
 import io
 import os
 import re
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -81,6 +87,10 @@ _IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 SCAN_MAX_WORKERS = min(4, max(1, os.cpu_count() or 4))
 # 項目數達到此門檻才啟用執行緒池，極小目錄走同步路徑免除建池開銷
 _SCAN_PARALLEL_THRESHOLD = 3
+# 遞迴掃描最大深度（根目錄 depth=0，頂層子目錄 depth=1，防止異常超深目錄樹）
+MAX_SCAN_DEPTH = 10
+# 葉目錄 mtime 捷徑的安全緩衝視窗（2 秒內剛異動過的目錄不走捷徑，防止同秒時間戳競態漏掃）
+_LEAF_MTIME_GRACE_NS = 2_000_000_000
 
 
 # ------------------------------------------------------------------
@@ -189,8 +199,10 @@ class MangaScanner:
         self.cover_mgr = cover_manager or CoverManager()
         self.tag_mgr = tag_manager or TagManager()
         self._manga_list: list[dict] = []
-        # 掃描時收集的頂層項目名稱（供掃描清單快取驗證使用）
+        # 掃描時收集的漫畫項目相對路徑清單（供掃描清單快取與增量掃描比對）
         self._top_level_names: list[str] = []
+        # 掃描時記錄的葉目錄 mtime_ns（無子資料夾／壓縮檔／PDF 的目錄，供快取驗證快速跳過）
+        self._leaf_dirs: dict[str, int] = {}
         # 自動標籤批次緩衝區：manga_id → 合併後的 tag_id 清單（掃描結束後一次寫入）
         self._pending_tag_updates: dict[str, list[str]] = {}
 
@@ -214,6 +226,21 @@ class MangaScanner:
         此方法僅為相容性保留，回傳原始 ID。
         """
         return manga_id
+
+    @staticmethod
+    def _pick_cover_from_candidates(
+        cover_candidates: list[tuple[str, str]],
+    ) -> Optional[Path]:
+        """從 (檔名, 完整路徑) 候選清單中依優先規則選出最佳封面路徑。"""
+        if not cover_candidates:
+            return None
+        file_names = [name for name, _ in cover_candidates]
+        best_name = get_cover_filename(file_names)
+        if best_name:
+            for name, path in cover_candidates:
+                if name == best_name:
+                    return Path(path)
+        return Path(cover_candidates[0][1])
 
     # ------------------------------------------------------------------
     # 單次 os.scandir() 同時尋找封面圖片與計算圖片總數（取代 1 次 scandir + 8 次 glob）
@@ -247,17 +274,7 @@ class MangaScanner:
             _safe_print(f"[scan] scandir error {folder}: {e}")
             return None, 0
 
-        if not cover_candidates:
-            return None, image_count
-
-        file_names = [name for name, _ in cover_candidates]
-        best_name = get_cover_filename(file_names)
-        if best_name:
-            for name, path in cover_candidates:
-                if name == best_name:
-                    return Path(path), image_count
-
-        return Path(cover_candidates[0][1]), image_count
+        return MangaScanner._pick_cover_from_candidates(cover_candidates), image_count
 
     def _find_cover(self, folder: Path) -> Optional[Path]:
         """在資料夾中尋找封面圖片（委派給單次 scandir 的 _inspect_folder_images）"""
@@ -333,15 +350,24 @@ class MangaScanner:
     # ------------------------------------------------------------------
     # 掃描單一資料夾（Map-Reduce：_prepare_* 純 I/O 可並行，_commit_* 主執行緒寫入）
     # ------------------------------------------------------------------
-    def _prepare_folder_item(self, folder: Path) -> dict:
+    def _prepare_folder_item(
+        self,
+        folder: Path,
+        precomputed: Optional[tuple[Optional[Path], int]] = None,
+    ) -> dict:
         """
         Worker 安全：掃描單一資料夾、生成封面縮圖並組裝中繼資料（不修改任何共享狀態）。
+        若呼叫端已於目錄走訪時完成 scandir，可透過 precomputed 重用 (cover_path, image_count)
+        避免重複列舉目錄。
         """
         relative = folder.relative_to(self.root)
         manga_id = self.make_id(relative)
 
-        # 單次 scandir 同時找封面與計數
-        cover_path, image_count = self._inspect_folder_images(folder)
+        # 重用走訪結果或單次 scandir 同時找封面與計數
+        if precomputed is not None:
+            cover_path, image_count = precomputed
+        else:
+            cover_path, image_count = self._inspect_folder_images(folder)
         has_cover = True
 
         if cover_path is None:
@@ -636,6 +662,183 @@ class MangaScanner:
         pdfs.sort(key=lambda f: f.name.lower())
         return subdirs, archives, pdfs
 
+    @staticmethod
+    def _collect_entries_recursive(
+        root: Path,
+        *,
+        max_depth: int = MAX_SCAN_DEPTH,
+        leaf_dir_mtimes: Optional[dict[str, int]] = None,
+        previous_entries: Optional[set[str]] = None,
+    ) -> tuple[
+        list[Path],
+        list[Path],
+        list[Path],
+        dict[Path, tuple[Optional[Path], int]],
+        dict[str, int],
+    ]:
+        """
+        遞迴收集根目錄下所有漫畫項目（含圖片的資料夾、壓縮檔、PDF）：
+        - 含直接圖片的資料夾列為漫畫；若底下同時有子資料夾／壓縮檔／PDF（混合資料夾），
+          會繼續向下遞迴掃描，不會遺漏子作品
+        - 無直接圖片的資料夾視為分類容器（若無任何子項目則為空資料夾），本身不列為漫畫
+        - 跳過隱藏／NAS 系統目錄、防止符號連結循環或逃出根目錄，並受 max_depth 上限保護
+        - 若提供 leaf_dir_mtimes 與 previous_entries，對 mtime_ns 未變且超過安全緩衝期的
+          葉目錄直接略過 os.scandir()，維持單層／分類書庫的啟動秒開效能
+
+        :return: (manga_folders, archives, pdfs, folder_images, leaf_dirs)
+        """
+        try:
+            root_resolved = root.resolve()
+        except OSError as e:
+            _safe_print(f"[scan] resolve root error {root}: {e}")
+            return [], [], [], {}, {}
+
+        if not root_resolved.is_dir():
+            return [], [], [], {}, {}
+
+        visited_dirs: set[Path] = {root_resolved}
+        manga_folders: list[Path] = []
+        archives: list[Path] = []
+        pdfs: list[Path] = []
+        folder_images: dict[Path, tuple[Optional[Path], int]] = {}
+        new_leaf_dirs: dict[str, int] = {}
+        now_ns = time.time_ns()
+
+        def _rel_str(path: Path) -> str:
+            return str(path.relative_to(root_resolved)).replace("\\", "/")
+
+        def _walk(current_dir: Path, depth: int) -> None:
+            cover_candidates: list[tuple[str, str]] = []
+            image_count = 0
+            child_dirs: list[tuple[Path, str, Optional[int]]] = []
+            has_child_items = False
+
+            try:
+                with os.scandir(current_dir) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        if MangaScanner.is_ignored_entry_name(name):
+                            continue
+                        try:
+                            is_sym = entry.is_symlink()
+                            if entry.is_dir(follow_symlinks=True):
+                                entry_path = Path(entry.path)
+                                resolved = entry_path.resolve()
+                                if is_sym and not resolved.is_relative_to(root_resolved):
+                                    continue
+                                if resolved in visited_dirs:
+                                    continue
+                                visited_dirs.add(resolved)
+                                has_child_items = True
+                                rel = _rel_str(entry_path)
+                                try:
+                                    mtime_ns = entry.stat(follow_symlinks=False).st_mtime_ns
+                                except OSError:
+                                    mtime_ns = None
+                                child_dirs.append((entry_path, rel, mtime_ns))
+                            elif entry.is_file(follow_symlinks=True):
+                                entry_path = Path(entry.path)
+                                if is_sym:
+                                    resolved = entry_path.resolve()
+                                    if not resolved.is_relative_to(root_resolved):
+                                        continue
+                                ext = os.path.splitext(name)[1].lower()
+                                if ext in ARCHIVE_EXTENSIONS:
+                                    has_child_items = True
+                                    archives.append(entry_path)
+                                elif ext in PDF_EXTENSIONS:
+                                    has_child_items = True
+                                    pdfs.append(entry_path)
+                                elif depth > 0:
+                                    if ext in ALLOWED_EXTENSIONS:
+                                        image_count += 1
+                                    if ext in _IMG_EXTS:
+                                        cover_candidates.append((name, entry.path))
+                        except OSError:
+                            continue
+            except OSError as e:
+                _safe_print(f"[scan] scandir error {current_dir}: {e}")
+                return
+
+            if depth > 0:
+                if image_count > 0:
+                    cover_path = MangaScanner._pick_cover_from_candidates(cover_candidates)
+                    manga_folders.append(current_dir)
+                    folder_images[current_dir] = (cover_path, image_count)
+                if not has_child_items:
+                    rel = _rel_str(current_dir)
+                    try:
+                        new_leaf_dirs[rel] = current_dir.stat().st_mtime_ns
+                    except OSError:
+                        pass
+
+            if depth < max_depth:
+                for child_path, child_rel, child_mtime_ns in child_dirs:
+                    if (
+                        leaf_dir_mtimes is not None
+                        and previous_entries is not None
+                        and child_mtime_ns is not None
+                        and leaf_dir_mtimes.get(child_rel) == child_mtime_ns
+                        and (now_ns - child_mtime_ns) >= _LEAF_MTIME_GRACE_NS
+                    ):
+                        new_leaf_dirs[child_rel] = child_mtime_ns
+                        if child_rel in previous_entries:
+                            manga_folders.append(child_path)
+                        continue
+                    _walk(child_path, depth + 1)
+
+        _walk(root_resolved, 0)
+
+        manga_folders.sort(key=lambda p: _rel_str(p).lower())
+        archives.sort(key=lambda p: _rel_str(p).lower())
+        pdfs.sort(key=lambda p: _rel_str(p).lower())
+        return manga_folders, archives, pdfs, folder_images, new_leaf_dirs
+
+    @staticmethod
+    def collect_manga_entries(
+        root: Path,
+        *,
+        max_depth: int = MAX_SCAN_DEPTH,
+        leaf_dir_mtimes: Optional[dict[str, int]] = None,
+        previous_entries: Optional[set[str]] = None,
+    ) -> tuple[list[Path], list[Path], list[Path]]:
+        """
+        遞迴收集根目錄下所有漫畫項目（含圖片的資料夾、壓縮檔、PDF）。
+        封裝 _collect_entries_recursive()，供外部與快取驗證共用。
+        """
+        folders, archives, pdfs, _, _ = MangaScanner._collect_entries_recursive(
+            root,
+            max_depth=max_depth,
+            leaf_dir_mtimes=leaf_dir_mtimes,
+            previous_entries=previous_entries,
+        )
+        return folders, archives, pdfs
+
+    @staticmethod
+    def collect_entry_relpaths(
+        root: Path,
+        *,
+        max_depth: int = MAX_SCAN_DEPTH,
+        leaf_dir_mtimes: Optional[dict[str, int]] = None,
+        previous_entries: Optional[set[str]] = None,
+    ) -> tuple[list[str], dict[str, int]]:
+        """
+        遞迴收集根目錄下所有漫畫項目的正規化相對路徑清單與葉目錄 mtime 對應表，
+        供 ScanCacheManager 驗證與儲存使用。
+        """
+        root_resolved = root.resolve()
+        folders, archives, pdfs, _, leaf_dirs = MangaScanner._collect_entries_recursive(
+            root_resolved,
+            max_depth=max_depth,
+            leaf_dir_mtimes=leaf_dir_mtimes,
+            previous_entries=previous_entries,
+        )
+        relpaths = [
+            str(p.relative_to(root_resolved)).replace("\\", "/")
+            for p in (folders + archives + pdfs)
+        ]
+        return relpaths, leaf_dirs
+
     # ------------------------------------------------------------------
     # 共用掃描排程（Map-Reduce 多執行緒 + 順序還原，供 scan / scan_incremental 共用）
     # ------------------------------------------------------------------
@@ -658,6 +861,7 @@ class MangaScanner:
         pdfs: list[Path],
         valid_ids: set[str],
         progress_callback=None,
+        folder_images: Optional[dict[Path, tuple[Optional[Path], int]]] = None,
     ) -> None:
         """
         執行一批掃描任務（資料夾 + 壓縮檔 + PDF）：
@@ -684,8 +888,10 @@ class MangaScanner:
             and SCAN_MAX_WORKERS > 1
             and not self._has_custom_scan_hooks()
         )
+        precomputed_map = folder_images or {}
 
         if not use_parallel:
+            has_custom = self._has_custom_scan_hooks()
             handlers = {
                 "folder": self._scan_single_folder,
                 "archive": self._scan_single_archive,
@@ -695,12 +901,19 @@ class MangaScanner:
                 if progress_callback:
                     progress_callback(idx, total, path.name)
                 try:
-                    handlers[kind](path, valid_ids)
+                    if kind == "folder" and not has_custom and path in precomputed_map:
+                        item = self._prepare_folder_item(path, precomputed=precomputed_map[path])
+                        self._commit_prepared_item(item, valid_ids)
+                    else:
+                        handlers[kind](path, valid_ids)
                 except Exception as e:
                     _safe_print(f"[scan] skipped bad {kind} {path.name}: {e}")
         else:
+            def _prepare_folder_with_cache(p: Path) -> dict:
+                return self._prepare_folder_item(p, precomputed=precomputed_map.get(p))
+
             prep_handlers = {
-                "folder": self._prepare_folder_item,
+                "folder": _prepare_folder_with_cache,
                 "archive": self._prepare_archive_item,
                 "pdf": self._prepare_pdf_item,
             }
@@ -736,9 +949,8 @@ class MangaScanner:
     # ------------------------------------------------------------------
     def scan(self, progress_callback=None) -> list[dict]:
         """
-        掃描漫畫總資料夾中的所有子資料夾。
-        注意：沒有圖片的資料夾不會被跳過，
-        使用者可以透過前端為它們手動設定封面。
+        遞迴掃描漫畫總資料夾中的所有漫畫（含圖片資料夾、壓縮檔、PDF）。
+        完全空資料夾與純容器資料夾不會列入清單；混合資料夾會同時列為漫畫並繼續往下掃描。
 
         :param progress_callback: 可選的進度回呼函式 (current, total, name)，
             current 為已完成項目數，name 為目前正在掃描的漫畫名稱
@@ -748,18 +960,33 @@ class MangaScanner:
             _safe_print(f"[scan] directory does not exist: {self.root}")
             return []
 
-        # 單次 scandir 收集所有頂層項目（子資料夾 + 壓縮檔 + PDF）
-        subdirs, archives, pdfs = self.collect_root_entries(self.root)
-        # 記錄頂層項目名稱（供 scan_cache 驗證使用）
-        self._top_level_names = [p.name for p in (subdirs + archives + pdfs)]
+        # 遞迴單次 scandir 收集所有漫畫項目（含圖片的資料夾 + 壓縮檔 + PDF）與葉目錄 mtime
+        subdirs, archives, pdfs, folder_images, leaf_dirs = self._collect_entries_recursive(
+            self.root
+        )
+        # 記錄所有漫畫項目的正規化相對路徑（供 scan_cache 驗證與增量掃描使用）
+        self._top_level_names = [
+            str(p.relative_to(self.root)).replace("\\", "/")
+            for p in (subdirs + archives + pdfs)
+        ]
+        self._leaf_dirs = leaf_dirs
 
-        _safe_print(f"[scan] found {len(subdirs)} dirs + {len(archives)} archives + {len(pdfs)} pdfs in: {self.root}")
+        _safe_print(
+            f"[scan] found {len(subdirs)} dirs + {len(archives)} archives + {len(pdfs)} pdfs in: {self.root}"
+        )
 
         self._manga_list = []
         self._pending_tag_updates = {}
         valid_ids: set[str] = set()
 
-        self._run_scan_tasks(subdirs, archives, pdfs, valid_ids, progress_callback)
+        self._run_scan_tasks(
+            subdirs,
+            archives,
+            pdfs,
+            valid_ids,
+            progress_callback,
+            folder_images=folder_images,
+        )
 
         # 批次寫入自動標籤定義與標記（僅在掃描結束時各寫入一次）
         try:
@@ -781,44 +1008,65 @@ class MangaScanner:
 
     @property
     def top_level_names(self) -> list[str]:
-        """取得掃描時收集到的頂層項目名稱（供 scan_cache 驗證）"""
+        """取得掃描時收集到的漫畫項目相對路徑清單（供 scan_cache 驗證）"""
         return list(self._top_level_names)
 
+    @property
+    def leaf_dirs(self) -> dict[str, int]:
+        """取得掃描時記錄的葉目錄 mtime_ns 對應表（供 scan_cache 驗證跳過未變更葉目錄）"""
+        return dict(self._leaf_dirs)
+
     # ------------------------------------------------------------------
-    # 增量掃描（頂層有增刪時，只掃描變更的項目）
+    # 增量掃描（有項目增刪時，只掃描變更的項目）
     # ------------------------------------------------------------------
     def scan_incremental(
-        self, previous: list[dict], previous_top_level: list[str], progress_callback=None
+        self,
+        previous: list[dict],
+        previous_top_level: list[str],
+        progress_callback=None,
+        previous_leaf_dirs: Optional[dict[str, int]] = None,
     ) -> list[dict]:
         """
-        以先前快取的漫畫清單為基礎做增量掃描：
-        - 頂層被移除的項目 → 直接從清單剔除
-        - 頂層新增的項目 → 只掃描這些項目（資料夾/壓縮檔/PDF）
-        - 未變更的項目 → 沿用快取的中繼資料（不重新列舉/生成縮圖）
+        以先前快取的漫畫清單為基礎做遞迴增量掃描：
+        - 已移除（或已清空無圖片）的項目 → 直接從清單剔除
+        - 新增的項目（任意層級）→ 只掃描這些項目（資料夾/壓縮檔/PDF）
+        - 未變更的項目 → 沿用快取的中繼資料（不重新生成縮圖）
 
         :param previous: 先前掃描的漫畫清單（來自 scan_cache）
-        :param previous_top_level: 先前掃描時的頂層項目名稱
+        :param previous_top_level: 先前掃描時的漫畫項目相對路徑清單
         :param progress_callback: 可選的進度回呼函式 (current, total, name)，
             只計算本次新增/需要掃描的項目
+        :param previous_leaf_dirs: 先前快取的葉目錄 mtime_ns 對應表（用於跳過未變更葉目錄）
         :return: 更新後的漫畫清單
         """
-        subdirs, archives, pdfs = self.collect_root_entries(self.root)
-        self._top_level_names = [p.name for p in (subdirs + archives + pdfs)]
+        prev_known = set(previous_top_level)
+        subdirs, archives, pdfs, folder_images, leaf_dirs = self._collect_entries_recursive(
+            self.root,
+            leaf_dir_mtimes=previous_leaf_dirs,
+            previous_entries=prev_known if previous_leaf_dirs is not None else None,
+        )
 
-        current_names = set(self._top_level_names)
-        new_names = current_names - set(previous_top_level)
+        def _rel(p: Path) -> str:
+            return str(p.relative_to(self.root)).replace("\\", "/")
 
-        # 保留頂層仍然存在的項目（防禦：依 relative_path 第一段比對，不存在則剔除）
-        kept = [
-            copy.deepcopy(m)
-            for m in previous
-            if m.get("relative_path", "").split("/", 1)[0] in current_names
-        ]
+        self._top_level_names = [_rel(p) for p in (subdirs + archives + pdfs)]
+        self._leaf_dirs = leaf_dirs
 
-        # 只掃描頂層新增的項目
-        new_subdirs = [d for d in subdirs if d.name in new_names]
-        new_archives = [a for a in archives if a.name in new_names]
-        new_pdfs = [p for p in pdfs if p.name in new_names]
+        current_paths = set(self._top_level_names)
+        # 保留仍存在於磁碟上的既有漫畫（依完整 relative_path 比對）
+        kept: list[dict] = []
+        kept_paths: set[str] = set()
+        for m in previous:
+            rel = str(m.get("relative_path", "")).replace("\\", "/")
+            if rel in current_paths and rel not in kept_paths:
+                kept.append(copy.deepcopy(m))
+                kept_paths.add(rel)
+
+        # 只掃描尚未出現在既有清單的新增項目（涵蓋任意子層級）
+        new_paths = current_paths - kept_paths
+        new_subdirs = [d for d in subdirs if _rel(d) in new_paths]
+        new_archives = [a for a in archives if _rel(a) in new_paths]
+        new_pdfs = [p for p in pdfs if _rel(p) in new_paths]
         total_new = len(new_subdirs) + len(new_archives) + len(new_pdfs)
 
         _safe_print(
@@ -830,7 +1078,14 @@ class MangaScanner:
         self._pending_tag_updates = {}
         valid_ids: set[str] = {m["id"] for m in kept}
 
-        self._run_scan_tasks(new_subdirs, new_archives, new_pdfs, valid_ids, progress_callback)
+        self._run_scan_tasks(
+            new_subdirs,
+            new_archives,
+            new_pdfs,
+            valid_ids,
+            progress_callback,
+            folder_images=folder_images,
+        )
 
         # 批次寫入自動標籤定義與標記（僅各寫一次）
         try:

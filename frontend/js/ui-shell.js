@@ -24,6 +24,10 @@
     const DEFAULT_DENSITY = "normal";
     const OPEN_CLASS = "open";
     const ACTIVE_CLASS = "active";
+    const TOGGLE_ALL_COMMAND = "--toggle-all";
+    const SUPPORTS_INVOKER_COMMANDS =
+        typeof HTMLButtonElement !== "undefined" &&
+        Object.prototype.hasOwnProperty.call(HTMLButtonElement.prototype, "commandForElement");
 
     /** 排序值與對應翻譯鍵（與 index.html 的 #sort-select 選項同步） */
     const SORT_I18N_KEYS = {
@@ -55,7 +59,36 @@
             previewMoreBtn: document.getElementById("preview-more-btn"),
             previewMoreMenu: document.getElementById("preview-more-menu"),
             themeSwatches: document.getElementById("settings-theme-swatches"),
+            settingsSections: document.getElementById("settings-sections"),
+            settingsToggleAll: document.getElementById("settings-toggle-all"),
         };
+    }
+
+    /** 取得設定對話框內所有頂層可折疊分類 */
+    function _getSettingsGroups() {
+        if (!_dom.settingsSections) return [];
+        return Array.prototype.slice.call(
+            _dom.settingsSections.querySelectorAll(":scope > details.settings-group")
+        );
+    }
+
+    /** 同步設定頁「全部展開／全部收合」按鈕的 aria-expanded 狀態 */
+    function _syncSettingsToggleAll() {
+        if (!_dom.settingsToggleAll) return;
+        const groups = _getSettingsGroups();
+        const allOpen = groups.length > 0 && groups.every(function (d) { return d.open; });
+        _dom.settingsToggleAll.setAttribute("aria-expanded", String(allOpen));
+    }
+
+    /** 切換全部設定分類為展開或收合 */
+    function _toggleAllSettingsGroups() {
+        if (!_dom.settingsToggleAll) return;
+        const expand = _dom.settingsToggleAll.getAttribute("aria-expanded") !== "true";
+        const groups = _getSettingsGroups();
+        for (let i = 0; i < groups.length; i += 1) {
+            groups[i].open = expand;
+        }
+        _syncSettingsToggleAll();
     }
 
     /** 取得所有受管彈出選單元素 */
@@ -72,6 +105,9 @@
         if (_dom.btnMoreMenu) _dom.btnMoreMenu.setAttribute("aria-expanded", "false");
         if (_dom.btnSortMenu) _dom.btnSortMenu.setAttribute("aria-expanded", "false");
         if (_dom.previewMoreBtn) _dom.previewMoreBtn.setAttribute("aria-expanded", "false");
+        if (window.Bookshelf && typeof Bookshelf.isMenuOpen === "function" && Bookshelf.isMenuOpen()) {
+            Bookshelf.closeMenu();
+        }
     }
 
     /** 目前是否有任何彈出選單開啟 */
@@ -212,6 +248,33 @@
                     _deps.onThemeChange(themeName);
                 }
             });
+        }
+
+        // 設定頁可折疊分類：全部展開／全部收合（優先使用原生 Invoker Commands，否則降級 click）
+        if (_dom.settingsSections && _dom.settingsToggleAll) {
+            if (SUPPORTS_INVOKER_COMMANDS) {
+                _dom.settingsSections.addEventListener("command", function (e) {
+                    if (e.command !== TOGGLE_ALL_COMMAND) return;
+                    _toggleAllSettingsGroups();
+                });
+            } else {
+                _dom.settingsToggleAll.addEventListener("click", _toggleAllSettingsGroups);
+            }
+
+            // 單獨切換任一頂層分類時同步按鈕狀態（toggle 事件不冒泡，須使用 capture）
+            _dom.settingsSections.addEventListener("toggle", function (e) {
+                const target = e.target;
+                if (
+                    target &&
+                    target.parentElement === _dom.settingsSections &&
+                    target.matches &&
+                    target.matches("details.settings-group")
+                ) {
+                    _syncSettingsToggleAll();
+                }
+            }, true);
+
+            _syncSettingsToggleAll();
         }
 
         // 點擊外部或捲動時關閉所有彈出選單

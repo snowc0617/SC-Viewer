@@ -8,25 +8,101 @@
 
 ---
 
-## 未發布 — Linux NAS / Docker P0 基礎抽離（無頭模式、目錄分離與網頁版目錄選擇器）
+## v0.9.2-alpha — 閱讀器雙頁顯示、首頁半邊／雙邊調整與 3D 翻頁動畫
 
-**日期**：2026-12-28
+**日期**：2026-12-31
 
-### 變更項目
+### 新增功能
+
+- **書架分類功能（`backend/shelves.py`、`backend/main.py`、`frontend/js/bookshelf.js`、`bookshelf-assign.js`、`context-menu.js`、`app.js`、`style.css`）**：
+  - 新增 `ShelfManager`（`user_config/shelves.json`，執行緒安全 `RLock` ＋原子寫入＋P3 寫盤失敗回滾）：當漫畫目錄具備子資料夾結構（如 `資料庫/ABC/漫畫1`、`資料庫/DEF/漫畫1`）時，自動依第一層子資料夾產生預設書架（`ABC`、`DEF`）；亦支援使用者自訂書架建立、重命名與刪除，並完整整合漫畫改名遷移、刪除清理與 `/api/app/reset` 重置，絕不移動或刪除原始漫畫檔案。
+  - 新增 8 組書架 REST API（`GET/POST /api/shelves`、`PUT/DELETE /api/shelves/{id}`、`GET/PUT /api/manga/{id}/shelves`、`POST/DELETE /api/shelves/{sid}/manga/{mid}`），並於 `GET /api/manga` 與 `GET /api/random` 新增 `shelf_id` 過濾參數（相容既有搜尋、標籤、書籤、排序與重複偵測）。
+  - 頂欄左上角「共 X 部漫畫」旁新增「書架」按鈕（`#btn-bookshelf`）：有書架時展開下拉選單快速切換與管理，目前無書架時進入即提示「目前尚無書架」並引導輸入名稱建立；當存在書架時，卡片右鍵選單（`#ctx-add-to-shelf`）與詳情頁更多選單自動顯示「加入書架」核取對話框，即時切換收錄狀態；三語語言包同步補齊 36 個翻譯鍵（總計 443 個鍵 100% 對齊）。
+- **篩選面板新增「重複漫畫」偵測與分組比對（`backend/duplicates.py`、`backend/main.py`、`frontend/js/filter-panel.js`、`app.js`、`style.css`）**：
+  - 新增純邏輯重複偵測模組 `backend/duplicates.py`，採三階段並查集歸組：① 相同 DLsite 編號（`RJ`/`BJ`/`VJ`，排除明確不同話數）、② 去除漢化組／格式詞／副檔名與繁簡全半形統一後之核心標題／雙語與中文前置譯名精確比對、③ 同話數／同特殊標記下以 2-gram 倒排索引與同作者分桶進行高相似度標題比對；精準辨識話數／卷數、合集範圍與番外／總集篇且不誤拆「放課後」等詞尾漢字，避免不同集數誤報。
+  - `GET /api/manga` 新增 `duplicates_only` 參數，啟用時自動將同組漫畫相鄰排列（不原地污染全域清單），並於每筆項目附帶 `duplicate_group`、`duplicate_group_size`、`duplicate_reason` 及頂層 `duplicate_groups` 計數，完整相容搜尋、書籤、標籤與格式等既有篩選組合。
+  - 篩選面板第一列於「無封面」旁新增「重複漫畫」快速篩選鈕（`#fp-duplicates-btn`）與已啟用篩選 Chip；封面牆為同組卡片顯示 `#組號 · 本數` 角標、6 色柔和群組外框、命中原因與子目錄路徑 tooltip，並於視圖摘要顯示重複群組數（無重複時顯示友善空狀態）；三語語言包同步補齊 8 個翻譯鍵（總計 407 個鍵 100% 對齊）。
+- **預設支援多層子資料夾遞迴掃描與快取 v2 升級（`backend/scanner.py`、`backend/scan_cache.py`、`backend/main.py`）**：
+  - 掃描器改為預設遞迴走訪漫畫總資料夾（`MAX_SCAN_DEPTH = 10`，具備符號連結防循環與不越出根目錄保護）：純分類資料夾僅向下遞迴不列為 0 頁漫畫、混合資料夾（本身含圖片且底下有子作品）同時列為漫畫並繼續往下掃、完全空資料夾與純空容器直接忽略；走訪階段即快取 `(cover_path, image_count)` 避免重複 `os.scandir()`。
+  - `ScanCacheManager` 升級至 `cache_version: 2`，改以完整遞迴 `relative_path` 集合與葉目錄 `mtime_ns` 捷徑（附 2 秒 racy 防護緩衝視窗）驗證：單層未變動書庫維持 1 次列舉秒開、多層分類僅走訪容器目錄、任意層級增刪漫畫自動走遞迴增量掃描，舊版 v1 快取啟動時自動觸發完整重掃升級。
+  - 補齊混合資料夾在重新命名與刪除時對其下所有子漫畫路徑、ID 與關聯資料（書籤、標籤、自訂封面、簡介、縮圖與頁面快取）的級聯遷移與清理。
+- **雙頁顯示模式與可摺疊閱讀工具面板（`frontend/js/reader-double.js`、`reader-toolbar.js`、`reader-preloader.js`）**：
+  - 詳情預覽頁新增「雙頁閱讀」入口（`#preview-read-double`）；閱讀器頂欄簡化為關閉鈕、標題與可摺疊「工具 ▾」按鈕，點擊以浮動卡片展開（不擠壓漫畫畫面），統一收納三段式模式切換（`單頁` / `雙頁` / `長條`）、縮放控制、雙頁專屬設定與檔名資訊，支援點擊外部／`ESC` 優先收合與 `inert` 無障礙管理。
+  - 左右雙頁緊貼中央書脊無縫對齊（0px 間隙），底部跨頁頁碼改採統一可點擊膠囊（如 `[ 2–3 ] / 20`，點擊原地展開輸入框跳頁）；並透過 `ReaderPreloader.loadPages()` 並行離屏解碼與背景預載相鄰跨頁（LRU 上限擴充至 16 張），兼顧雙頁縮放（100%～500%）、拖曳平移與末組跨頁下一話橫幅觸發。
+- **首頁半邊／雙邊即時調整、閱讀方向與中央書脊黑線開關**：
+  - 支援「第一頁半邊（單頁起手／封面獨立）」與「第一頁雙邊（從第 1 頁並排起手）」、「右至左（RTL，日漫順序）」與「左至右（LTR）」方向切換，以及可於設定與工具面板開關之「中央書脊黑線」（`reader_spine_shadow`，關閉後跨頁圖完全無縫銜接）。
+- **設定區可折疊分類設計（`frontend/index.html`、`css/style.css`、`js/ui-shell.js`）**：
+  - 將設定對話框內 6 大分類（主題色彩、瀏覽偏好、閱讀器偏好、標籤管理、中繼資料刮削、資源管理）改為原生 `<details class="settings-group">` 可折疊卡片（預設收合、非互斥可同時展開多個分類），支援平滑高度動畫（`::details-content` ＋ `interpolate-size` 漸進增強並尊重 `prefers-reduced-motion`）與鍵盤操作。
+  - 對話框標題列新增「全部展開／全部收合」切換鈕（`#settings-toggle-all`，`settings.expand_all` / `settings.collapse_all` 三語對齊，總計 399 個翻譯鍵），採原生 Invoker Commands 搭配 `click` 降級並即時同步各分類開合狀態。
+- **雙頁模式 3D 翻頁動畫與設定持久化**：
+  - 雙頁切換時播放 420ms 3D 翻書動畫（繞書脊中線翻轉並搭配翻面明暗與落影，僅動畫化 `transform`／`opacity` 走 GPU 合成器；快速連翻與縮放時自動收尾、並自動尊重系統 `prefers-reduced-motion`）。
+  - 設定對話框新增「閱讀器偏好」卡片（首頁排版、閱讀方向、3D 翻頁動畫與中央書脊黑線四項設定），後端 `backend/settings.py` 與 `PUT /api/settings` 同步持久化並進行型別與值域驗證。
+  - 三語語言包（`zh-TW`、`zh-CN`、`en`）同步新增 41 個翻譯鍵（總計 397 個鍵 100% 對齊）。
+
+### 驗證
+
+- `python -m py_compile`、`node --check`、Node.js `reader-double.js` 純邏輯斷言測試全數通過
+- `python -m pytest tests/ -v` 全部 **285 passed**（含新增 `tests/test_shelves.py` 9 項書架自動推導、自訂 CRUD、右鍵歸屬、篩選 API 與回滾測試、`tests/test_duplicates.py` 13 項重複漫畫偵測與篩選 API 測試、`tests/test_scanner_recursive.py` 6 項遞迴／混合資料夾／快取升級與級聯同步測試、`tests/test_reader_double_settings.py` 12 項設定測試）
+- 真實無頭伺服器 + 瀏覽器 E2E 驗證（首頁半邊／雙邊、書脊 0px 接縫、統一頁碼膠囊與跳頁輸入、摺疊工具面板展開／ESC 收合、關閉中央書脊黑線與 3D 翻頁動畫啟閉持久化、0 Console 錯誤與 0 HTTP 4xx/5xx 失敗）全數通過
+
+---
+
+## v0.9.1-alpha — 刮削系統全面加固（Bangumi 來源、離線中文化／繁簡正規化、防死鎖與三層設定 UI）
+
+**日期**：2026-12-30
+
+### 新增與強化項目
+
+- **Bangumi（bgm.tv）官方來源與刮削免責聲明**：
+  - 新增零外部依賴 `backend/scrapers/bangumi.py`（官方公開 REST API v0 `POST /v0/search/subjects`，`type=1` 書籍／單行本），並將 `lain.bgm.tv` 納入 `/api/scraper/image-proxy` 白名單（附 `https://bgm.tv/` Referer）。
+  - 強化 `backend/scrapers/dlsite.py` 的 `Accept-Language` 標頭隨介面語系（`zh-TW`／`zh-CN`／`en`）動態切換。
+  - 於設定頁「中繼資料刮削」卡片頁尾與三語 `README*.md` 補齊免責聲明（僅整理本機藏書中繼資料、不下載作品正文、須遵守當地法規與目標站點條款）。
+- **離線優先中文化與繁簡自動正規化（`zh_convert.py`、`ehtag_builtin.py`、`ehtag_dict.py`、`tags.py`）**：
+  - 新增 `backend/scrapers/zh_convert.py`（可選依賴 Apache-2.0 純 Python `opencc-python-reimplemented`，同步加入 `requirements-server.txt` 與 `build_nuitka.py`，未安裝時優雅降級），自動對所有來源（本地檔／DLsite／Bangumi／E-Hentai）之簡介與標籤執行台灣繁體（`s2twp`）或簡體（`t2s`）統一轉換。
+  - 新增 `backend/scrapers/ehtag_builtin.py`（376 條高頻同人誌離線備援字典），並於 `EhTagDictionary.ensure_ready()` 實作中文語系首次刮削自動下載完整字典（優先使用 `jsDelivr`／`raw.githubusercontent.com` 穩定鏡像避開 404，附 5 分鐘失敗冷卻保護；查無譯名一律保留英文原文）。
+  - 新增 `TagManager.localize_user_tags()`（嚴守 P3 失敗回滾）與 `POST /api/scraper/localize-tags`，一鍵將既有英文或異體簡繁自訂標籤轉為目前語系並安全合併重複標記。
+- **設定頁刮削介面重整與模組拆分（`frontend/js/scraper-settings.js`）**：
+  - 將設定頁刮削控制拆為獨立 IIFE 模組 `frontend/js/scraper-settings.js`（430 行；`scraper.js` 400 行，皆遵守 J1 ≤ 500 行），重整為清爽三層結構（置頂批次主行動列 → 四欄即時自動儲存來源晶片與字典／中文化工具列 → 預設收合之 `<details class="scraper-advanced">` 進階連線折疊區）。
+
+### 修復項目（含 QA 全流程修復）
+
+- **根除批次刮削中止死鎖與快速中斷（`manager.py`、`http_client.py`、`run.py`）**：將 `_batch_lock` 改為 `threading.RLock()` 並以 `_snapshot_batch_status_locked()` 消除 `cancel_batch()` 重入鎖死鎖；實作進行中 HTTP socket 強制中斷（`abort()`）與桌面視窗關閉時優雅停機，實測中止回應縮短至 ~3ms、零殘留 8765 port 佔用。
+- **前端詳情頁／燈箱競態與 API 逾時防護（`app.js`、`metadata.js`、`scraper.js`）**：加入 `previewLoadSeq`／`lightboxLoadSeq`、`Motion.abort()` 與舊請求取消，並於 `apiCall()` 加入 `AbortController` 逾時機制（含 `toast.api_timeout` 三語鍵）與 `loadManga()` `finally` 狀態釋放。
+- **修復 Windows 中文系統語系自動偵測（`backend/settings.py`）**：相容 Python 3.13+ Windows 長名稱（如 `Chinese (Traditional)_Taiwan`）並優先採用 Win32 `GetUserDefaultUILanguage()` LCID，修復首次開啟與重置本地資料誤退回英文介面之問題。
+- **QA 捕獲修復**：補齊網頁目錄瀏覽器「上一層」按鈕缺少之 `icon/arrow-left.svg`（消除 404 破圖）；修正 `_localize_candidate()` 遇到本地 `info.json`／`galleryinfo.txt` 同時含 `raw_tags` 與 `tags` 時略過字典翻譯之問題。
+- **版本與測試驗證**：同步版本號至 `v0.9.1-alpha`（FastAPI 與 `bangumi.py` UA 為 `0.9.1-alpha`、`build_nuitka.py` 與 `installer/SC-Viewer.iss` 維持純數字 `0.9.1`）；三語語言包共 356 個 key 100% 對齊；全量 `pytest` **243 passed** 與 11 項真實 Uvicorn 隔離 E2E 場景全數通過；將 `v0.7.23-alpha` 封存至 `docs/changelog-archive.md`。
+
+---
+
+## v0.9.0-alpha — 漫畫中繼資料刮削系統與 Linux NAS / Docker 無頭伺服器基礎抽離
+
+**日期**：2026-12-29
+
+### 新增功能（同人誌中繼資料刮削與作品簡介）
+
+- **作品簡介與中繼資料管理（`backend/metadata.py`、`frontend/js/metadata.js`）**：
+  - 新增 `MetadataManager`（`user_config/metadata.json`），採 `RLock` + 原子寫入與 P3 寫盤失敗回滾，並整合至漫畫改名遷移、刪除清理、`POST /api/app/reset` 與主搜尋框關鍵字檢索（同時搜尋標題與簡介）。
+  - 詳情頁新增可折疊／展開的作品簡介區塊，支援內聯手動編輯（`Ctrl+Enter` 快速儲存、`ESC` 退出編輯）與刮削來源標示。
+- **零外部依賴同人誌刮削引擎（`backend/scrapers/`）**：
+  - 純 Python 標準庫實作 HTTP 客戶端（支援選填 HTTP/HTTPS 代理與限流偵測）、同人誌檔名清洗器（偵測 `RJ`/`BJ`/`VJ` 編號、相容「中文譯名前置＋漢化組＋活動＋`[社團 (作者)]`＋日文原標題」格式與雙邊清洗標題相似度比對）。
+  - 支援本地隨附檔（`ComicInfo.xml`／`info.json`／`galleryinfo.txt`，記憶體內讀取不解壓）、DLsite（編號精準查詢與 `/suggest/` JSON 搜尋）、E-Hentai（標題搜尋、封面 SHA-1 與 `gdata` 批次 API）與 `EhTagTranslation` 線上字典快取。
+- **單本互動刮削與設定頁整庫批次自動刮削**：詳情頁動作列新增「刮削」對話框（`#scrape-modal`），設定頁新增整庫批次自動刮削、來源勾選、請求間隔與選填 HTTP 代理。
+
+### 變更項目（Linux NAS / Docker P0 基礎抽離與 P1 安全加固）
 
 - **環境變數與路徑集中解析（`backend/paths.py`）**：支援 `SCVIEWER_CONFIG_DIR`、`SCVIEWER_CACHE_DIR`、`SCVIEWER_MANGA_DIR`、`SCVIEWER_LOCK_MANGA_DIR`、`SCVIEWER_HEADLESS`，並保留 Windows 桌面預設行為 100% 不變
 - **自訂封面遷移至持久化設定目錄（`backend/covers.py`）**：預設存放於 `user_config/custom_covers/`，`custom_covers.json` 改存相對檔名，並於載入時安全單向遷移舊版 `.thumb_cache/custom_covers/` 絕對路徑紀錄
 - **純伺服器啟動器與靜態資源抽離**：將靜態檔案掛載集中至 `backend/main.py` 的 `mount_static_files()`（冪等）；新增無桌面依賴入口 `server.py` 與精簡依賴檔 `requirements-server.txt`
 - **無頭模式與網頁版目錄選擇器**：新增 `GET /api/folders` 與 `POST /api/select-folder-path`（含 `SCVIEWER_MANGA_DIR` 沙盒與鎖定 403 保護），`/api/status` 回傳環境能力旗標；`POST /api/open/{id}` 改用 `subprocess.Popen` 參數清單避免 Shell 注入；前端新增 `frontend/js/folder-browser.js` 並自動隱藏桌面專屬操作與切換為瀏覽器檔案上傳
-- **測試覆蓋**：新增 `tests/test_server_p0.py` 驗證環境變數、封面遷移、靜態掛載、無頭防護、目錄沙盒／鎖定與 `server.py` 無桌面依賴匯入
 - **P1 安全加固、資料可靠性與長運行穩定性**：
   - 新增零依賴認證模組 `backend/auth.py` 與前端 `frontend/js/auth.js`（`SCVIEWER_AUTH_PASS` 未設時完全停用；啟用後保護 `/api/*`、改帳號或密碼皆使舊 Cookie 失效、`0o600` 原子建檔密鑰、支援 `SCVIEWER_TRUSTED_PROXIES` 反向代理來源 IP 解析、IP 滑動視窗限流含 `Retry-After`、登出屬性匹配與全域安全標頭）
   - 新增唯讀模式（`SCVIEWER_READ_ONLY` / `--read-only`）與動態 CORS 策略（無頭／認證模式預設僅同源，僅非 `*` 白名單允許 credentials）
   - 修補 `POST /api/apply-cover/{id}`（改為單次核發白名單防 LFI，無頭模式回 400）、`PUT /api/manga/{id}/rename`（阻擋非字串、`/`、`\`、`..`、控制字元、系統隱藏名稱與跨目錄）、`POST /api/open/{id}`（補齊 PDF 類型與獨立子行程啟動）及 `GET /api/folders`（過濾沙盒外符號連結、無頭模式禁選設定／快取目錄）
   - 鎖定目錄模式下執行 `POST /api/app/reset` 保留鎖定根目錄並自動觸發背景重掃，避免介面卡死
-  - 所有 JSON 資料管理器加上 `threading.RLock()`、`backend.utils.atomic_write_json()` 原子寫入與完整寫盤失敗回滾契約（含 `CoverManager` 唯一暫存檔與 `os.replace` 失敗回滾）；`SettingsManager` 移除已廢棄的 `locale.getdefaultlocale()`；掃描器與目錄瀏覽器統一過濾 `@eaDir`、`#recycle`、`@Recycle`、`lost+found` 等 NAS 系統目錄
+  - 所有 JSON 資料管理器加上 `threading.RLock()`、`backend.utils.atomic_write_json()` 原子寫入與完整寫盤失敗回滾契約；`SettingsManager` 移除已廢棄的 `locale.getdefaultlocale()`；掃描器與目錄瀏覽器統一過濾 `@eaDir`、`#recycle`、`@Recycle`、`lost+found` 等 NAS 系統目錄
   - 前端 `auth.js`／`app.js`／`tags.js` 補齊封面上傳與標籤匯入 401 攔截、防並行 401 Toast 洗版、登出完整停止輪詢並清空 DOM、右鍵事件尊重登入框與目錄選擇器
   - `lifespan` 新增背景定期頁面縮圖 LRU 淘汰任務（支援 `SCVIEWER_PAGE_THUMB_MAX_MB` 與 `SCVIEWER_CACHE_PRUNE_INTERVAL_SEC`），並於 `tests/test_security_p1.py`（14 項）與 `tests/test_server_p0.py`（8 項）完整覆蓋
+- **版本升版**：同步 FastAPI `version` 至 `0.9.0-alpha`、`build_nuitka.py` 與 `installer/SC-Viewer.iss` 版本號至 `0.9.0`，並將 `v0.7.22-alpha` 封存至 `docs/changelog-archive.md`。
 
 ---
 
@@ -315,82 +391,4 @@
 | `tests/test_perf_p1.py` | **新增**；6 個 P1 單元與整合測試 |
 | `docs/03-scanner.md`、`docs/04-thumbnail.md`、`docs/10-config.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新掃描器、縮圖 LRU、快取文檔與版本歷史，封存 v0.7.14 |
 
----
-
-## v0.7.23-alpha — P0 後端預覽效能優化（多核並行縮圖、頁面清單快取、Pillow 與 PDF 管線加速）
-
-**日期**：2026-12-20
-
-### 功能說明
-
-解決進入漫畫詳情頁載入前 21 頁預覽縮圖耗時 3～5 秒的後端效能瓶頸（實測 21 頁 2000×2800 高解析度 ZIP 預覽由 **3.71s → 0.57s，提速約 6.5 倍**）：
-
-- **釋放多核並行**：將 `get_manga_page_thumb`、`get_thumbnail`、`get_manga_pages`、`get_manga_page`、`set_cover_from_page` 從 `async def` 改為同步 `def`，交由 FastAPI 執行緒池平行處理，不再阻塞單一 asyncio 事件迴圈
-- **新增頁面清單 LRU 快取（`backend/page_cache.py`）**：以 `(st_mtime_ns, st_size)` 指紋自動失效，快取資料夾 `os.scandir()` 結果、壓縮檔 `natsort` 清單與 PDF 頁數，消除預覽 21 頁時重複掃目錄／重複開關壓縮檔與 `natsort`；僅快取純中繼資料、不常駐檔案句柄（避免 Windows 檔案鎖定）
-- **Pillow 與 PDF 縮圖管線加速**：
-  - 超大 JPEG（原寬 ≥ 4× 目標寬度）啟用 `img.draft("RGB", ...)` 以 ≥ 2× 目標寬度降採樣解碼，保持 P2 輸出尺寸 100% 一致
-  - `Image.LANCZOS` 搭配 `reducing_gap=2.0` 兩段式縮放，兼顧速度與漫畫網點防摩爾紋
-  - 200px 臨時頁面縮圖關閉 JPEG `optimize=True`（永久封面縮圖維持 `True`）
-  - PDF 頁面縮圖經 `render_pdf_page_thumb_pil()` 直接傳 `PIL.Image` 轉存 JPEG，跳過無謂的 PNG 編解碼
-- **完整併發防護**：`_process_and_save()` 改為同目錄 `.tmp` + `os.replace()` 原子落盤；`ThumbnailManager` 新增單鍵鎖 `acquire_cache_lock()`（防同縮圖重複生成）與 `worker_slot()` 併發上限節流；`backend/pdf.py` 以 `_PDF_LOCK` 序列化非執行緒安全的 PDFium 呼叫
-
-### 技術決策
-
-- **遵守 AGENTS.md G1 / P1 / P2**：頁面快取封裝於獨立模組 `backend/page_cache.py`（`PageListCache`），不新增 `main.py` 裸狀態變數；新增 `generate_page_thumb_from_pil()` 仍走共用 `_process_and_save()` 管線
-- **快取主動失效**：於 `select_folder`、`rescan`、`reset_app` 清空 `page_cache_mgr`，於 `delete_manga`、`rename_manga` 精準失效對應路徑
-
-### 驗證
-
-- `python -m py_compile backend/thumbnail.py backend/pdf.py backend/page_cache.py backend/main.py` 通過
-- `python -m pytest tests/ -v` 全部 **113 passed**（含新增 `tests/test_preview_perf_p0.py` 8 個快取、P2 尺寸、原子寫入、singleflight 與 21 頁併發整合測試）
-- 21 頁 2000×2800 擬真雜訊 JPEG ZIP 實測：舊流程 3708.5 ms → P0 571.2 ms（**6.49× 加速**）
-
-### 修改檔案
-
-| 檔案 | 變更 |
-|------|------|
-| `backend/page_cache.py` | **新增**；執行緒安全 LRU 頁面清單快取（`PageListCache`、`list_folder_images`、`list_archive_images`） |
-| `backend/thumbnail.py` | 新增 `acquire_cache_lock()`、`worker_slot()`、原子落盤、JPEG `draft()` 門檻保護、`reducing_gap=2.0`、頁面縮圖 `optimize=False` 與 `generate_page_thumb_from_pil()` |
-| `backend/pdf.py` | 加入 `_PDF_LOCK` 保護 PDFium 執行緒安全，抽取 `_render_pdf_pil()` 並新增 `render_pdf_page_thumb_pil()` |
-| `backend/main.py` | 媒體／縮圖端點改同步 `def`、接入 `page_cache_mgr` 與並行鎖護欄、清理重複查詢與未使用匯入 |
-| `tests/test_preview_perf_p0.py` | **新增**；8 個 P0 快取、尺寸一致性、原子寫入與 21 頁併發測試 |
-| `docs/02-backend-api.md`、`docs/04-thumbnail.md`、`docs/09-pitfalls.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新 API、縮圖管線、陷阱 27、版本歷史並封存 v0.7.13 |
-
----
-
-## v0.7.22-alpha — 新增「稜鏡」主題（極克制清透水晶），取代「黑白漫畫」主題
-
-**日期**：2026-12-20
-
-### 功能說明
-
-以淺色光學材質風格的「**稜鏡 (`theme-prism`)**」取代原「黑白漫畫 (`theme-mono`)」，與深色系的「黑曜石 (`theme-obsidian`)」形成一明一暗的玻璃材質雙主題：
-
-- **極克制清透水晶視覺**：冰透珍珠白底（`#eef2f8`）搭配四向極淡環境光譜色散（青／紫／粉／薄荷 6%～9%），避免與彩色漫畫封面搶奪焦點
-- **高透水晶毛玻璃與微光切面**：頂部導覽列、篩選面板、已啟用篩選列、模態框、詳情頁、彈出／右鍵選單、浮動分頁與 Toast 採亮面毛玻璃與頂部純白內高光；導覽列底緣與對話框頂緣附 1px～1.5px 極淡光譜折射線
-- **封面卡片 hover 色散與掃光**：卡片維持不使用 `backdrop-filter`（確保捲動流暢），hover 時滑過一道極淡青／白／粉掃光並浮現 1.5px 光譜折射外環；`@media (prefers-reduced-motion: reduce)` 下自動停用掃光
-- **舊設定平滑回退**：既有 `user_config/settings.json` 若仍記錄 `"theme": "mono"`，啟動時由 `applyTheme()` 自動清理 `theme-mono` 並回退為預設 `dark` 寫回設定，不出現空白主題選項
-
-### 技術決策
-
-- **零全域變數／集中主題清單（AGENTS.md G1 / J2）**：僅更新 `AVAILABLE_THEMES`、CSS 主題區塊、設定頁 `#theme-select` 與色塊按鈕以及三語 JSON 鍵（`settings.theme_mono` → `settings.theme_prism`），完全沿用既有 `UiShell.syncTheme()` 與 `applyTheme()` 機制
-- **沿用 `.card-cover-wrapper::after` 繪製折射外環**：hover 時改以 CSS `mask-composite: exclude` 呈現 1.5px 光譜環，不額外增加 DOM 節點
-
-### 驗證
-
-- `node --check frontend/js/app.js` 與 `python -m py_compile backend/settings.py` 通過
-- 三語 JSON 鍵值同步與 `index.html` `data-i18n` 交叉驗證 0 缺失
-- `python -m pytest tests/ -q` 全部 **105 passed**
-
-### 修改檔案
-
-| 檔案 | 變更 |
-|------|------|
-| `frontend/css/style.css` | 移除 `theme-mono` 變數與高對比覆寫，新增 `theme-prism` 色票、「14. 稜鏡主題專屬特效」與 `prefers-reduced-motion` 規則 |
-| `frontend/index.html` | `#theme-select` 與 `#settings-theme-swatches` 以 `prism` 取代 `mono`，更新 `style.css` 與 `app.js` 版本參數為 `3.2` |
-| `frontend/js/app.js` | `AVAILABLE_THEMES` 以 `prism` 取代 `mono`，`applyTheme()` 補清殘留 `theme-mono` 類別 |
-| `frontend/lang/{zh-TW,zh-CN,en}.json` | `settings.theme_mono` → `settings.theme_prism`（稜鏡 / 棱镜 / Prism） |
-| `backend/settings.py`、`tests/test_app_reset.py`、`tests/test_managers_save.py` | 更新設定註解與測試主題範例字串為 `prism` |
-| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md`、`README.md` | 同步更新主題文檔、版本號並封存 v0.7.12 |
-
-> 更早的版本（v0.7.21-alpha 以前）請見 [`changelog-archive.md`](changelog-archive.md)。
+> 更早的版本（v0.7.23-alpha 以前）請見 [`changelog-archive.md`](changelog-archive.md)。

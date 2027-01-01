@@ -4,20 +4,22 @@ SC-Viewer 掃描清單快取模組
 將掃描結果（漫畫中繼資料清單）持久化到本機 user_config/scan_cache.json，
 讓應用程式第二次啟動時可跳過完整的 NAS/SMB 重新掃描。
 
-驗證策略：啟動時只對根目錄做**一次**頂層列舉（1 次網路 RTT），
-比對清單與上次掃描時的頂層項目名稱是否一致：
-- 一致 → 直接載入快取的漫畫清單（啟動接近即時）
-- 不一致 → 捨棄快取，執行完整重新掃描
-
-頂層項目的收集規則與 MangaScanner 完全一致（共用 collect_root_entries），
-避免過濾條件不一致造成每次啟動都誤判為「已變更」。
+驗證策略（v2，支援遞迴子資料夾）：
+- 完整／增量掃描時記錄所有漫畫項目的正規化相對路徑（`top_level`）與葉目錄 `mtime_ns`（`leaf_dirs`）
+- 啟動時透過 `MangaScanner.collect_entry_relpaths()` 驗證：未變更的葉目錄直接由父目錄列舉結果跳過，
+  單層書庫仍維持 1 次頂層列舉秒開，多層分類書庫也只走訪容器目錄
+- 項目集合一致 → 直接載入快取的漫畫清單
+- 項目集合不一致 → 交由增量掃描只掃描新增項目、剔除已移除項目
+- 舊版快取（無 `cache_version: 2`）→ 自動失效並觸發一次完整重掃，無縫升級至遞迴掃描
 
 格式：
 {
   "roots": {
     "/path/to/root": {
+      "cache_version": 2,
       "saved_at": "ISO 8601",
-      "top_level": ["子資料夾/壓縮檔/PDF 名稱..."],
+      "top_level": ["作者A/作品1", "作者A/作品2.cbz", ...],
+      "leaf_dirs": {"作者A/作品1": 1735624800000000000},
       "manga_list": [ {manga_info...}, ... ]
     }
   }
@@ -37,6 +39,7 @@ from .utils import atomic_write_json, safe_print as _safe_print
 
 SCAN_CACHE_FILE = CONFIG_DIR / "scan_cache.json"
 MAX_ROOTS = 5  # 最多保留幾個根目錄的快取（避免檔案無限增長）
+SCAN_CACHE_VERSION = 2  # v2：遞迴相對路徑清單 + 葉目錄 mtime_ns 捷徑
 
 
 class ScanCacheManager:
@@ -83,19 +86,28 @@ class ScanCacheManager:
             entry = self._data.get("roots", {}).get(root)
             return copy.deepcopy(entry) if isinstance(entry, dict) else None
 
-    def store(self, root: str, top_level: list[str], manga_list: list[dict]) -> bool:
+    def store(
+        self,
+        root: str,
+        top_level: list[str],
+        manga_list: list[dict],
+        leaf_dirs: Optional[dict[str, int]] = None,
+    ) -> bool:
         """
         儲存指定根目錄的掃描結果。
         :param root: 根目錄絕對路徑
-        :param top_level: 掃描時收集到的頂層項目名稱（含資料夾/壓縮檔/PDF）
+        :param top_level: 掃描時收集到的漫畫項目正規化相對路徑清單（含資料夾/壓縮檔/PDF）
         :param manga_list: 掃描產生的漫畫中繼資料清單
+        :param leaf_dirs: 掃描時記錄的葉目錄 mtime_ns 對應表（供啟動驗證加速）
         :return: 是否儲存成功
         """
         with self._lock:
             roots = self._data.setdefault("roots", {})
             roots[root] = {
+                "cache_version": SCAN_CACHE_VERSION,
                 "saved_at": datetime.now(timezone.utc).isoformat(),
                 "top_level": sorted(set(top_level)),
+                "leaf_dirs": dict(leaf_dirs) if isinstance(leaf_dirs, dict) else {},
                 "manga_list": manga_list,
             }
             # 修剪過舊的根目錄快取（保留最近 MAX_ROOTS 個）
@@ -106,32 +118,51 @@ class ScanCacheManager:
             return self.save()
 
     # ------------------------------------------------------------------
-    # 頂層驗證
+    # 項目路徑驗證（遞迴支援 + 葉目錄 mtime 捷徑）
     # ------------------------------------------------------------------
     @staticmethod
-    def list_top_level_names(root: Path) -> Optional[list[str]]:
+    def list_top_level_names(
+        root: Path,
+        *,
+        leaf_dir_mtimes: Optional[dict[str, int]] = None,
+        previous_entries: Optional[set[str]] = None,
+    ) -> Optional[list[str]]:
         """
-        以單次 os.scandir 列出根目錄的頂層項目名稱。
-        收集規則與 MangaScanner 完全一致（子資料夾/壓縮檔/PDF，排除 .開頭與 __MACOSX）。
+        遞迴列出根目錄下所有漫畫項目的正規化相對路徑（與 MangaScanner 完全一致）。
+        若提供 leaf_dir_mtimes 與 previous_entries，未變更的葉目錄將跳過 scandir。
         :param root: 根目錄路徑
-        :return: 項目名稱清單；目錄不存在/不可讀時回傳 None
+        :return: 正規化相對路徑清單；目錄不存在/不可讀時回傳 None
         """
-        subdirs, archives, pdfs = MangaScanner.collect_root_entries(root)
-        return [p.name for p in (subdirs + archives + pdfs)]
+        if not root.is_dir():
+            return None
+        relpaths, _ = MangaScanner.collect_entry_relpaths(
+            root,
+            leaf_dir_mtimes=leaf_dir_mtimes,
+            previous_entries=previous_entries,
+        )
+        return relpaths
 
     def is_valid(self, root: str, saved: dict) -> bool:
         """
-        驗證快取是否仍與磁碟現況一致（比對頂層項目名稱集合）。
-        只要頂層項目完全一致就視為有效，無需逐部漫畫重新列舉。
+        驗證快取是否仍與磁碟現況一致（檢查版本與遞迴漫畫項目集合）。
+        舊版快取（cache_version != SCAN_CACHE_VERSION）直接判定無效以觸發升級重掃。
         """
-        if not Path(root).is_dir():
+        if saved.get("cache_version") != SCAN_CACHE_VERSION:
             return False
-        actual = self.list_top_level_names(Path(root))
-        if actual is None:
+        if not Path(root).is_dir():
             return False
         saved_top = saved.get("top_level")
         manga_list = saved.get("manga_list")
         if not isinstance(saved_top, list) or not isinstance(manga_list, list):
+            return False
+        leaf_dirs = saved.get("leaf_dirs")
+        leaf_map = leaf_dirs if isinstance(leaf_dirs, dict) else None
+        actual = self.list_top_level_names(
+            Path(root),
+            leaf_dir_mtimes=leaf_map,
+            previous_entries=set(saved_top),
+        )
+        if actual is None:
             return False
         return set(actual) == set(saved_top)
 

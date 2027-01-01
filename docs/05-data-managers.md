@@ -102,7 +102,11 @@ DEFAULT_SETTINGS = {
     "order": "asc",
     "per_page": 28,           # ⚠ 預設 28，非 20
     "last_page": 1,
-    "lang": _detected_lang,   # zh-TW / zh-CN / en（首次啟動依 OS locale 偵測）
+    "lang": _detected_lang,               # zh-TW / zh-CN / en（首次啟動依 OS locale 偵測）
+    "reader_double_first_single": True,   # 雙頁模式首頁半邊顯示（True=單頁起手，False=雙頁起手）
+    "reader_double_direction": "rtl",     # 雙頁模式閱讀方向：rtl（右至左，日漫）/ ltr（左至右）
+    "reader_page_turn_anim": True,        # 雙頁模式 3D 翻頁動畫開關
+    "reader_spine_shadow": True,          # 雙頁模式中央書脊黑線陰影開關
 }
 ```
 
@@ -158,7 +162,8 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 | `get_all_definitions()` | 取得所有標籤定義（含使用者自訂與自動標籤） |
 | `get_all_user_definitions()` | 僅取得使用者自訂標籤定義（`is_auto: false`） |
 | `ensure_auto_definition(name)` | 確保單一自動標籤定義存在並立即寫盤 |
-| `batch_ensure_auto_definition(name)` | 掃描期間僅於記憶體建立自動標籤定義，結束後統一呼叫 `save_definitions()` 一次寫盤（v0.7.24） |
+| `batch_ensure_definition(name, color, is_auto)` | 批次於記憶體建立自訂或自動標籤定義，結束後統一呼叫 `save_definitions()` 一次寫盤 |
+| `batch_ensure_auto_definition(name)` | 委派至 `batch_ensure_definition(..., is_auto=True)`（v0.7.24） |
 | `save_definitions() -> bool` | 持久化 `tag_definitions.json`，寫入失敗時回滾記憶體狀態並回傳 `False`（v0.7.24） |
 | `add_definition(name, color, description)` | 新增標籤定義，回傳新定義 |
 | `update_definition(tag_id, updates)` | 更新標籤定義（名稱/顏色/說明） |
@@ -173,6 +178,7 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 | `add_manga_tag(manga_id, tag_id)` | 為漫畫新增單一標籤 |
 | `remove_manga_tag(manga_id, tag_id)` | 從漫畫移除單一標籤 |
 | `get_all_manga_ids_with_tags()` | 取得所有已標記標籤的漫畫 ID 集合 |
+| `localize_user_tags(translator) -> dict \| None` | 批次對所有 `is_auto: false` 使用者自訂標籤套用名稱轉換（如英文轉中文或簡繁正規化）；若目標名稱（不分大小寫）已存在則將漫畫對應安全合併至既有標籤並移除重複定義，保留自動標籤不動；寫盤失敗完整回滾定義與對應表並回傳 `None`（P3） |
 | `reset() -> bool` | 清空所有標籤定義與漫畫標記對應並寫回磁碟；任一寫入失敗回滾並回傳 `False` |
 
 ### 設計要點
@@ -180,6 +186,78 @@ self._settings = {**DEFAULT_SETTINGS, **loaded}
 - **級聯刪除**：`delete_definition()` 在移除標籤定義時，會自動遍歷 `manga_tags.json` 清除所有對應的映射條目，不留下孤兒引用
 - **匯出範圍**：`export_definitions_data()` 僅匯出 `tag_definitions.json` 的內容，不包含漫畫標籤映射資料，確保匯入不影響現有映射
 - 所有方法均遵循「init 自動 load / write 立即 save」的模式，與其他管理器一致
+
+## 漫畫中繼資料管理器 — MetadataManager (`backend/metadata.py`)
+
+管理漫畫作品簡介（`summary`）與刮削來源紀錄（`source`、`source_id`、`source_url`、`scraped_at`），不修改任何使用者原始漫畫檔案或壓縮檔。
+
+### 檔案位置
+- `user_config/metadata.json`
+
+### JSON 結構
+```json
+{
+  "items": {
+    "abc123def456": {
+      "summary": "作品簡介文字…",
+      "source": "dlsite",
+      "source_id": "RJ01234567",
+      "source_url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html",
+      "scraped_at": "2026-12-29T15:00:00+00:00"
+    }
+  }
+}
+```
+
+### 方法列表
+
+| 方法 | 說明 |
+|------|------|
+| `load()` / `save() -> bool` | 載入與原子寫入 `metadata.json`（P3：寫盤失敗記錄並回傳 `False`） |
+| `get(manga_id)` / `get_summary(manga_id)` | 取得完整中繼資料複本或簡介字串（供主搜尋框快速搜尋） |
+| `is_scraped(manga_id)` / `has_summary(manga_id)` | 檢查是否已刮削或已有簡介 |
+| `set_summary(manga_id, summary) -> bool` | 手動更新或清空簡介並立即寫盤，失敗回滾 |
+| `set_metadata(manga_id, updates, mark_scraped=False) -> bool` | 更新單本中繼資料並寫盤，失敗回滾 |
+| `batch_set_metadata(manga_id, updates, mark_scraped=False)` | 批次刮削僅更新記憶體，搭配定期 `save()` 落盤 |
+| `remove(manga_id) -> bool` | 刪除漫畫時同步清除孤立中繼資料 |
+| `migrate(old_id, new_id) -> bool` | 重新命名漫畫後遷移中繼資料至新 ID |
+| `reset() -> bool` | 清空所有中繼資料並寫盤，失敗回滾 |
+
+---
+
+## 書架管理器 — ShelfManager (`backend/shelves.py`)
+
+管理漫畫分類書架，同時整合「子資料夾預設書架」與「使用者自訂書架」，絕不移動或刪除任何原始漫畫檔案。
+
+### 預設書架推導規則（`derive_auto_shelves()`）
+- 若漫畫的 `relative_path` 包含 `/`（例如 `資料庫/ABC/漫畫1` → `ABC/漫畫1`、`資料庫/DEF/漫畫1` → `DEF/漫畫1`），自動以第一層子資料夾名稱建立對應預設書架（`is_auto: true`，確定性 ID `auto_<md5前10字元>`）；多層巢狀與混合資料夾本體一併歸入其頂層資料夾書架。
+- 若漫畫庫為扁平結構（無子資料夾），不產生任何預設書架。
+
+### 檔案位置與 JSON 結構
+- `user_config/shelves.json`
+
+```json
+{
+  "shelves": [{ "id": "shelf_a1b2c3d4", "name": "我的收藏" }],
+  "manual_members": { "shelf_a1b2c3d4": ["abc123def456"] },
+  "excluded_members": { "auto_0123456789": ["789012abc345"] }
+}
+```
+
+### 方法列表
+
+| 方法 | 說明 |
+|------|------|
+| `list_shelves(manga_list)` | 回傳預設資料夾書架＋自訂書架清單及各書架有效漫畫數 `count` |
+| `get_shelf_manga_ids(shelf_id, manga_list)` | 取得指定書架在目前漫畫庫中的有效漫畫 ID 集合（不存在回傳 `None`） |
+| `get_manga_shelf_ids(manga_id, manga_list)` | 取得指定漫畫目前歸屬的所有書架 ID |
+| `create_shelf(name, manga_list)` | 驗證名稱（非空、≤50 字、不與自動／自訂書架撞名）並建立自訂書架；寫盤失敗回滾並回傳 `None` |
+| `rename_shelf(shelf_id, new_name, manga_list)` | 重新命名自訂書架（自動書架拒絕修改）；寫盤失敗回滾 |
+| `delete_shelf(shelf_id, manga_list)` | 刪除自訂書架並清理成員表（自動書架不可刪除）；寫盤失敗回滾 |
+| `set_manga_shelves` / `add_manga_to_shelf` / `remove_manga_from_shelf` | 更新漫畫書架歸屬（同時支援自訂書架與對自動書架手動追加／排除）；寫盤失敗回滾 |
+| `remove_manga(manga_id)` / `migrate_manga(old_id, new_id)` / `reset()` | 配合刪除漫畫清理、改名 ID 遷移與全域重置（全數遵循 P3 回滾契約） |
+
+---
 
 ## 相關文檔
 

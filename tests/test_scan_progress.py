@@ -47,8 +47,12 @@ class _FakeTagManager:
 def _make_lib(tmp_path: Path) -> Path:
     root = tmp_path / "lib"
     root.mkdir()
-    (root / "A").mkdir()
-    (root / "B").mkdir()
+    (a := root / "A").mkdir()
+    (a / "001.jpg").write_bytes(b"fake-jpg")
+    (b := root / "B").mkdir()
+    (b / "001.jpg").write_bytes(b"fake-jpg")
+    # 空資料夾應被忽略，不計入進度總數
+    (root / "EmptyDir").mkdir()
     return root
 
 

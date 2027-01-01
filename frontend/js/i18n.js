@@ -1,7 +1,7 @@
 (function () {
     "use strict";
 
-    var LANG_ASSET_VERSION = "1.2";
+    var LANG_ASSET_VERSION = "1.4";
     var _translations = {};
     var _currentLang = "zh-TW";
     var _supported = { "zh-TW": true, "zh-CN": true, "en": true };

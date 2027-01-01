@@ -78,6 +78,11 @@ python run.py
 - **精準縮放控制**：支援 30%～500% 自由縮放，提供頂部工具列 `[ − ] [ 100% ] [ + ]` 控制組、`Ctrl`/`Alt` + 滾輪與筆電觸控板雙指捏合縮放
 - **下一話自動推薦**：依檔名自動解析系列與話數，於詳情頁及讀完最後一頁時提供下一話快速跳轉
 
+### 🏷 作品簡介與中繼資料刮削
+- **多來源中繼資料刮削**：支援 **本地隨附檔**（`ComicInfo.xml` / `info.json` / `galleryinfo.txt`，記憶體直讀不解壓）、**DLsite**（`RJ`/`BJ`/`VJ` 編號與關鍵字，自動隨介面語言調整語系）、**Bangumi**（官方公開 REST API v0，適用單行本與一般漫畫）以及 **E-Hentai**（標題搜尋、封面 SHA-1 以圖搜圖，搭配可選線上更新之 **EhTagTranslation** 中文標籤字典）
+- **單本預覽套用與整庫批次自動刮削**：詳情頁內建互動搜尋、候選預覽與標籤追加／覆蓋套用；設定頁提供高信心度保守批次自動刮削、請求間隔與選填 HTTP 代理伺服器
+- **作品簡介管理與檢索**：詳情頁支援長文折疊／展開與內聯手動編輯（`Ctrl+Enter` 快速儲存），主搜尋框同步檢索標題與作品簡介
+
 ### 🎨 主題外觀與系統整合
 - **六種主題與三語介面**：深色（預設）、淺色、復古、午夜藍、黑曜石、稜鏡；內建繁體中文、簡體中文、英文介面切換
 - **Windows 11 原生視窗體驗**：無邊框自繪融合頂欄並保留原生視窗樣式，支援 Win11 頂端貼齊列（Snap Layouts）、Aero Snap、四邊縮放與專屬工作列圖示
@@ -137,7 +142,7 @@ python run.py
 | `last_page` | `1` | 上次瀏覽頁碼 |
 | `lang` | 依系統語系 | 介面語言：`zh-TW` / `zh-CN` / `en` |
 
-- **其他執行期檔案**：`user_config/` 內另包含 `bookmarks.json`（書籤）、`custom_covers.json`（自訂封面）、`tag_definitions.json`（標籤定義）、`manga_tags.json`（標籤對應）、`scan_cache.json`（掃描快取）與 `logs/app.log`（日誌）；縮圖快取則存放於 `.thumb_cache/`。
+- **其他執行期檔案**：`user_config/` 內另包含 `bookmarks.json`（書籤）、`custom_covers.json`（自訂封面）、`tag_definitions.json`（標籤定義）、`manga_tags.json`（標籤對應）、`metadata.json`（作品簡介與刮削紀錄）、`ehtag_dict.json`（EhTag 翻譯字典快取）、`scan_cache.json`（掃描快取）與 `logs/app.log`（日誌）；縮圖快取則存放於 `.thumb_cache/`。
 
 ---
 
@@ -250,6 +255,13 @@ mangabu/
 | PUT | `/api/manga/{manga_id}/rename` | 重新命名漫畫並遷移關聯資料 |
 
 </details>
+
+---
+
+## 免責聲明
+
+> [!IMPORTANT]
+> 本專案內建之「中繼資料刮削」功能僅供個人整理本機漫畫庫使用，僅擷取公開的作品簡介與標籤資訊，**不會下載任何漫畫圖片、壓縮檔或受著作權保護之正文內容**。使用者應自行遵守所在地之法律法規及各中繼資料來源網站（DLsite、Bangumi、E-Hentai 等）之服務條款與存取頻率規範，相關使用責任由使用者自行承擔。
 
 ---
 

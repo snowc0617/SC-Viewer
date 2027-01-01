@@ -1,10 +1,88 @@
 # SC-Viewer 版本更新歷史（封存）
 
-> **封存檔** — 收錄 v0.7.21-alpha 及更早版本的更新記錄。
+> **封存檔** — 收錄 v0.7.23-alpha 及更早版本的更新記錄。
 > 僅在排查歷史回歸 Bug、需要查閱舊版行為時才閱讀。
 > 現行版本請看 [`changelog.md`](changelog.md)。
 >
 > 本檔舊條目提到的 `agent.md` 是合併前的歷史檔名，內容現已整合進 [`AGENTS.md`](../AGENTS.md)。
+
+---
+
+## v0.7.23-alpha — P0 後端預覽效能優化（多核並行縮圖、頁面清單快取、Pillow 與 PDF 管線加速）
+
+**日期**：2026-12-20
+
+### 功能說明
+
+解決進入漫畫詳情頁載入前 21 頁預覽縮圖耗時 3～5 秒的後端效能瓶頸（實測 21 頁 2000×2800 高解析度 ZIP 預覽由 **3.71s → 0.57s，提速約 6.5 倍**）：
+
+- **釋放多核並行**：將 `get_manga_page_thumb`、`get_thumbnail`、`get_manga_pages`、`get_manga_page`、`set_cover_from_page` 從 `async def` 改為同步 `def`，交由 FastAPI 執行緒池平行處理，不再阻塞單一 asyncio 事件迴圈
+- **新增頁面清單 LRU 快取（`backend/page_cache.py`）**：以 `(st_mtime_ns, st_size)` 指紋自動失效，快取資料夾 `os.scandir()` 結果、壓縮檔 `natsort` 清單與 PDF 頁數，消除預覽 21 頁時重複掃目錄／重複開關壓縮檔與 `natsort`；僅快取純中繼資料、不常駐檔案句柄（避免 Windows 檔案鎖定）
+- **Pillow 與 PDF 縮圖管線加速**：
+  - 超大 JPEG（原寬 ≥ 4× 目標寬度）啟用 `img.draft("RGB", ...)` 以 ≥ 2× 目標寬度降採樣解碼，保持 P2 輸出尺寸 100% 一致
+  - `Image.LANCZOS` 搭配 `reducing_gap=2.0` 兩段式縮放，兼顧速度與漫畫網點防摩爾紋
+  - 200px 臨時頁面縮圖關閉 JPEG `optimize=True`（永久封面縮圖維持 `True`）
+  - PDF 頁面縮圖經 `render_pdf_page_thumb_pil()` 直接傳 `PIL.Image` 轉存 JPEG，跳過無謂的 PNG 編解碼
+- **完整併發防護**：`_process_and_save()` 改為同目錄 `.tmp` + `os.replace()` 原子落盤；`ThumbnailManager` 新增單鍵鎖 `acquire_cache_lock()`（防同縮圖重複生成）與 `worker_slot()` 併發上限節流；`backend/pdf.py` 以 `_PDF_LOCK` 序列化非執行緒安全的 PDFium 呼叫
+
+### 技術決策
+
+- **遵守 AGENTS.md G1 / P1 / P2**：頁面快取封裝於獨立模組 `backend/page_cache.py`（`PageListCache`），不新增 `main.py` 裸狀態變數；新增 `generate_page_thumb_from_pil()` 仍走共用 `_process_and_save()` 管線
+- **快取主動失效**：於 `select_folder`、`rescan`、`reset_app` 清空 `page_cache_mgr`，於 `delete_manga`、`rename_manga` 精準失效對應路徑
+
+### 驗證
+
+- `python -m py_compile backend/thumbnail.py backend/pdf.py backend/page_cache.py backend/main.py` 通過
+- `python -m pytest tests/ -v` 全部 **113 passed**（含新增 `tests/test_preview_perf_p0.py` 8 個快取、P2 尺寸、原子寫入、singleflight 與 21 頁併發整合測試）
+- 21 頁 2000×2800 擬真雜訊 JPEG ZIP 實測：舊流程 3708.5 ms → P0 571.2 ms（**6.49× 加速**）
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `backend/page_cache.py` | **新增**；執行緒安全 LRU 頁面清單快取（`PageListCache`、`list_folder_images`、`list_archive_images`） |
+| `backend/thumbnail.py` | 新增 `acquire_cache_lock()`、`worker_slot()`、原子落盤、JPEG `draft()` 門檻保護、`reducing_gap=2.0`、頁面縮圖 `optimize=False` 與 `generate_page_thumb_from_pil()` |
+| `backend/pdf.py` | 加入 `_PDF_LOCK` 保護 PDFium 執行緒安全，抽取 `_render_pdf_pil()` 並新增 `render_pdf_page_thumb_pil()` |
+| `backend/main.py` | 媒體／縮圖端點改同步 `def`、接入 `page_cache_mgr` 與並行鎖護欄、清理重複查詢與未使用匯入 |
+| `tests/test_preview_perf_p0.py` | **新增**；8 個 P0 快取、尺寸一致性、原子寫入與 21 頁併發測試 |
+| `docs/02-backend-api.md`、`docs/04-thumbnail.md`、`docs/09-pitfalls.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md` | 同步更新 API、縮圖管線、陷阱 27、版本歷史並封存 v0.7.13 |
+
+---
+
+## v0.7.22-alpha — 新增「稜鏡」主題（極克制清透水晶），取代「黑白漫畫」主題
+
+**日期**：2026-12-20
+
+### 功能說明
+
+以淺色光學材質風格的「**稜鏡 (`theme-prism`)**」取代原「黑白漫畫 (`theme-mono`)」，與深色系的「黑曜石 (`theme-obsidian`)」形成一明一暗的玻璃材質雙主題：
+
+- **極克制清透水晶視覺**：冰透珍珠白底（`#eef2f8`）搭配四向極淡環境光譜色散（青／紫／粉／薄荷 6%～9%），避免與彩色漫畫封面搶奪焦點
+- **高透水晶毛玻璃與微光切面**：頂部導覽列、篩選面板、已啟用篩選列、模態框、詳情頁、彈出／右鍵選單、浮動分頁與 Toast 採亮面毛玻璃與頂部純白內高光；導覽列底緣與對話框頂緣附 1px～1.5px 極淡光譜折射線
+- **封面卡片 hover 色散與掃光**：卡片維持不使用 `backdrop-filter`（確保捲動流暢），hover 時滑過一道極淡青／白／粉掃光並浮現 1.5px 光譜折射外環；`@media (prefers-reduced-motion: reduce)` 下自動停用掃光
+- **舊設定平滑回退**：既有 `user_config/settings.json` 若仍記錄 `"theme": "mono"`，啟動時由 `applyTheme()` 自動清理 `theme-mono` 並回退為預設 `dark` 寫回設定，不出現空白主題選項
+
+### 技術決策
+
+- **零全域變數／集中主題清單（AGENTS.md G1 / J2）**：僅更新 `AVAILABLE_THEMES`、CSS 主題區塊、設定頁 `#theme-select` 與色塊按鈕以及三語 JSON 鍵（`settings.theme_mono` → `settings.theme_prism`），完全沿用既有 `UiShell.syncTheme()` 與 `applyTheme()` 機制
+- **沿用 `.card-cover-wrapper::after` 繪製折射外環**：hover 時改以 CSS `mask-composite: exclude` 呈現 1.5px 光譜環，不額外增加 DOM 節點
+
+### 驗證
+
+- `node --check frontend/js/app.js` 與 `python -m py_compile backend/settings.py` 通過
+- 三語 JSON 鍵值同步與 `index.html` `data-i18n` 交叉驗證 0 缺失
+- `python -m pytest tests/ -q` 全部 **105 passed**
+
+### 修改檔案
+
+| 檔案 | 變更 |
+|------|------|
+| `frontend/css/style.css` | 移除 `theme-mono` 變數與高對比覆寫，新增 `theme-prism` 色票、「14. 稜鏡主題專屬特效」與 `prefers-reduced-motion` 規則 |
+| `frontend/index.html` | `#theme-select` 與 `#settings-theme-swatches` 以 `prism` 取代 `mono`，更新 `style.css` 與 `app.js` 版本參數為 `3.2` |
+| `frontend/js/app.js` | `AVAILABLE_THEMES` 以 `prism` 取代 `mono`，`applyTheme()` 補清殘留 `theme-mono` 類別 |
+| `frontend/lang/{zh-TW,zh-CN,en}.json` | `settings.theme_mono` → `settings.theme_prism`（稜鏡 / 棱镜 / Prism） |
+| `backend/settings.py`、`tests/test_app_reset.py`、`tests/test_managers_save.py` | 更新設定註解與測試主題範例字串為 `prism` |
+| `docs/06-frontend.md`、`docs/changelog.md`、`docs/changelog-archive.md`、`AGENTS.md`、`README.md` | 同步更新主題文檔、版本號並封存 v0.7.12 |
 
 ---
 

@@ -13,6 +13,7 @@
 
     var _menu = null;
     var _currentMangaId = null;
+    var _onAddToShelf = null;
     var _onRename = null;
     var _onDelete = null;
     var _onCoverChange = null;
@@ -70,6 +71,12 @@
         }
     }
 
+    function _handleAddToShelf() {
+        var id = _currentMangaId;
+        hide();
+        if (_onAddToShelf && id) _onAddToShelf(id);
+    }
+
     function _handleRename() {
         var id = _currentMangaId;
         hide();
@@ -97,13 +104,16 @@
         if (!_menu || _menu._bound) return;
         _menu._bound = true;
 
+        _onAddToShelf = (callbacks && callbacks.onAddToShelf) || null;
         _onRename = (callbacks && callbacks.onRename) || null;
         _onCoverChange = (callbacks && callbacks.onCoverChange) || null;
         _onDelete = (callbacks && callbacks.onDelete) || null;
 
+        var btnAddToShelf = document.getElementById("ctx-add-to-shelf");
         var btnRename = document.getElementById("ctx-rename");
         var btnCoverChange = document.getElementById("ctx-change-cover");
         var btnDelete = document.getElementById("ctx-delete");
+        if (btnAddToShelf) btnAddToShelf.addEventListener("click", _handleAddToShelf);
         if (btnRename) btnRename.addEventListener("click", _handleRename);
         if (btnCoverChange) btnCoverChange.addEventListener("click", _handleCoverChange);
         if (btnDelete) btnDelete.addEventListener("click", _handleDelete);

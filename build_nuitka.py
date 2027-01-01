@@ -39,7 +39,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 ENTRY = "run.py"
 OUTPUT_DIR = "dist"
 APP_NAME = "SC-Viewer"
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.9.1"
 EXE_NAME = f"{APP_NAME}.exe"
 
 # 執行期在 exe 旁自動建立的個人資料目錄（發布前必須清除，避免洩漏開發者設定）
@@ -65,19 +65,21 @@ def check_optional_packages() -> list:
     """
     檢查可選依賴是否安裝，回傳可加入命令列的 --include-package / --include-package-data 參數。
 
-    pypdfium2（PDF）、rarfile（RAR/CBR）與 natsort（自然排序）在原始碼中皆為
-    try/except 保護的可選依賴：打包環境有裝，產物就支援；沒裝則自動降級跳過。
+    pypdfium2（PDF）、rarfile（RAR/CBR）、natsort（自然排序）與 opencc（簡繁中文轉換）
+    在原始碼中皆為 try/except 保護的可選依賴：打包環境有裝，產物就支援；沒裝則自動降級跳過。
     """
     extra = []
     optional_specs = (
         ("pypdfium2", "PDF 漫畫閱讀支援", True),
         ("rarfile", "RAR/CBR 壓縮檔（需目標機另有 unrar 命令）", False),
         ("natsort", "檔名自然排序", False),
+        ("opencc", "簡繁中文轉換（Apache-2.0）", True),
     )
     for name, desc, include_data in optional_specs:
         if importlib.util.find_spec(name) is None:
+            pip_name = "opencc-python-reimplemented" if name == "opencc" else name
             print(f"[build] ! 未安裝 {name}：產物將不支援 {desc}。")
-            print(f"[build]   需要支援時請先執行：pip install {name}")
+            print(f"[build]   需要支援時請先執行：pip install {pip_name}")
         else:
             # 注意：Nuitka 的 --include-package 僅接受等號形式（--include-package=xxx）
             extra.append(f"--include-package={name}")
@@ -208,7 +210,7 @@ def build() -> int:
 
         # --- 可選依賴（存在才有意義，缺少不影響核心）---
         "--include-package=multipart",   # python-multipart（檔案上傳）
-        # pypdfium2 / rarfile / natsort：可選依賴，依打包環境是否安裝動態加入
+        # pypdfium2 / rarfile / natsort / opencc：可選依賴，依打包環境是否安裝動態加入
         *check_optional_packages(),
 
         # --- 控制台視窗（隱藏黑窗）---

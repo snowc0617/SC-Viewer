@@ -28,8 +28,8 @@
     /** 翻頁模式相鄰預載偏移順序（優先向後預載，再兼顧回翻） */
     var PAGE_PRELOAD_OFFSETS = [1, 2, -1, 3];
 
-    /** 翻頁模式 LRU 圖片參考上限（避免瀏覽器過早回收剛解碼的相鄰頁，同時控管記憶體） */
-    var PRELOAD_CACHE_MAX = 12;
+    /** 翻頁／雙頁模式 LRU 圖片參考上限（避免瀏覽器過早回收剛解碼的相鄰頁，同時控管記憶體） */
+    var PRELOAD_CACHE_MAX = 16;
 
     /** 長條模式初始立即載入頁數 */
     var STRIP_EAGER_COUNT = 6;
@@ -190,6 +190,112 @@
     }
 
     /**
+     * 並行載入多張頁面圖片（供雙頁模式使用，離屏解碼，與單頁共用序號與 LRU 快取）
+     * @param {string[]} urls - 頁面圖片 URL 陣列（最多 2 張）
+     * @param {object} callbacks
+     * @param {function(Object<string, HTMLImageElement>, boolean, string[]): void} callbacks.onReady - (imageMap, wasInstant, failedUrls)
+     * @param {function(): void} [callbacks.onError] - 所有圖片皆失敗時呼叫
+     * @returns {number} 本次載入序號
+     */
+    function loadPages(urls, callbacks) {
+        var validUrls = [];
+        if (Array.isArray(urls)) {
+            for (var i = 0; i < urls.length; i += 1) {
+                if (urls[i] && typeof urls[i] === "string" && validUrls.indexOf(urls[i]) === -1) {
+                    validUrls.push(urls[i]);
+                }
+            }
+        }
+        if (validUrls.length === 0) {
+            return pageLoadSeq;
+        }
+
+        var seq = ++pageLoadSeq;
+        var onReady = callbacks && typeof callbacks.onReady === "function" ? callbacks.onReady : function () {};
+        var onError = callbacks && typeof callbacks.onError === "function" ? callbacks.onError : function () {};
+
+        var entries = [];
+        var allInstant = true;
+        for (var j = 0; j < validUrls.length; j += 1) {
+            var entry = _ensurePreloadEntry(validUrls[j]);
+            entries.push({ url: validUrls[j], entry: entry });
+            if (!(entry.img.complete && entry.img.naturalWidth > 0)) {
+                allInstant = false;
+            }
+        }
+
+        if (allInstant) {
+            var instantMap = {};
+            for (var k = 0; k < entries.length; k += 1) {
+                entries[k].entry.status = "ready";
+                instantMap[entries[k].url] = entries[k].entry.img;
+            }
+            onReady(instantMap, true, []);
+            return seq;
+        }
+
+        var remaining = entries.length;
+        var imageMap = {};
+        var failedUrls = [];
+
+        function settleOne() {
+            remaining -= 1;
+            if (remaining > 0 || seq !== pageLoadSeq) return;
+            if (Object.keys(imageMap).length === 0) {
+                onError();
+            } else {
+                onReady(imageMap, false, failedUrls);
+            }
+        }
+
+        entries.forEach(function (item) {
+            var img = item.entry.img;
+            if (img.complete && img.naturalWidth > 0) {
+                item.entry.status = "ready";
+                imageMap[item.url] = img;
+                settleOne();
+                return;
+            }
+
+            img.addEventListener("load", function () {
+                if (seq !== pageLoadSeq) return;
+                _decodeThen(img, function () {
+                    if (seq !== pageLoadSeq) return;
+                    if (preloadCache.get(item.url) === item.entry) {
+                        item.entry.status = "ready";
+                    }
+                    imageMap[item.url] = img;
+                    settleOne();
+                });
+            }, { once: true });
+
+            img.addEventListener("error", function () {
+                if (preloadCache.get(item.url) === item.entry) {
+                    preloadCache.delete(item.url);
+                }
+                if (seq !== pageLoadSeq) return;
+                failedUrls.push(item.url);
+                settleOne();
+            }, { once: true });
+        });
+
+        return seq;
+    }
+
+    /**
+     * 批次背景預載指定 URL 清單（供雙頁模式預載相鄰跨頁）
+     * @param {string[]} urls
+     */
+    function preloadUrls(urls) {
+        if (!Array.isArray(urls)) return;
+        for (var i = 0; i < urls.length; i += 1) {
+            if (urls[i] && typeof urls[i] === "string") {
+                _ensurePreloadEntry(urls[i]);
+            }
+        }
+    }
+
+    /**
      * 預載目前頁面的相鄰頁面（+1, +2, -1, +3）
      * @param {function(number): string} buildUrl - 依頁碼索引產生 URL 的函式
      * @param {number} currentIndex - 目前頁面索引（0-based）
@@ -310,7 +416,9 @@
     window.ReaderPreloader = {
         STRIP_EAGER_COUNT: STRIP_EAGER_COUNT,
         loadPage: loadPage,
+        loadPages: loadPages,
         preloadAround: preloadAround,
+        preloadUrls: preloadUrls,
         cancelPageLoad: cancelPageLoad,
         clearPageCache: clearPageCache,
         computeStripRootMargin: computeStripRootMargin,

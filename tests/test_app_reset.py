@@ -20,12 +20,16 @@ from fastapi import HTTPException
 import backend.bookmarks as bookmarks_mod
 import backend.covers as covers_mod
 import backend.main as main_mod
+import backend.metadata as metadata_mod
 import backend.scan_cache as scan_cache_mod
+import backend.scrapers.ehtag_dict as ehtag_dict_mod
 import backend.settings as settings_mod
 import backend.tags as tags_mod
 from backend.bookmarks import BookmarkManager
 from backend.covers import CoverManager
+from backend.metadata import MetadataManager
 from backend.scan_cache import ScanCacheManager
+from backend.scrapers.manager import ScrapeManager
 from backend.settings import DEFAULT_SETTINGS, SettingsManager
 from backend.tags import TagManager
 from backend.thumbnail import ThumbnailManager
@@ -191,21 +195,29 @@ def test_api_app_reset_clears_local_resources_and_preserves_manga(tmp_path, monk
     monkeypatch.setattr(tags_mod, "USER_CONFIG_DIR", config_dir)
     monkeypatch.setattr(tags_mod, "TAG_DEFINITIONS_FILE", config_dir / "tag_definitions.json")
     monkeypatch.setattr(tags_mod, "MANGA_TAGS_FILE", config_dir / "manga_tags.json")
+    monkeypatch.setattr(metadata_mod, "USER_CONFIG_DIR", config_dir)
+    monkeypatch.setattr(metadata_mod, "METADATA_FILE", config_dir / "metadata.json")
+    monkeypatch.setattr(ehtag_dict_mod, "USER_CONFIG_DIR", config_dir)
+    monkeypatch.setattr(ehtag_dict_mod, "EHTAG_DICT_FILE", config_dir / "ehtag_dict.json")
     monkeypatch.setattr(scan_cache_mod, "SCAN_CACHE_FILE", config_dir / "scan_cache.json")
 
     settings_mgr = SettingsManager()
     bookmark_mgr = BookmarkManager()
     cover_mgr = CoverManager()
     tag_mgr = TagManager()
+    metadata_mgr = MetadataManager()
     thumb_mgr = ThumbnailManager(cache_dir=cache_dir)
     scan_cache_mgr = ScanCacheManager(cache_file=config_dir / "scan_cache.json")
+    scrape_mgr = ScrapeManager(settings_mgr, metadata_mgr, tag_mgr)
 
     monkeypatch.setattr(main_mod, "settings_mgr", settings_mgr)
     monkeypatch.setattr(main_mod, "bookmark_mgr", bookmark_mgr)
     monkeypatch.setattr(main_mod, "cover_mgr", cover_mgr)
     monkeypatch.setattr(main_mod, "tag_mgr", tag_mgr)
+    monkeypatch.setattr(main_mod, "metadata_mgr", metadata_mgr)
     monkeypatch.setattr(main_mod, "thumbnail_mgr", thumb_mgr)
     monkeypatch.setattr(main_mod, "scan_cache_mgr", scan_cache_mgr)
+    monkeypatch.setattr(main_mod, "scrape_mgr", scrape_mgr)
     monkeypatch.setattr(main_mod.logging_setup, "clear_log", lambda: True)
 
     # 寫入各類個人化資料與快取
@@ -213,6 +225,7 @@ def test_api_app_reset_clears_local_resources_and_preserves_manga(tmp_path, monk
     bookmark_mgr.add("id_a")
     tag = tag_mgr.add_definition("精選", "#10b981")
     tag_mgr.set_manga_tags("id_a", [tag["id"]])
+    metadata_mgr.set_summary("id_a", "測試重置的簡介")
     scan_cache_mgr.store(str(manga_root), ["作品A", "作品B.cbz"], [{"id": "id_a", "name": "作品A"}])
 
     src_cover = tmp_path / "custom.jpg"
@@ -240,6 +253,7 @@ def test_api_app_reset_clears_local_resources_and_preserves_manga(tmp_path, monk
     assert cover_mgr.has_custom_cover("id_a") is False
     assert tag_mgr.get_all_definitions() == []
     assert tag_mgr.get_all_manga_ids_with_tags() == set()
+    assert metadata_mgr.get_summary("id_a") == ""
     assert scan_cache_mgr.get(str(manga_root)) is None
     assert main_mod._manga_list == []
     assert main_mod._current_root is None

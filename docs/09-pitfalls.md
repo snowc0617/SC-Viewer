@@ -453,6 +453,7 @@ RuntimeError: Failed to resolve Python.Runtime.Loader.Initialize from ...\python
 
 ## 相關文檔
 
+- [開發規範與審查清單](11-coding-standards.md) — P1–P7、J1–J8、G1–G5 完整程式碼範例與提交檢查清單
 - [漫畫掃描器](03-scanner.md) — ID 系統與 safe_print 詳細說明
 - [後端 API](02-backend-api.md) — per_page 參數、端點實作
 - [前端架構](06-frontend.md) — null guard 策略、Observer 管理、動效與退場（motion.js）

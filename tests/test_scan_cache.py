@@ -18,26 +18,30 @@ def cache_file(tmp_path):
 
 @pytest.fixture()
 def library(tmp_path):
-    """測試用漫畫庫：2 個資料夾 + 1 個壓縮檔 + 1 個無關檔案 + 1 個隱藏資料夾"""
+    """測試用漫畫庫：2 個含圖片資料夾 + 1 個壓縮檔 + 1 個空資料夾 + 1 個無關檔案 + 1 個隱藏資料夾"""
     root = tmp_path / "library"
     root.mkdir()
-    (root / "漫畫A").mkdir()
-    (root / "漫畫B").mkdir()
+    (a := root / "漫畫A").mkdir()
+    (a / "001.jpg").write_bytes(b"fake-jpg")
+    (b := root / "漫畫B").mkdir()
+    (b / "001.jpg").write_bytes(b"fake-jpg")
+    (root / "空資料夾").mkdir()        # 空資料夾不應進入快取清單
     (root / "系列C.cbz").touch()
-    (root / "readme.txt").touch()   # 非漫畫檔案不應進入頂層清單
+    (root / "readme.txt").touch()     # 非漫畫檔案不應進入快取清單
     (root / ".hidden").mkdir()
+    ((root / ".hidden") / "001.jpg").write_bytes(b"fake-jpg")
     return root
 
 
-def _top_level_names(root: Path) -> list[str]:
-    """以與掃描器相同的規則取得頂層項目名稱"""
-    subdirs, archives, pdfs = MangaScanner.collect_root_entries(root)
-    return [p.name for p in (subdirs + archives + pdfs)]
+def _entry_relpaths(root: Path) -> tuple[list[str], dict[str, int]]:
+    """以與掃描器相同的遞迴規則取得漫畫項目相對路徑與葉目錄 mtime"""
+    return MangaScanner.collect_entry_relpaths(root)
 
 
 def _store(root: Path, cache_file: Path, manga_list) -> ScanCacheManager:
     mgr = ScanCacheManager(cache_file)
-    mgr.store(str(root), _top_level_names(root), manga_list)
+    names, leaf_dirs = _entry_relpaths(root)
+    mgr.store(str(root), names, manga_list, leaf_dirs=leaf_dirs)
     return mgr
 
 
@@ -52,8 +56,9 @@ def test_store_and_get(cache_file, library):
 
 
 def test_top_level_excludes_non_manga_and_hidden(cache_file, library):
-    names = _top_level_names(library)
+    names, _ = _entry_relpaths(library)
     assert set(names) == {"漫畫A", "漫畫B", "系列C.cbz"}
+    assert "空資料夾" not in names
     assert "readme.txt" not in names
     assert ".hidden" not in names
 
@@ -66,7 +71,33 @@ def test_restore_valid_when_unchanged(cache_file, library):
 
 def test_restore_none_when_new_item_added(cache_file, library):
     mgr = _store(library, cache_file, [{"id": "a", "name": "漫畫A"}])
-    (library / "新漫畫").mkdir()
+    new_dir = library / "新漫畫"
+    new_dir.mkdir()
+    (new_dir / "001.jpg").write_bytes(b"fake-jpg")
+    assert mgr.restore_manga_list(str(library)) is None
+
+
+def test_restore_none_when_nested_item_added(cache_file, library):
+    """子分類資料夾底下新增漫畫時，快取必須失效"""
+    cat = library / "作者分類"
+    book1 = cat / "作品1"
+    book1.mkdir(parents=True)
+    (book1 / "001.jpg").write_bytes(b"fake-jpg")
+
+    mgr = _store(library, cache_file, [{"id": "a", "name": "作品1"}])
+    assert mgr.restore_manga_list(str(library)) is not None
+
+    book2 = cat / "作品2"
+    book2.mkdir()
+    (book2 / "001.jpg").write_bytes(b"fake-jpg")
+    assert mgr.restore_manga_list(str(library)) is None
+
+
+def test_restore_none_for_legacy_v1_cache(cache_file, library):
+    """舊版未含 cache_version 的快取應視為無效，確保升級後自動觸發遞迴重掃"""
+    mgr = _store(library, cache_file, [{"id": "a", "name": "漫畫A"}])
+    mgr._data["roots"][str(library)].pop("cache_version", None)
+    mgr.save()
     assert mgr.restore_manga_list(str(library)) is None
 
 

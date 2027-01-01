@@ -39,6 +39,8 @@ from backend import paths as paths_mod
 from backend.auth import AuthManager, SESSION_COOKIE_NAME
 from backend.bookmarks import BookmarkManager
 from backend.covers import CoverManager
+from backend.duplicates import find_and_sort_duplicates
+from backend.metadata import MetadataManager
 from backend.next_episode import find_next_episode
 from backend.page_cache import PageListCache
 from backend.pdf import (
@@ -46,9 +48,13 @@ from backend.pdf import (
     render_pdf_page_png,
     render_pdf_page_thumb_pil,
 )
-from backend.scan_cache import ScanCacheManager
+from backend.scan_cache import SCAN_CACHE_VERSION, ScanCacheManager
 from backend.scanner import MangaScanner
+from backend.scrapers import DEFAULT_EHTAG_NAMESPACES, VALID_SOURCES, ScraperNetworkError
+from backend.scrapers.http_client import validate_proxy_url
+from backend.scrapers.manager import BatchScrapeAlreadyRunningError, ScrapeManager
 from backend.settings import SettingsManager
+from backend.shelves import ShelfManager
 from backend.tags import TagManager
 from backend.thumbnail import ThumbnailManager
 from backend.utils import safe_print as _safe_print
@@ -68,6 +74,8 @@ settings_mgr = SettingsManager()
 bookmark_mgr = BookmarkManager()
 cover_mgr = CoverManager()
 tag_mgr = TagManager()
+metadata_mgr = MetadataManager()
+shelf_mgr = ShelfManager()
 thumbnail_mgr = ThumbnailManager()
 scan_cache_mgr = ScanCacheManager()
 page_cache_mgr = PageListCache()
@@ -243,6 +251,46 @@ def _read_archive_file_bytes(archive_path: Path, filename: str) -> Optional[byte
     return None
 
 
+def _read_manga_cover_bytes(manga: dict) -> Optional[bytes]:
+    """讀取漫畫原始封面位元組（供 E-Hentai 封面 SHA-1 雜湊檢索，壓縮檔於記憶體讀取不解壓）。"""
+    max_cover_hash_bytes = 25 * 1024 * 1024
+    manga_type = manga.get("type", "folder")
+    if manga_type == "archive":
+        archive_path = Path(manga.get("full_path", ""))
+        if not archive_path.is_file():
+            return None
+        member = manga.get("cover_path")
+        if not member:
+            imgs = _get_archive_image_list(archive_path)
+            member = imgs[0] if imgs else None
+        if not member:
+            return None
+        data = _read_archive_file_bytes(archive_path, str(member))
+        if data and len(data) <= max_cover_hash_bytes:
+            return data
+        return None
+
+    if manga_type == "folder":
+        cover_path_str = manga.get("cover_path")
+        if not cover_path_str:
+            return None
+        cp = Path(cover_path_str)
+        try:
+            if cp.is_file() and cp.stat().st_size <= max_cover_hash_bytes:
+                return cp.read_bytes()
+        except OSError:
+            return None
+    return None
+
+
+scrape_mgr = ScrapeManager(
+    settings_mgr=settings_mgr,
+    metadata_mgr=metadata_mgr,
+    tag_mgr=tag_mgr,
+    cover_bytes_provider=_read_manga_cover_bytes,
+)
+
+
 # ==================================================================
 # 應用生命週期：啟動時自動恢復上次的漫畫掃描
 # ==================================================================
@@ -286,9 +334,8 @@ def _refresh_scan_cache():
     if not root.is_dir():
         return
     try:
-        subdirs, archives, pdfs = MangaScanner.collect_root_entries(root)
-        top_level = [p.name for p in (subdirs + archives + pdfs)]
-        scan_cache_mgr.store(_current_root, top_level, _manga_list)
+        entry_paths, leaf_dirs = MangaScanner.collect_entry_relpaths(root)
+        scan_cache_mgr.store(_current_root, entry_paths, _manga_list, leaf_dirs=leaf_dirs)
     except Exception as e:
         _safe_print(f"[scan-cache] refresh failed: {e}")
 
@@ -375,7 +422,7 @@ def _scan_root_full(root: str) -> list[dict]:
     """
     scanner = MangaScanner(root, thumbnail_mgr, cover_mgr, tag_manager=tag_mgr)
     mlist = scanner.scan(progress_callback=_scan_state.update)
-    scan_cache_mgr.store(root, scanner.top_level_names, mlist)
+    scan_cache_mgr.store(root, scanner.top_level_names, mlist, leaf_dirs=scanner.leaf_dirs)
     _safe_print(f"[scan] full scan done: {len(mlist)} manga")
     return mlist
 
@@ -383,9 +430,9 @@ def _scan_root_full(root: str) -> list[dict]:
 def _restore_manga_list_for_root(root: str) -> list[dict]:
     """
     依三階段路徑取得指定根目錄的漫畫清單（啟動恢復與選擇資料夾共用）：
-    1. 快取有效 → 直接恢復（僅 1 次頂層列舉，秒開）
-    2. 快取存在但頂層有增刪 → 增量掃描（只掃描變更的項目）
-    3. 無快取或快取結構無效 → 完整重新掃描
+    1. 快取有效 → 直接恢復（未變更葉目錄跳過 scandir，秒開）
+    2. 快取版本相容但有項目增刪 → 遞迴增量掃描（只掃描新增項目、剔除已移除項目）
+    3. 無快取、快取結構無效或為舊版格式 → 完整重新掃描
     完整/增量掃描完成後會同步更新 scan_cache。
     """
     root_path = str(Path(root).resolve())
@@ -396,17 +443,28 @@ def _restore_manga_list_for_root(root: str) -> list[dict]:
         _safe_print(f"[scan] restored {len(cached_list)} manga from scan cache")
         return cached_list
 
-    # --- 階段 2：快取存在但頂層有增刪 → 增量掃描 ---
+    # --- 階段 2：快取版本相容但有項目增刪 → 增量掃描 ---
     cached_entry = scan_cache_mgr.get(root_path)
-    if cached_entry is not None and isinstance(cached_entry.get("manga_list"), list):
+    if (
+        cached_entry is not None
+        and cached_entry.get("cache_version") == SCAN_CACHE_VERSION
+        and isinstance(cached_entry.get("manga_list"), list)
+    ):
         try:
             scanner = MangaScanner(root_path, thumbnail_mgr, cover_mgr, tag_manager=tag_mgr)
+            prev_leaf_dirs = cached_entry.get("leaf_dirs")
             mlist = scanner.scan_incremental(
                 cached_entry["manga_list"],
                 cached_entry.get("top_level", []),
                 progress_callback=_scan_state.update,
+                previous_leaf_dirs=prev_leaf_dirs if isinstance(prev_leaf_dirs, dict) else None,
             )
-            scan_cache_mgr.store(root_path, scanner.top_level_names, mlist)
+            scan_cache_mgr.store(
+                root_path,
+                scanner.top_level_names,
+                mlist,
+                leaf_dirs=scanner.leaf_dirs,
+            )
             _safe_print(f"[scan] incremental scan done: {len(mlist)} manga")
             return mlist
         except Exception as e:
@@ -514,6 +572,11 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # 伺服器關閉時中止進行中的整庫批次刮削，避免殘留背景連線或未落盤資料
+        try:
+            scrape_mgr.cancel_batch()
+        except Exception as e:
+            _safe_print(f"[關閉] 中止批次刮削失敗：{e}")
         if prune_task is not None:
             prune_task.cancel()
             try:
@@ -528,7 +591,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SC-Viewer API",
     description="本機漫畫管理工具後端服務",
-    version="0.8.0-beta",
+    version="0.9.1-alpha",
     lifespan=lifespan,
 )
 
@@ -969,6 +1032,8 @@ async def list_manga(
     tag_mode: str = Query("or", description="多標籤比對模式：or（符合任一）或 and（符合全部）"),
     file_type: str = Query("", description="檔案類型過濾：folder, archive, pdf"),
     no_cover_only: bool = Query(False, description="僅顯示無封面的漫畫"),
+    duplicates_only: bool = Query(False, description="僅顯示可能重複的漫畫（依重複群組相鄰排列）"),
+    shelf_id: str = Query("", description="僅顯示指定書架內的漫畫（書架 ID）"),
 ):
     """
     回傳經過搜尋、排序、分頁處理後的漫畫清單。
@@ -996,11 +1061,23 @@ async def list_manga(
             "total_pages": 0,
         }
 
-    # --- 步驟 1：套用搜尋過濾 ---
+    # --- 步驟 1：套用書架與搜尋過濾（同時比對漫畫名稱與簡介內容）---
     items = _manga_list
+    shelf_filter = shelf_id.strip() if isinstance(shelf_id, str) else ""
+    if shelf_filter:
+        allowed_ids = shelf_mgr.get_shelf_manga_ids(shelf_filter, _manga_list)
+        if allowed_ids is None:
+            items = []
+        else:
+            items = [m for m in items if m["id"] in allowed_ids]
+
     if search.strip():
         keyword = search.strip().lower()
-        items = [m for m in items if keyword in m["name"].lower()]
+        items = [
+            m for m in items
+            if keyword in m["name"].lower()
+            or keyword in metadata_mgr.get_summary(m["id"]).lower()
+        ]
 
     # --- 步驟 2：套用書籤過濾 ---
     if bookmarked_only:
@@ -1029,23 +1106,34 @@ async def list_manga(
     if no_cover_only:
         items = [m for m in items if not m.get("has_cover")]
 
-    # --- 步驟 3：套用排序 ---
-    reverse = order.lower() == "desc"
-    if sort == "date_modified":
-        items = sorted(items, key=lambda m: m.get("date_modified", ""), reverse=reverse)
-    elif sort == "file_count":
-        items = sorted(items, key=lambda m: m.get("file_count", 0), reverse=reverse)
-    elif sort == "random":
-        # 隨機排序：以 random_seed 產生穩定順序（同 seed 同順序，翻頁不重複）
-        # 前端在切換到隨機排序時產生新 seed，因此每次「打開」隨機排序順序皆不同。
-        # 注意：必須先複製清單再 shuffle，避免原地污染全域 _manga_list。
-        seed = random_seed if random_seed is not None else random.randrange(1 << 32)
-        rng = random.Random(seed)
-        items = list(items)
-        rng.shuffle(items)
+    # --- 步驟 2.8 & 步驟 3：重複漫畫偵測或一般排序 ---
+    # 以 `is True` 判斷，避免測試直接呼叫函式未傳參數時把 Query(False) 當成 truthy
+    is_dup_mode = duplicates_only is True
+    duplicate_groups_count = 0
+    if is_dup_mode:
+        items, duplicate_groups_count = find_and_sort_duplicates(
+            items,
+            sort=sort,
+            order=order,
+            random_seed=random_seed,
+        )
     else:
-        # 預設依名稱排序（不區分大小寫）
-        items = sorted(items, key=lambda m: m["name"].lower(), reverse=reverse)
+        reverse = order.lower() == "desc"
+        if sort == "date_modified":
+            items = sorted(items, key=lambda m: m.get("date_modified", ""), reverse=reverse)
+        elif sort == "file_count":
+            items = sorted(items, key=lambda m: m.get("file_count", 0), reverse=reverse)
+        elif sort == "random":
+            # 隨機排序：以 random_seed 產生穩定順序（同 seed 同順序，翻頁不重複）
+            # 前端在切換到隨機排序時產生新 seed，因此每次「打開」隨機排序順序皆不同。
+            # 注意：必須先複製清單再 shuffle，避免原地污染全域 _manga_list。
+            seed = random_seed if random_seed is not None else random.randrange(1 << 32)
+            rng = random.Random(seed)
+            items = list(items)
+            rng.shuffle(items)
+        else:
+            # 預設依名稱排序（不區分大小寫）
+            items = sorted(items, key=lambda m: m["name"].lower(), reverse=reverse)
 
     # --- 步驟 4：套用分頁 ---
     total = len(items)
@@ -1058,13 +1146,16 @@ async def list_manga(
     for m in paged_items:
         m["bookmarked"] = bookmark_mgr.is_bookmarked(m["id"])
 
-    return {
+    payload = {
         "items": paged_items,
         "total": total,
         "page": page,
         "per_page": per_page,
         "total_pages": total_pages,
     }
+    if is_dup_mode:
+        payload["duplicate_groups"] = duplicate_groups_count
+    return payload
 
 
 # ------------------------------------------------------------------
@@ -1177,15 +1268,27 @@ async def open_manga_folder(manga_id: str):
 # 隨機選擇一部漫畫
 # ------------------------------------------------------------------
 @app.get("/api/random")
-async def random_manga():
+async def random_manga(
+    shelf_id: str = Query("", description="選填：限制僅從指定書架中隨機抽取"),
+):
     """
-    從目前的漫畫清單中隨機選出一部漫畫。
+    從目前的漫畫清單中隨機選出一部漫畫（若指定 shelf_id 則僅從該書架抽取）。
     常用於「不知道要看什麼」的情境。
     """
     if not _manga_list:
         raise HTTPException(status_code=404, detail="漫畫清單為空")
 
-    manga = random.choice(_manga_list)
+    pool = _manga_list
+    shelf_filter = shelf_id.strip() if isinstance(shelf_id, str) else ""
+    if shelf_filter:
+        allowed_ids = shelf_mgr.get_shelf_manga_ids(shelf_filter, _manga_list)
+        if not allowed_ids:
+            raise HTTPException(status_code=404, detail="此書架內目前沒有漫畫")
+        pool = [m for m in _manga_list if m["id"] in allowed_ids]
+        if not pool:
+            raise HTTPException(status_code=404, detail="此書架內目前沒有漫畫")
+
+    manga = random.choice(pool)
     manga["bookmarked"] = bookmark_mgr.is_bookmarked(manga["id"])
     return manga
 
@@ -1625,10 +1728,76 @@ async def get_settings():
 async def update_settings(updates: dict):
     """
     更新使用者設定（部分更新）
-    可更新的欄位：theme, sort, order, per_page, last_page, lang
+    可更新的欄位：theme, sort, order, per_page, last_page, lang,
+    scraper_sources, scraper_delay_sec, scraper_proxy, scraper_ehtag_namespaces,
+    reader_double_first_single, reader_double_direction, reader_page_turn_anim,
+    reader_spine_shadow
     """
-    allowed_keys = {"theme", "sort", "order", "per_page", "last_page", "lang"}
-    filtered = {k: v for k, v in updates.items() if k in allowed_keys}
+    allowed_keys = {
+        "theme",
+        "sort",
+        "order",
+        "per_page",
+        "last_page",
+        "lang",
+        "scraper_sources",
+        "scraper_delay_sec",
+        "scraper_proxy",
+        "scraper_ehtag_namespaces",
+        "reader_double_first_single",
+        "reader_double_direction",
+        "reader_page_turn_anim",
+        "reader_spine_shadow",
+    }
+    filtered: dict = {}
+    for k, v in updates.items():
+        if k not in allowed_keys:
+            continue
+        if k == "scraper_sources":
+            if not isinstance(v, list):
+                raise HTTPException(status_code=400, detail="scraper_sources 必須為來源名稱陣列")
+            cleaned_sources = []
+            for s in v:
+                if isinstance(s, str):
+                    low = s.strip().lower()
+                    if low in VALID_SOURCES and low not in cleaned_sources:
+                        cleaned_sources.append(low)
+            if not cleaned_sources:
+                raise HTTPException(status_code=400, detail="至少須保留一個有效的刮削來源")
+            filtered[k] = cleaned_sources
+        elif k == "scraper_delay_sec":
+            try:
+                delay_val = float(v)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="scraper_delay_sec 必須為數字")
+            filtered[k] = round(max(1.0, min(10.0, delay_val)), 1)
+        elif k == "scraper_proxy":
+            if not isinstance(v, str):
+                raise HTTPException(status_code=400, detail="scraper_proxy 必須為字串")
+            try:
+                filtered[k] = validate_proxy_url(v)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        elif k == "scraper_ehtag_namespaces":
+            if not isinstance(v, list):
+                raise HTTPException(status_code=400, detail="scraper_ehtag_namespaces 必須為陣列")
+            ns_clean = [
+                str(x).strip().lower()
+                for x in v
+                if isinstance(x, str) and x.strip()
+            ]
+            filtered[k] = ns_clean or list(DEFAULT_EHTAG_NAMESPACES)
+        elif k in ("reader_double_first_single", "reader_page_turn_anim", "reader_spine_shadow"):
+            if not isinstance(v, bool):
+                raise HTTPException(status_code=400, detail=f"{k} 必須為布林值")
+            filtered[k] = v
+        elif k == "reader_double_direction":
+            if not isinstance(v, str) or v.strip().lower() not in ("rtl", "ltr"):
+                raise HTTPException(status_code=400, detail="reader_double_direction 必須為 rtl 或 ltr")
+            filtered[k] = v.strip().lower()
+        else:
+            filtered[k] = v
+
     if filtered and not settings_mgr.set_bulk(filtered):
         raise HTTPException(
             status_code=500,
@@ -2076,6 +2245,11 @@ async def reset_app():
             status_code=409,
             detail="目前正在掃描漫畫目錄，請等待掃描完成後再進行重置",
         )
+    if scrape_mgr.is_batch_running():
+        raise HTTPException(
+            status_code=409,
+            detail="目前正在執行批次刮削，請先中止或等待完成後再進行重置",
+        )
 
     # 先統計 custom_covers 檔案大小（實際刪檔交由 cover_mgr.reset()，寫入失敗可安全回滾）；
     # 若舊版 .thumb_cache/custom_covers/ 與目前目錄不同，由步驟 2 的 _clear_thumb_cache 一併清除並計數
@@ -2100,6 +2274,8 @@ async def reset_app():
         ("bookmarks", bookmark_mgr.reset),
         ("covers", cover_mgr.reset),
         ("tags", tag_mgr.reset),
+        ("metadata", metadata_mgr.reset),
+        ("shelves", shelf_mgr.reset),
         ("scan_cache", scan_cache_mgr.reset),
     ]
     for name, fn in reset_steps:
@@ -2123,9 +2299,11 @@ async def reset_app():
     removed_count += custom_cover_files
     freed_bytes += custom_cover_bytes
 
-    # 步驟 3：清除應用程式日誌（不影響主流程）
+    # 步驟 3：清除應用程式日誌與翻譯字典快取（不影響主流程）
     if not logging_setup.clear_log():
         _safe_print("[reset] warning: failed to clear application logs")
+    if not scrape_mgr.ehtag_dict.clear_cache():
+        _safe_print("[reset] warning: failed to clear ehtag dictionary cache")
 
     # 步驟 4：清空記憶體狀態（不觸碰任何使用者漫畫檔案）；
     # 若伺服器鎖定漫畫根目錄，則保留鎖定目錄並於背景重新掃描，避免介面因無法選取目錄而卡死
@@ -2359,11 +2537,36 @@ def _raise_fs_error(action: str, err: OSError) -> None:
     raise HTTPException(status_code=500, detail=f"{action}失敗：{err}")
 
 
+def _purge_manga_data(manga_id: str) -> None:
+    """清除單部漫畫的所有關聯資料（標籤、書籤、自訂封面、簡介、縮圖快取）。"""
+    try:
+        tag_mgr.set_manga_tags(manga_id, [])
+    except Exception as e:
+        _safe_print(f"[delete] 標籤清除失敗：{e}")
+    if not bookmark_mgr.remove(manga_id):
+        _safe_print(f"[delete] 書籤清除失敗（漫畫已刪除）：{manga_id}")
+    if not cover_mgr.remove_cover(manga_id):
+        _safe_print(f"[delete] 自訂封面清除失敗：{manga_id}")
+    if not metadata_mgr.remove(manga_id):
+        _safe_print(f"[delete] 中繼資料清除失敗：{manga_id}")
+    if not shelf_mgr.remove_manga(manga_id):
+        _safe_print(f"[delete] 書架紀錄清除失敗：{manga_id}")
+    try:
+        cache_path = thumbnail_mgr.get_cache_path(manga_id)
+        cache_path.unlink(missing_ok=True)
+        page_thumbs_dir = thumbnail_mgr.cache_dir / "page_thumbs"
+        if page_thumbs_dir.exists():
+            for pt in page_thumbs_dir.glob(f"{manga_id}_*.jpg"):
+                pt.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 @app.delete("/api/manga/{manga_id}")
 async def delete_manga(manga_id: str):
     """
     刪除指定漫畫資料夾或壓縮檔，並清除所有關聯資料：
-    書籤、標籤、自訂封面、縮圖快取。
+    書籤、標籤、自訂封面、縮圖快取（若為混合資料夾，同步清理其下已被移除的子漫畫）。
     """
     global _manga_list
     _ensure_writable_or_403()
@@ -2376,6 +2579,8 @@ async def delete_manga(manga_id: str):
 
     full_path = Path(manga["full_path"])
     manga_name = manga["name"]
+    is_folder = manga.get("type") == "folder"
+    old_rel_prefix = str(manga.get("relative_path", "")).replace("\\", "/") + "/"
 
     # 1. 從檔案系統刪除
     if not full_path.exists():
@@ -2391,28 +2596,22 @@ async def delete_manga(manga_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"檔案刪除失敗：{e}")
 
-    # 2. 清除關聯資料（漫畫本體已刪除，關聯資料失敗僅記錄、不中斷流程）
-    try:
-        tag_mgr.set_manga_tags(manga_id, [])
-    except Exception as e:
-        _safe_print(f"[delete] 標籤清除失敗：{e}")
-    if not bookmark_mgr.remove(manga_id):
-        _safe_print(f"[delete] 書籤清除失敗（漫畫已刪除）：{manga_id}")
-    if not cover_mgr.remove_cover(manga_id):
-        _safe_print(f"[delete] 自訂封面清除失敗：{manga_id}")
-    # 清除縮圖快取
-    try:
-        cache_path = thumbnail_mgr.get_cache_path(manga_id)
-        cache_path.unlink(missing_ok=True)
-        page_thumbs_dir = thumbnail_mgr.cache_dir / "page_thumbs"
-        if page_thumbs_dir.exists():
-            for pt in page_thumbs_dir.glob(f"{manga_id}_*.jpg"):
-                pt.unlink(missing_ok=True)
-    except Exception:
-        pass
+    # 2. 找出受影響的漫畫（本體 + 混合資料夾底下的所有子漫畫）並清除關聯資料
+    removed_ids: set[str] = {manga_id}
+    if is_folder and old_rel_prefix != "/":
+        for item in _manga_list:
+            rel = str(item.get("relative_path", "")).replace("\\", "/")
+            if rel.startswith(old_rel_prefix):
+                removed_ids.add(item["id"])
+                child_path = item.get("full_path")
+                if child_path:
+                    page_cache_mgr.invalidate(Path(child_path))
+
+    for rid in removed_ids:
+        _purge_manga_data(rid)
 
     # 3. 從記憶體清單中移除
-    _manga_list = [m for m in _manga_list if m["id"] != manga_id]
+    _manga_list = [m for m in _manga_list if m["id"] not in removed_ids]
     page_cache_mgr.invalidate(full_path)
     _refresh_scan_cache()
 
@@ -2467,14 +2666,23 @@ async def rename_manga(manga_id: str, body: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"重新命名失敗：{e}")
 
+    old_rel = str(manga.get("relative_path", "")).replace("\\", "/")
     relative = new_path.relative_to(Path(_current_root))
+    new_rel = str(relative).replace("\\", "/")
     new_id = MangaScanner.make_id(relative)
     old_id = manga_id
 
     manga["id"] = new_id
     manga["name"] = new_name
-    manga["relative_path"] = str(relative).replace("\\", "/")
+    manga["relative_path"] = new_rel
     manga["full_path"] = str(new_path)
+    if manga.get("type") == "folder" and manga.get("cover_path"):
+        try:
+            old_cover = Path(manga["cover_path"])
+            if old_cover.is_relative_to(full_path):
+                manga["cover_path"] = str(new_path / old_cover.relative_to(full_path))
+        except OSError:
+            pass
 
     # 重新偵測自動標籤
     auto_tags = []
@@ -2501,6 +2709,36 @@ async def rename_manga(manga_id: str, body: dict):
     _migrate_manga_data(old_id, new_id)
     page_cache_mgr.invalidate(full_path)
     page_cache_mgr.invalidate(new_path)
+
+    # 若重新命名的是混合資料夾，同步更新其下所有子漫畫的路徑、ID 與關聯資料
+    if manga.get("type") == "folder" and old_rel:
+        old_prefix = old_rel + "/"
+        for child in _manga_list:
+            if child is manga:
+                continue
+            child_rel = str(child.get("relative_path", "")).replace("\\", "/")
+            if not child_rel.startswith(old_prefix):
+                continue
+            child_old_id = child["id"]
+            child_old_full = Path(child["full_path"])
+            child_new_rel = new_rel + child_rel[len(old_rel):]
+            child_new_full = Path(_current_root) / Path(*child_new_rel.split("/"))
+            child_new_id = MangaScanner.make_id(Path(child_new_rel))
+
+            child["id"] = child_new_id
+            child["relative_path"] = child_new_rel
+            child["full_path"] = str(child_new_full)
+            if child.get("cover_path"):
+                try:
+                    c_cover = Path(child["cover_path"])
+                    if c_cover.is_relative_to(full_path):
+                        child["cover_path"] = str(new_path / c_cover.relative_to(full_path))
+                except OSError:
+                    pass
+            _migrate_manga_data(child_old_id, child_new_id)
+            page_cache_mgr.invalidate(child_old_full)
+            page_cache_mgr.invalidate(child_new_full)
+
     _refresh_scan_cache()
 
     _safe_print(f"[rename] 已重新命名漫畫：{manga.get('name','')} → {new_name}")
@@ -2528,7 +2766,379 @@ def _migrate_manga_data(old_id: str, new_id: str) -> None:
             elif not cover_mgr.remove_cover(old_id):
                 _safe_print(f"[rename] 舊封面記錄移除失敗：{old_id}")
 
+    if not metadata_mgr.migrate(old_id, new_id):
+        _safe_print(f"[rename] 中繼資料遷移失敗：{old_id} -> {new_id}")
+    if not shelf_mgr.migrate_manga(old_id, new_id):
+        _safe_print(f"[rename] 書架紀錄遷移失敗：{old_id} -> {new_id}")
 
+
+# ==================================================================
+# 漫畫中繼資料（簡介）與同人誌刮削 API
+# ==================================================================
+
+class _MetadataUpdateRequest(BaseModel):
+    """手動編輯漫畫簡介請求"""
+
+    summary: str = Field("", max_length=10000, description="漫畫簡介文字（空字串代表清除簡介）")
+
+
+class _ScraperSearchRequest(BaseModel):
+    """單本同人誌刮削搜尋請求"""
+
+    manga_id: str = Field(..., min_length=1, description="目標漫畫 ID")
+    query: Optional[str] = Field(None, max_length=300, description="自訂搜尋關鍵字或 RJ 編號（選填）")
+    sources: Optional[list[str]] = Field(None, description="本次搜尋使用的來源清單（選填）")
+    use_cover_hash: bool = Field(False, description="是否啟用 E-Hentai 封面圖 SHA-1 以圖搜圖")
+
+
+class _ScraperApplyRequest(BaseModel):
+    """單本刮削結果套用請求"""
+
+    summary: str = Field("", max_length=10000)
+    tags: list[str] = Field(default_factory=list)
+    apply_summary: bool = True
+    apply_tags: bool = True
+    tag_mode: str = Field("append", description="append（追加合併）或 replace（覆蓋既有自訂標籤）")
+    source: str = Field("", max_length=32)
+    source_id: str = Field("", max_length=128)
+    source_url: str = Field("", max_length=1000)
+
+
+class _BatchScrapeStartRequest(BaseModel):
+    """整庫批次自動刮削啟動請求"""
+
+    sources: Optional[list[str]] = Field(None, description="覆寫本次批次來源與優先順序（選填）")
+    force: bool = Field(False, description="是否強制重新刮削已刮過的漫畫")
+    delay_sec: Optional[float] = Field(None, ge=1.0, le=10.0, description="外部請求間隔秒數（1~10）")
+
+
+@app.get("/api/manga/{manga_id}/metadata")
+async def get_manga_metadata(manga_id: str):
+    """取得指定漫畫的簡介與刮削中繼資料紀錄。"""
+    _get_manga_or_404(manga_id)
+    return {
+        "manga_id": manga_id,
+        "metadata": metadata_mgr.get(manga_id),
+    }
+
+
+@app.put("/api/manga/{manga_id}/metadata")
+async def update_manga_metadata(manga_id: str, req: _MetadataUpdateRequest):
+    """手動編輯或清空指定漫畫的簡介內容。"""
+    _get_manga_or_404(manga_id)
+    if not metadata_mgr.set_summary(manga_id, req.summary):
+        raise HTTPException(
+            status_code=500,
+            detail="無法儲存漫畫簡介，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "manga_id": manga_id,
+        "metadata": metadata_mgr.get(manga_id),
+    }
+
+
+@app.post("/api/scraper/search")
+def scraper_search_single(req: _ScraperSearchRequest):
+    """
+    針對單本漫畫在選定來源（本地檔 / DLsite / Bangumi / E-Hentai）執行搜尋並回傳候選清單。
+    採同步 def 交由執行緒池執行，避免外部 HTTP I/O 阻塞事件迴圈（P5）。
+    """
+    manga = _get_manga_or_404(req.manga_id)
+    return scrape_mgr.search_single(
+        manga,
+        query=req.query,
+        sources=req.sources,
+        use_cover_hash=req.use_cover_hash,
+    )
+
+
+@app.post("/api/scraper/apply/{manga_id}")
+async def scraper_apply_single(manga_id: str, req: _ScraperApplyRequest):
+    """
+    將選中的刮削候選（簡介與／或標籤）套用至指定漫畫。
+    標籤直接建立為標準使用者自訂標籤（is_auto=False）。
+    """
+    _get_manga_or_404(manga_id)
+    mode = req.tag_mode.strip().lower()
+    if mode not in ("append", "replace"):
+        raise HTTPException(status_code=400, detail="tag_mode 僅支援 append 或 replace")
+
+    result = scrape_mgr.apply_result(
+        manga_id,
+        summary=req.summary,
+        tags=req.tags,
+        apply_summary=req.apply_summary,
+        apply_tags=req.apply_tags,
+        tag_mode=mode,
+        source=req.source,
+        source_id=req.source_id,
+        source_url=req.source_url,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=500,
+            detail="刮削資料儲存失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return result
+
+
+@app.post("/api/scraper/batch/start")
+async def scraper_batch_start(req: Optional[_BatchScrapeStartRequest] = None):
+    """啟動整庫批次自動刮削背景任務（保守高信心度匹配 + 請求節流）。"""
+    if _scan_state.value != _ScanState.IDLE:
+        raise HTTPException(
+            status_code=409,
+            detail="目前正在掃描漫畫目錄，請等待掃描完成後再啟動批次刮削",
+        )
+    if not _manga_list:
+        raise HTTPException(status_code=400, detail="目前沒有可刮削的漫畫，請先選擇並掃描漫畫目錄")
+
+    payload = req or _BatchScrapeStartRequest()
+    try:
+        status = scrape_mgr.start_batch(
+            _manga_list,
+            sources=payload.sources,
+            force=payload.force,
+            delay_sec=payload.delay_sec,
+        )
+    except BatchScrapeAlreadyRunningError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return status
+
+
+@app.get("/api/scraper/batch/status")
+async def scraper_batch_status():
+    """查詢整庫批次自動刮削的即時進度、統計與最近處理紀錄。"""
+    return scrape_mgr.get_batch_status()
+
+
+@app.post("/api/scraper/batch/cancel")
+async def scraper_batch_cancel():
+    """中止進行中的整庫批次自動刮削（已完成項目將保留並落盤）。"""
+    return scrape_mgr.cancel_batch()
+
+
+@app.get("/api/scraper/ehtag-dict/status")
+async def scraper_ehtag_dict_status():
+    """取得本機 EhTagTranslation 翻譯字典快取狀態。"""
+    return scrape_mgr.get_ehtag_dict_status()
+
+
+@app.post("/api/scraper/ehtag-dict/update")
+def scraper_ehtag_dict_update():
+    """線上更新 EhTagTranslation 中文標籤翻譯字典至 user_config/ehtag_dict.json。"""
+    try:
+        return scrape_mgr.update_ehtag_dict()
+    except ScraperNetworkError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.post("/api/scraper/localize-tags")
+def scraper_localize_tags():
+    """
+    依目前介面語系批次中文化既有使用者自訂標籤（英文反查翻譯、繁簡統一與自動合併去重）。
+    採同步 def 避免首次自動下載 EhTag 字典時阻塞事件迴圈（P5）。
+    """
+    result = scrape_mgr.localize_existing_tags()
+    if result is None:
+        raise HTTPException(
+            status_code=500,
+            detail="標籤中文化儲存失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {"success": True, **result}
+
+
+@app.get("/api/scraper/image-proxy")
+def scraper_image_proxy(
+    url: str = Query(..., min_length=8, max_length=1500, description="候選封面縮圖 HTTPS URL（僅允許白名單網域）"),
+):
+    """
+    受嚴格白名單保護的候選縮圖代理端點（僅允許 DLsite / Bangumi / E-Hentai 圖片網域），
+    解決防盜鏈與需走使用者代理伺服器才能預覽縮圖的問題。
+    """
+    try:
+        img_bytes, content_type = scrape_mgr.fetch_proxy_image(url)
+    except ScraperNetworkError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return Response(
+        content=img_bytes,
+        media_type=content_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+
+
+# ==================================================================
+# 書架管理 API（預設資料夾書架 + 自訂書架）
+# ==================================================================
+
+class _ShelfNameRequest(BaseModel):
+    """建立或重命名書架請求。"""
+
+    name: str = Field(..., min_length=1, max_length=50, description="書架名稱")
+
+
+class _MangaShelvesUpdateRequest(BaseModel):
+    """設定單部漫畫所屬書架清單請求。"""
+
+    shelf_ids: list[str] = Field(default_factory=list, description="目標書架 ID 清單")
+
+
+@app.get("/api/shelves")
+async def get_shelves():
+    """
+    回傳目前所有書架清單（包含從子資料夾自動產生的預設書架與使用者自訂書架）。
+    """
+    shelves = shelf_mgr.list_shelves(_manga_list)
+    return {
+        "shelves": shelves,
+        "total_manga": len(_manga_list),
+        "has_shelves": len(shelves) > 0,
+    }
+
+
+@app.post("/api/shelves")
+async def create_shelf(req: _ShelfNameRequest):
+    """建立新的自訂書架。"""
+    try:
+        created = shelf_mgr.create_shelf(req.name, _manga_list)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    if created is None:
+        raise HTTPException(
+            status_code=500,
+            detail="書架建立失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "success": True,
+        "shelf": created,
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
+
+
+@app.put("/api/shelves/{shelf_id}")
+async def rename_shelf(shelf_id: str, req: _ShelfNameRequest):
+    """重新命名自訂書架（預設資料夾書架不可修改名稱）。"""
+    try:
+        updated = shelf_mgr.rename_shelf(shelf_id, req.name, _manga_list)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    if updated is None:
+        raise HTTPException(
+            status_code=500,
+            detail="書架重命名失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "success": True,
+        "shelf": updated,
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
+
+
+@app.delete("/api/shelves/{shelf_id}")
+async def delete_shelf(shelf_id: str):
+    """刪除自訂書架（預設資料夾書架不可刪除，亦不會刪除任何漫畫檔案）。"""
+    try:
+        ok = shelf_mgr.delete_shelf(shelf_id, _manga_list)
+    except PermissionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+    if not ok:
+        raise HTTPException(
+            status_code=500,
+            detail="書架刪除失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "success": True,
+        "deleted_id": shelf_id,
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
+
+
+@app.get("/api/manga/{manga_id}/shelves")
+async def get_manga_shelves(manga_id: str):
+    """查詢指定漫畫目前所屬的書架 ID 清單與全部書架資訊。"""
+    _get_manga_or_404(manga_id)
+    return {
+        "manga_id": manga_id,
+        "shelf_ids": shelf_mgr.get_manga_shelf_ids(manga_id, _manga_list),
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
+
+
+@app.put("/api/manga/{manga_id}/shelves")
+async def update_manga_shelves(manga_id: str, req: _MangaShelvesUpdateRequest):
+    """更新指定漫畫所屬的所有書架（覆蓋式）。"""
+    _get_manga_or_404(manga_id)
+    if not shelf_mgr.set_manga_shelves(manga_id, req.shelf_ids, _manga_list):
+        raise HTTPException(
+            status_code=500,
+            detail="書架更新失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "success": True,
+        "manga_id": manga_id,
+        "shelf_ids": shelf_mgr.get_manga_shelf_ids(manga_id, _manga_list),
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
+
+
+@app.post("/api/shelves/{shelf_id}/manga/{manga_id}")
+async def add_manga_to_shelf(shelf_id: str, manga_id: str):
+    """將指定漫畫加入單一書架。"""
+    _get_manga_or_404(manga_id)
+    try:
+        ok = shelf_mgr.add_manga_to_shelf(shelf_id, manga_id, _manga_list)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if not ok:
+        raise HTTPException(
+            status_code=500,
+            detail="加入書架失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "success": True,
+        "shelf_id": shelf_id,
+        "manga_id": manga_id,
+        "shelf_ids": shelf_mgr.get_manga_shelf_ids(manga_id, _manga_list),
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
+
+
+@app.delete("/api/shelves/{shelf_id}/manga/{manga_id}")
+async def remove_manga_from_shelf(shelf_id: str, manga_id: str):
+    """將指定漫畫從單一書架移出。"""
+    _get_manga_or_404(manga_id)
+    try:
+        ok = shelf_mgr.remove_manga_from_shelf(shelf_id, manga_id, _manga_list)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if not ok:
+        raise HTTPException(
+            status_code=500,
+            detail="移出書架失敗，請確認 user_config/ 的寫入權限與磁碟空間",
+        )
+    return {
+        "success": True,
+        "shelf_id": shelf_id,
+        "manga_id": manga_id,
+        "shelf_ids": shelf_mgr.get_manga_shelf_ids(manga_id, _manga_list),
+        "shelves": shelf_mgr.list_shelves(_manga_list),
+    }
 
 
 # ==================================================================

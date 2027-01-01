@@ -22,3 +22,6 @@ natsort>=8.4.0
 
 # PDF 漫畫支援（頁面渲染為圖片，Apache-2.0 / BSD-3-Clause 授權）
 pypdfium2>=4.30
+
+# 簡繁中文轉換（純 Python，Apache-2.0 授權；可選依賴，用於刮削結果與標籤語系正規化）
+opencc-python-reimplemented>=0.1.7

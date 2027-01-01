@@ -78,6 +78,11 @@ python run.py
 - **精准缩放控制**：支持 30%～500% 自由缩放，提供顶部工具栏 `[ − ] [ 100% ] [ + ]` 控制组、`Ctrl` / `Alt` + 滚轮与笔记本触控板双指捏合缩放
 - **下一话自动推荐**：依据文件名自动解析系列与话数，在详情页及读完最后一页时提供下一话快速跳转
 
+### 🏷 作品简介与元数据刮削
+- **多来源元数据刮削**：支持 **本地随附文件**（`ComicInfo.xml` / `info.json` / `galleryinfo.txt`，内存直读不解压）、**DLsite**（`RJ`/`BJ`/`VJ` 编号与关键词，自动跟随界面语言调整语系）、**Bangumi**（官方公开 REST API v0，适用单行本与一般漫画）以及 **E-Hentai**（标题搜索、封面 SHA-1 以图搜图，搭配可选在线更新的 **EhTagTranslation** 中文标签词典）
+- **单本预览应用与整库批量自动刮削**：详情页内置交互搜索、候选预览与标签追加 / 覆盖应用；设置页提供高置信度保守批量自动刮削、请求间隔与可选 HTTP 代理服务器
+- **作品简介管理与检索**：详情页支持长文折叠 / 展开与内联手动编辑（`Ctrl+Enter` 快速保存），主搜索框同步检索标题与作品简介
+
 ### 🎨 主题外观与系统整合
 - **六种主题与三语界面**：深色（默认）、浅色、复古、午夜蓝、黑曜石、棱镜；内置简体中文、繁体中文、英文界面切换
 - **Windows 11 原生窗口体验**：无边框自绘融合顶栏并保留原生窗口样式，支持 Win11 顶端贴靠布局（Snap Layouts）、Aero Snap、四边缩放与专属任务栏图标
@@ -137,7 +142,7 @@ python run.py
 | `last_page` | `1` | 上次浏览页码 |
 | `lang` | 跟随系统语言 | 界面语言：`zh-CN` / `zh-TW` / `en` |
 
-- **其他运行期文件**：`user_config/` 内还包含 `bookmarks.json`（书签）、`custom_covers.json`（自定义封面）、`tag_definitions.json`（标签定义）、`manga_tags.json`（标签映射）、`scan_cache.json`（扫描缓存）与 `logs/app.log`（日志）；缩略图缓存存放于 `.thumb_cache/`。
+- **其他运行期文件**：`user_config/` 内还包含 `bookmarks.json`（书签）、`custom_covers.json`（自定义封面）、`tag_definitions.json`（标签定义）、`manga_tags.json`（标签映射）、`metadata.json`（作品简介与刮削记录）、`ehtag_dict.json`（EhTag 翻译词典缓存）、`scan_cache.json`（扫描缓存）与 `logs/app.log`（日志）；缩略图缓存存放于 `.thumb_cache/`。
 
 ---
 
@@ -250,6 +255,13 @@ mangabu/
 | PUT | `/api/manga/{manga_id}/rename` | 重命名漫画并迁移关联数据 |
 
 </details>
+
+---
+
+## 免责声明
+
+> [!IMPORTANT]
+> 本项目内置的“元数据刮削”功能仅供个人整理本地漫画库使用，仅获取公开的作品简介与标签信息，**不会下载任何漫画图片、压缩包或受版权保护的正文内容**。用户应自行遵守所在地法律法规及各元数据来源网站（DLsite、Bangumi、E-Hentai 等）的服务条款与访问频率规范，相关使用责任由用户自行承担。
 
 ---
 

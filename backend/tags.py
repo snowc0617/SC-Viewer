@@ -15,7 +15,7 @@ import json
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .paths import CONFIG_DIR
 from .utils import atomic_write_json, safe_print as _safe_print
@@ -104,11 +104,16 @@ class TagManager:
         tag = self.add_definition(name, is_auto=True)
         return tag["id"] if tag else None
 
-    def batch_ensure_auto_definition(self, name: str, color: str = "#6366f1") -> Optional[str]:
+    def batch_ensure_definition(
+        self,
+        name: str,
+        color: str = "#6366f1",
+        is_auto: bool = False,
+    ) -> Optional[str]:
         """
-        確保自動標籤定義存在（僅更新記憶體，不立即寫盤）。
-        供掃描器累積全部新標籤後由 save_definitions() 一次寫入 tag_definitions.json，
-        避免百部漫畫冷掃描時重複覆寫上百次 JSON。
+        確保標籤定義存在（僅更新記憶體，不立即寫盤）。
+        供掃描器或批次刮削累積全部新標籤後由 save_definitions() 一次寫入 tag_definitions.json，
+        避免大量建立標籤時重複覆寫 JSON。
         :return: tag_id
         """
         cleaned = name.strip()
@@ -124,11 +129,19 @@ class TagManager:
                 "id": uuid.uuid4().hex[:8],
                 "name": cleaned,
                 "color": color,
-                "is_auto": True,
+                "is_auto": is_auto,
             }
             self._definitions.append(tag)
             self._unsaved_auto_def_ids.append(tag["id"])
             return tag["id"]
+
+    def batch_ensure_auto_definition(self, name: str, color: str = "#6366f1") -> Optional[str]:
+        """
+        確保自動標籤定義存在（僅更新記憶體，不立即寫盤）。
+        委派給 batch_ensure_definition(..., is_auto=True)。
+        :return: tag_id
+        """
+        return self.batch_ensure_definition(name, color=color, is_auto=True)
 
     def save_definitions(self) -> bool:
         """
@@ -228,6 +241,90 @@ class TagManager:
                 return False
 
             return True
+
+    def localize_user_tags(self, translator: Callable[[str], str]) -> Optional[dict[str, int]]:
+        """
+        批次將所有使用者自訂標籤（is_auto=False）依 translator 轉換為目標語系名稱：
+        - 轉換後為空或名稱未變動 → 計入 unchanged
+        - 轉換後與其他存活標籤名稱衝突（不分大小寫）→ 安全合併所有漫畫標記對應
+          （保留原順序並去重），移除重複定義並計入 merged
+        - 否則就地更名並計入 renamed
+        - 嚴守 P3：任一寫盤失敗時完整回滾記憶體與定義檔並回傳 None
+        :param translator: 接收原始標籤名稱並回傳轉換後名稱的函式
+        :return: {"scanned", "renamed", "merged", "unchanged"}，寫盤失敗回傳 None
+        """
+        with self._lock:
+            prev_definitions = [dict(t) for t in self._definitions]
+            prev_mappings = {k: list(v) for k, v in self._mappings.items()}
+
+            scanned = 0
+            renamed = 0
+            merged = 0
+            unchanged = 0
+            removed_ids: set[str] = set()
+
+            for tag in self._definitions:
+                if tag.get("is_auto"):
+                    continue
+                scanned += 1
+                old_name = tag.get("name", "")
+                new_name = (translator(old_name) or "").strip()
+                if not new_name or new_name == old_name:
+                    unchanged += 1
+                    continue
+
+                new_lower = new_name.lower()
+                tag_id = tag["id"]
+                target = next(
+                    (
+                        other
+                        for other in self._definitions
+                        if other["id"] != tag_id
+                        and other["id"] not in removed_ids
+                        and other.get("name", "").lower() == new_lower
+                    ),
+                    None,
+                )
+
+                if target is not None:
+                    target_id = target["id"]
+                    for manga_id, tids in list(self._mappings.items()):
+                        if tag_id not in tids:
+                            continue
+                        rebuilt: list[str] = []
+                        seen_ids: set[str] = set()
+                        for tid in tids:
+                            mapped = target_id if tid == tag_id else tid
+                            if mapped not in seen_ids:
+                                seen_ids.add(mapped)
+                                rebuilt.append(mapped)
+                        self._mappings[manga_id] = rebuilt
+                    removed_ids.add(tag_id)
+                    merged += 1
+                else:
+                    tag["name"] = new_name
+                    renamed += 1
+
+            if removed_ids:
+                self._definitions = [t for t in self._definitions if t["id"] not in removed_ids]
+
+            if renamed > 0 or merged > 0:
+                if not self._save_definitions():
+                    self._definitions = prev_definitions
+                    self._mappings = prev_mappings
+                    return None
+                if not self._save_mappings():
+                    self._definitions = prev_definitions
+                    self._mappings = prev_mappings
+                    self._save_definitions()
+                    return None
+
+            return {
+                "scanned": scanned,
+                "renamed": renamed,
+                "merged": merged,
+                "unchanged": unchanged,
+            }
 
     # ------------------------------------------------------------------
     # 匯出 / 匯入標籤定義

@@ -36,6 +36,7 @@
     let _tagMode = "or";       // "or" | "and"
     let _fileType = "";        // "" | "folder" | "archive" | "pdf"
     let _noCoverOnly = false;
+    let _duplicatesOnly = false;
     let _activeTab = "all";    // "all" | "user" | "auto"
     let _tagSearch = "";
 
@@ -53,6 +54,7 @@
             panel: document.getElementById("filter-panel"),
             btnBookmark: document.getElementById("fp-bookmark-btn"),
             btnNoCover: document.getElementById("fp-no-cover-btn"),
+            btnDuplicates: document.getElementById("fp-duplicates-btn"),
             fileTypeGroup: document.getElementById("fp-file-type-group"),
             btnClearAll: document.getElementById("fp-clear-all"),
             btnClose: document.getElementById("fp-close-btn"),
@@ -87,6 +89,7 @@
         let count = _selectedTagIds.length;
         if (_fileType) count += 1;
         if (_noCoverOnly) count += 1;
+        if (_duplicatesOnly) count += 1;
         if (_deps.getBookmarkFilter()) count += 1;
         return count;
     }
@@ -169,6 +172,10 @@
         }
         if (_dom.btnNoCover) {
             _dom.btnNoCover.classList.toggle("active", _noCoverOnly);
+        }
+        if (_dom.btnDuplicates) {
+            _dom.btnDuplicates.classList.toggle("active", _duplicatesOnly);
+            _dom.btnDuplicates.setAttribute("aria-pressed", _duplicatesOnly ? "true" : "false");
         }
         if (_dom.fileTypeGroup) {
             const btns = _dom.fileTypeGroup.querySelectorAll(".filter-seg-btn");
@@ -340,6 +347,15 @@
             }));
         }
 
+        // 4.5 重複漫畫 Chip
+        if (_duplicatesOnly) {
+            frag.appendChild(_createActiveChip(_t("filter.duplicates_only", null, "重複漫畫"), function () {
+                _duplicatesOnly = false;
+                _renderAll();
+                _emitChange();
+            }));
+        }
+
         // 5. 多標籤時顯示可快速切換的 OR / AND 徽章
         if (_selectedTagIds.length > 1) {
             const modeChip = document.createElement("button");
@@ -422,6 +438,7 @@
         _selectedTagIds = [];
         _fileType = "";
         _noCoverOnly = false;
+        _duplicatesOnly = false;
         _tagSearch = "";
         if (_dom.tagSearch) _dom.tagSearch.value = "";
         if (_dom.tagSearchClear) _dom.tagSearchClear.hidden = true;
@@ -463,7 +480,22 @@
             tagMode: _tagMode,
             fileType: _fileType,
             noCoverOnly: _noCoverOnly,
+            duplicatesOnly: _duplicatesOnly,
         };
+    }
+
+    function resetLocalFilters() {
+        _selectedTagIds = [];
+        _tagMode = "or";
+        _fileType = "";
+        _noCoverOnly = false;
+        _duplicatesOnly = false;
+        _tagSearch = "";
+        if (_dom.tagSearch) _dom.tagSearch.value = "";
+        if (_dom.tagSearchClear) _dom.tagSearchClear.hidden = true;
+        if (_initialized) {
+            _renderAll();
+        }
     }
 
     // ==================================================================
@@ -498,6 +530,13 @@
         if (_dom.btnNoCover) {
             _dom.btnNoCover.addEventListener("click", function () {
                 _noCoverOnly = !_noCoverOnly;
+                _renderAll();
+                _emitChange();
+            });
+        }
+        if (_dom.btnDuplicates) {
+            _dom.btnDuplicates.addEventListener("click", function () {
+                _duplicatesOnly = !_duplicatesOnly;
                 _renderAll();
                 _emitChange();
             });
@@ -579,6 +618,7 @@
         selectSingleTag: selectSingleTag,
         syncExternalState: syncExternalState,
         clearAll: clearAll,
+        resetLocalFilters: resetLocalFilters,
         getState: getState,
     };
 })();

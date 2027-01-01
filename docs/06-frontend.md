@@ -7,7 +7,7 @@
 ```
 <body>
   ├── <header> #app-header（v0.7.19 單層融合式頂欄，54px；v0.7.30 改為滿版全寬，桌面模式左右緊貼視窗邊緣）
-  │   ├── .header-left（品牌與桌面拖曳區 .titlebar-drag、整合目錄切換與計數 #btn-change-folder）
+  │   ├── .header-left（品牌與桌面拖曳區 .titlebar-drag、整合目錄切換與計數 #btn-change-folder、書架切換鈕 #btn-bookshelf）
   │   ├── .header-center（整合式搜尋膠囊：搜尋框、清除鈕、Ctrl F 提示、篩選開關 #btn-tag-filter）
   │   └── .header-right（彈性拖曳區、Ghost Icon：書籤／隨機／更多選單⋯（重掃・日誌）／設定、桌面視窗三鍵 #custom-titlebar）
   ├── <section> #filter-panel（頂部全寬可折疊篩選面板，對齊 --container-max）
@@ -24,7 +24,7 @@
   │   └── #preview-pages-loading
   ├── #lightbox（純封面大圖賞析燈箱，z-index: 1650，由詳情頁點封面開啟）
   │   └── #lightbox-loading-overlay
-  ├── #cover-upload-modal / #settings-modal / #logs-modal / #rename-modal / #delete-modal / #cache-clear-modal / #app-reset-modal（緊湊桌面對話框，z-index: 1700）
+  ├── #cover-upload-modal / #settings-modal / #logs-modal / #rename-modal / #delete-modal / #cache-clear-modal / #app-reset-modal / #bookshelf-modal / #bookshelf-delete-modal / #shelf-assign-modal（緊湊桌面對話框，z-index: 1700）
   ├── #reader（漫畫閱讀器，z-index: 2000）
   │   └── #reader-loading-overlay
   ├── #toast-container（通知提示，z-index: 2400）
@@ -207,10 +207,15 @@ const state = {
 
     // 閱讀器狀態
     readerManga: null,
-    readerSourceManga: null,  // 記錄閱讀器來源（返回預覽頁用，v1.4.1）
+    readerSourceManga: null,        // 記錄閱讀器來源（返回預覽頁用，v1.4.1）
     readerPages: [],
     readerPageIndex: 0,
-    readerMode: "page",   // "page" | "scroll"
+    readerSpreadIndex: 0,           // 雙頁模式當前跨頁索引（0-based）
+    readerMode: "page",             // "page" | "double" | "scroll"
+    readerDoubleFirstSingle: true,  // 雙頁模式第一頁半邊（單頁起手）或雙邊
+    readerDoubleDirection: "rtl",   // 雙頁模式閱讀方向："rtl" | "ltr"
+    readerPageTurnAnim: true,       // 雙頁模式 3D 翻頁動畫開關
+    readerSpineShadow: true,        // 雙頁模式中央書脊黑線陰影開關
     readerZoom: 1.0,
     readerPanX: 0,
     readerPanY: 0,
@@ -230,7 +235,8 @@ async function apiCall(endpoint, options = {})
 - 自動前綴 `/api`
 - 僅在攜帶 body 時設定 `Content-Type: application/json`
 - 避免無 body 的 POST/PUT 觸發 CORS preflight
-- 統一的錯誤處理與 Toast 通知
+- 內建 `AbortController` 逾時保護（預設 `DEFAULT_API_TIMEOUT_MS = 20000`、長任務可覆寫 `options.timeoutMs`，`<= 0` 停用逾時），並支援外部 `options.signal` 轉發；逾時計時器與監聽器一律於 `finally` 釋放（遵守 J3）
+- 統一的錯誤處理與 Toast 通知（區分逾時與主動取消）
 - 204/無 JSON 回應時回傳 null
 
 ---
@@ -283,14 +289,15 @@ async function apiCall(endpoint, options = {})
 - `loadSettings()` — 從後端載入主題/排序/per_page/頁碼
 - `checkExistingScan()` — 應用重啟時檢查後端是否已有掃描結果（含重試機制，最多 5 次）
 
-### 統一漫畫詳情頁與純大圖燈箱（v0.7.19）
-- `openMangaPreview(manga)` / `closeMangaPreview()` — 點擊封面卡片或隨機鈕直接開啟雙欄詳情頁，整合閱讀模式（翻頁／長條）、書籤、開啟資料夾／壓縮檔／PDF、`⋯` 更多管理選單（更換封面／修改標題／刪除）、正式化標籤區、下一話推薦卡片（`#preview-next-episode`）與頁面縮圖總覽
-- `openLightbox(manga)` / `closeLightbox()` — 精簡為純封面大圖賞析，僅在詳情頁點擊左側封面時開啟（`z-index: 1650` 浮於詳情頁之上，點擊任意處／ESC／右鍵關閉即回到詳情頁）
+### 統一漫畫詳情頁與純大圖燈箱（v0.7.19；v0.9.1-alpha 競態加固）
+- `openMangaPreview(manga)` / `closeMangaPreview()` — 點擊封面卡片或隨機鈕直接開啟雙欄詳情頁，整合閱讀模式（翻頁／長條）、書籤、開啟資料夾／壓縮檔／PDF、`⋯` 更多管理選單（更換封面／修改標題／刪除）、正式化標籤區、下一話推薦卡片（`#preview-next-episode`）與頁面縮圖總覽；開啟時先呼叫 `Motion.abort()`、中止前一個 `/pages` 請求、推進單調序號 `previewLoadSeq` 並立即清空舊頁面與標籤容器，回應回來前再次核對序號與漫畫 ID，避免慢速回應或延遲退場回呼錯亂狀態
+- `openLightbox(manga)` / `closeLightbox()` — 精簡為純封面大圖賞析，僅在詳情頁點擊左側封面時開啟（`z-index: 1650` 浮於詳情頁之上，點擊任意處／ESC／右鍵關閉即回到詳情頁），同樣具備 `Motion.abort()` 與 `lightboxLoadSeq` 競態防護
 
 ### 介面外殼互動模組 — ui-shell.js（v0.7.19）
 - 獨立 IIFE 模組（`window.UiShell`），透過 `UiShell.init({ onSortChange, onThemeChange })` 注入依賴
 - 負責頂欄更多選單（`#more-menu`）、視圖微條自訂排序選單（`#sort-menu`）、詳情頁更多管理選單（`#preview-more-menu`）的開關與外部點擊／捲動／ESC 收合
 - 負責三檔封面密度切換（`compact: 148px` / `normal: 186px` / `large: 238px`，更新 `--card-min-w`）與設定頁主題色塊選擇器同步
+- 負責設定對話框可折疊分類（6 個頂層 `<details class="settings-group">`，預設收合、非互斥可多開，搭配 CSS `::details-content` ＋ `interpolate-size` 平滑展開動畫）的頂部「全部展開／全部收合」按鈕（`#settings-toggle-all`，優先採原生 Invoker Commands `command="--toggle-all"` 並提供 `click` 降級，監聽頂層 `toggle` 同步 `aria-expanded`）
 
 ### 封面新增／內頁挑選對話框 — cover-picker.js（v0.7.20）
 - `openCoverUploadModal(manga)` — 同時處理「新增封面」與「更換封面」，開啟後由獨立模組 `frontend/js/cover-picker.js`（`window.CoverPicker`）載入該漫畫內頁縮圖（5×3 分頁，每頁 15 張）
@@ -412,10 +419,11 @@ window.addEventListener("beforeunload", () => {
 為兼顧直立與橫向螢幕，原本狹窄的 `.tag-filter-popup` 已重構為獨立模組 `frontend/js/filter-panel.js`（IIFE 封裝，暴露 `window.FilterPanel`），由兩部分組成：
 
 1. **頂部可折疊全寬篩選面板（`#filter-panel`）**：位於 `#app-header` 正下方，透過 CSS Grid `grid-template-rows: 0fr → 1fr` 平滑展開，不壓縮封面牆寬度，且展開時下方封面牆仍可即時預覽篩選結果：
-   - **第一列（快速篩選）**：書籤切換（與 Header 星星雙向同步）、無封面切換、檔案格式分段按鈕（全部／資料夾／壓縮檔／PDF）、清除全部與收合鈕
+   - **第一列（快速篩選）**：書籤切換（與 Header 星星雙向同步）、無封面切換、重複漫畫切換（`#fp-duplicates-btn`）、檔案格式分段按鈕（全部／資料夾／壓縮檔／PDF）、清除全部與收合鈕
    - **第二列（標籤工具列）**：標籤分類頁籤（全部／自訂／自動，含數量）、標籤搜尋框（展開自動聚焦、附清除鈕與 `ESC` 清除）、多標籤比對切換（`任一 (OR)`／`全部 (AND)`）
    - **第三列（標籤流式 Chip 雲）**：獨立捲動區（`max-height: min(32vh, 240px)`，窄視窗 `min(38vh, 300px)`），顯示各標籤漫畫數，實線區分自訂標籤、虛線區分自動標籤，已選與數量高者優先排序
-2. **已啟用篩選條件列（`#active-filter-bar`）**：有任意條件生效（搜尋關鍵字／書籤／格式／無封面／標籤）時顯示，面板收合後仍可一眼看到目前條件並逐一點擊 `×` 移除，多標籤時亦可直接點擊切換 OR / AND。
+2. **已啟用篩選條件列（`#active-filter-bar`）**：有任意條件生效（搜尋關鍵字／書籤／格式／無封面／重複漫畫／標籤）時顯示，面板收合後仍可一眼看到目前條件並逐一點擊 `×` 移除，多標籤時亦可直接點擊切換 OR / AND。
+   - **重複漫畫視覺辨識**：啟用「重複漫畫」時，相同群組的漫畫於封面牆相鄰排列，每張卡片顯示分組角標（`.card-dup-badge`，如 `#1 · 2`）與 6 色循環群組框線提示，hover 可檢視命中原因（相同作品編號／標題相同／標題高度相似）與子目錄相對路徑；視圖摘要顯示重複群組總數，無重複時呈現專屬正向空狀態提示。
 
 - **快捷鍵**：無其他模態框開啟時按 `ESC` 可收合 `#filter-panel`
 - **六主題相容**：全走 CSS 變數，並支援 `theme-obsidian` 與 `theme-prism` 毛玻璃浮層適配
@@ -471,10 +479,24 @@ window.Loading = {
 
 ## 閱讀器預載模組 — reader-preloader.js（v0.7.25）
 
-`frontend/js/reader-preloader.js`（IIFE，暴露 `window.ReaderPreloader`）集中管理閱讀器雙模式的預載與防閃爍邏輯：
+`frontend/js/reader-preloader.js`（IIFE，暴露 `window.ReaderPreloader`）集中管理閱讀器各模式的預載與防閃爍邏輯：
 
-- **翻頁模式**：`loadPage()` 以離屏 `Image` + `decode()` 與請求序號（`pageLoadSeq`）隔離快速連翻，就緒後才原子替換 `#reader-image`；`preloadAround()` 於當前頁完成後自動預載 `+1 / +2 / -1 / +3` 頁並維護 12 筆 LRU 參考快取。
+- **單頁／雙頁模式**：`loadPage()` 與 `loadPages()`（並行載入雙頁）以離屏 `Image` + `decode()` 與共用請求序號（`pageLoadSeq`）隔離快速連翻，就緒後才原子替換畫面；`preloadAround()`／`preloadUrls()` 於當前頁完成後自動預載相鄰頁並維護 16 筆 LRU 參考快取。
 - **長條模式**：`computeStripRootMargin()` 動態提供 ≥ 2800px（或 3× 視窗高度）的預載邊界，`preloadStripAround()` 隨捲動頁碼主動預讀前 6 頁／後 1 頁；`triggerStripWrapper()` / `finishStripWrapper()` 管理單頁 220ms 延遲佔位計時器，並於 `clearStripTimers()` / `clearAll()` 統一釋放（遵循 J3）。
+
+## 閱讀器雙頁顯示模組 — reader-double.js
+
+`frontend/js/reader-double.js`（IIFE，暴露 `window.ReaderDouble`）專責管理雙頁模式跨頁配對、槽位對齊與 3D 翻頁動畫：
+
+- **跨頁計算純函式**：`buildSpreads()`、`findSpreadIndexForPage()`、`getSpreadSlots()`、`getDirectionalStep()`、`computeFlipPlan()`、`computeContainedSize()` 與 `getSpreadPreloadIndices()` 封裝首頁半邊／雙邊與 RTL／LTR 邏輯並支援 Node.js 單元測試。
+- **書脊零間隙與 3D 翻頁動畫**：靜態雙頁透過 CSS `container-type: size` 與 `--page-ar` 使左右頁自動等高緊貼中央書脊（中央書脊黑線陰影可透過 `reader_spine_shadow` 關閉）；翻頁時於 `#reader-flip-layer` 疊加 420ms 3D 翻書動畫（僅動畫化 `transform` 與 `opacity` 走合成器），支援快速連翻即時 `cancelFlip()` 收尾、於設定頁關閉（`reader_page_turn_anim`）及尊重系統 `prefers-reduced-motion`。
+
+## 閱讀器摺疊工具面板模組 — reader-toolbar.js
+
+`frontend/js/reader-toolbar.js`（IIFE，暴露 `window.ReaderToolbar`）管理閱讀器頂欄的可摺疊浮動工具面板（`#reader-tools-toggle`／`#reader-tools-panel`）：
+
+- 預設收合，頂欄僅保留關閉鈕、漫畫標題與精簡狀態按鈕（如 `雙頁 · 100% | 工具 ▾`），避免功能按鈕擁擠。
+- 展開時以 CSS Grid `0fr → 1fr` 浮動顯示於頂欄右下（不擠壓漫畫畫面），統一收納閱讀模式、縮放、雙頁首頁半邊／雙邊、閱讀方向、3D 翻頁動畫、中央書脊黑線開關與目前頁檔名；支援點擊外部／按 `ESC` 優先收合，並以 `inert` 避免鍵盤聚焦收合中元件。
 
 ## 閱讀器縮放模組 — reader-zoom.js（v0.7.26）
 
@@ -600,7 +622,7 @@ window.Motion = {
 
 | 方法 | 說明 |
 |------|------|
-| `init(callbacks)` | 初始化選單事件，傳入 `{ onRename, onCoverChange, onDelete }` 回調 |
+| `init(callbacks)` | 初始化選單事件，傳入 `{ onAddToShelf, onRename, onCoverChange, onDelete }` 回調（`#ctx-add-to-shelf` 僅在存在書架時顯示） |
 | `show(mangaId, x, y)` | 在指定座標顯示選單，自動貼齊視窗邊界（進場 `popIn` 100ms） |
 | `hide(instant)` | 隱藏選單，清除當前漫畫 ID；退場 `popOut` 100ms，`instant: true` 時略過動效 |
 
@@ -627,6 +649,16 @@ card.addEventListener("contextmenu", (e) => {
     ContextMenu.show(manga.id, e.clientX, e.clientY);
 });
 ```
+
+---
+
+## 書架管理前端 — bookshelf.js & bookshelf-assign.js
+
+遵循 J1（雙檔各自 ≤ 500 行）與 J6 動效契約，提供漫畫書架切換、無書架引導建立與右鍵收錄功能：
+
+- **頂欄左上角入口（`#btn-bookshelf`）**：位於「共 X 部漫畫」（`#btn-change-folder`）右側；選中書架時按鈕高亮顯示當前書架名稱並於 `#view-summary` 標示所屬書架，切換至空書架時提供「返回全部漫畫」一鍵返回鈕。
+- **自動預設書架與無書架建立引導**：掃描結果若含子資料夾結構（如 `資料庫/ABC/漫畫1`、`資料庫/DEF/漫畫1`），點擊「書架」開啟下拉選單 `#bookshelf-menu` 列出「全部漫畫」、帶「資料夾」標示之預設書架、自訂書架（支援重命名／刪除）與「建立新書架」；若目前無任何書架，點擊即開啟 `#bookshelf-modal` 顯示「目前尚無書架」引導提示並讓使用者直接輸入名稱建立。
+- **右鍵加入書架（`bookshelf-assign.js`）**：僅在存在至少一個書架時顯示卡片右鍵選單 `#ctx-add-to-shelf` 與詳情頁「⋯」選單 `#preview-add-to-shelf`；點擊開啟 `#shelf-assign-modal` 核取清單，勾選或取消即時呼叫 `POST/DELETE /api/shelves/{sid}/manga/{mid}` 並同步刷新書架計數與目前封面牆。
 
 ---
 
@@ -812,6 +844,19 @@ SVG 動畫由 `index.html` 的單一 `<template id="book-loader-template">` 定�
 
 ---
 
+## 作品簡介與中繼資料刮削 — metadata.js / scraper.js / scraper-settings.js
+
+遵循 J1 慣例拆分為三個獨立 IIFE 模組（各檔皆嚴格 ≤ 500 行）：
+
+- **`frontend/js/metadata.js`（`window.Metadata`）**：負責詳情頁 `#preview-summary-section` 簡介區塊的載入（請求序號＋`AbortController` 防競態、`15000ms` 逾時）、長文 4 行折疊／展開切換、來源徽章顯示（本地檔／DLsite／Bangumi／E-Hentai）與內聯手動編輯（支援 `Ctrl+Enter` 儲存、`ESC` 退出編輯不誤關詳情頁，儲存中切換漫畫不污染新頁）。
+- **`frontend/js/scraper.js`（`window.Scraper`）**：專責詳情頁單本刮削對話框（`#scrape-modal`），由動作列「刮削」鈕開啟（含 `Motion.abort()` 與 `45000ms` 搜尋／套用逾時、`AbortController` 取消舊搜尋與 `finally` 狀態重置），自動帶入清洗後標題或 `RJ`/`BJ`/`VJ` 編號搜尋，支援本地檔／DLsite／Bangumi／E-Hentai 勾選切換、「以圖搜圖」（E-Hentai 封面 SHA-1）、候選卡片縮圖（含 Bangumi 玫瑰粉來源徽章 `.scrape-badge-bangumi`，六主題對比適配）與完整簡介／標籤預覽、勾選套用簡介與標籤（`追加合併`／`覆蓋既有`），套用後即時同步更新詳情頁簡介、標籤與篩選面板。
+- **`frontend/js/scraper-settings.js`（`window.ScraperSettings`）**：專責設定頁「中繼資料刮削」三層精簡卡片（全六主題適配）：
+  1. **頂部批次刮削主行動列（`.scraper-hero-row`）**：左側標題與簡要說明、右側「開始批次刮削／中止」主鈕（中止點擊立即停用、出錯自動恢復防卡死）、下方緊湊「強制重新刮削」勾選與僅於執行中／完成時展開之串列 `setTimeout` 輪詢進度條（關閉設定、登出或 `beforeunload` 時釋放計時器）。
+  2. **資料來源與標籤工具列**：四欄對齊來源晶片（本地檔／DLsite／Bangumi／E-Hentai）勾選即時自動儲存（禁止全取消並於儲存失敗時回滾）；下方兩列對齊呈現「E-Hentai 標籤字典」（線上＋內建離線備援狀態與「更新字典」鈕，逾時 `45000ms`）與「中文化既有標籤」（「立即轉換」鈕，呼叫 `POST /api/scraper/localize-tags`，逾時 `45000ms`，重複標籤自動合併並刷新標籤管理與篩選面板）。
+  3. **進階連線設定（`<details class="scraper-advanced">` 預設收合）與頁尾免責附註**：展開後以雙欄網格調整批次請求間隔（秒）與選填 HTTP 代理伺服器並右對齊儲存（狀態／設定／中止等快速請求採 `10000ms` 逾時）；卡片底部以低調精簡附註（`.scraper-disclaimer`，`scraper.disclaimer`）標示免責聲明。
+
+---
+
 ## 國際化模組 — i18n.js（v0.5.4-alpha；v0.7.27 新增陣列隨機多句支援）
 
 `frontend/js/i18n.js` 是遵循 J1 慣例的獨立 IIFE 模組，提供多語言支援。
@@ -857,12 +902,12 @@ function _tt(key, params, fallback) {
 
 - `t()` 找不到 key 時回傳 `null`，`_tt()` 退回使用 fallback（原始中文）
 - 確保語言檔載入失敗時 UI 不會顯示 raw key
-- **288 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags、filter、cover_picker、badges、folder_browser、auth 等）
+- **356 個 key** 覆蓋所有 user-visible 文字（settings、header、grid、lightbox、reader、modals、toast、tags、filter、cover_picker、badges、folder_browser、auth、metadata、scraper 等）
 
 ### 語言偵測流程
 
-後端啟動時依序由 `LC_ALL` / `LC_MESSAGES` / `LANG` 環境變數與 `locale.getlocale()` 自動偵測語系，寫入 `user_config/settings.json`。
-前端載入設定後以 `I18n.load()` 載入對應語言包，用戶可在設定面板手動切換。
+後端啟動與執行 `POST /api/app/reset` 重置時，依序由 `LC_ALL` / `LC_MESSAGES` / `LANG` 環境變數 → Windows Win32 `GetUserDefaultUILanguage()`（辨識繁／簡中 LCID）→ `locale.getlocale()`（相容 `zh_*` 與 Windows 長語系名稱如 `Chinese (Traditional)_Taiwan`、`Chinese (Simplified)_China`）自動偵測語系，寫入 `user_config/settings.json`。
+前端載入設定與重置完成後皆透過 `I18n.load()` 載入對應語言包，用戶亦可在設定面板手動切換。
 
 ---
 

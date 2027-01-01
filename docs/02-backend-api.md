@@ -10,9 +10,13 @@ settings_mgr = SettingsManager()
 bookmark_mgr = BookmarkManager()
 cover_mgr = CoverManager()
 tag_mgr = TagManager()
+metadata_mgr = MetadataManager()  # 作品簡介與刮削中繼資料
+shelf_mgr = ShelfManager()        # 書架管理（資料夾預設 + 自訂書架）
 thumbnail_mgr = ThumbnailManager()
 scan_cache_mgr = ScanCacheManager()
 page_cache_mgr = PageListCache()  # 頁面清單 LRU 快取（v0.7.23）
+auth_mgr = AuthManager()
+scrape_mgr = ScrapeManager(...)   # 同人誌單本與整庫批次刮削總調度器
 
 _manga_list: list[dict] = []      # 當前掃描結果
 _current_root: Optional[str] = None  # 當前根目錄
@@ -60,10 +64,10 @@ async def lifespan(app: FastAPI):
 | POST | /api/select-folder-path | 以伺服器端路徑選取漫畫根目錄並掃描（無頭模式網頁版目錄選擇器；支援沙盒與鎖定 403） |
 | POST | /api/select-folder | 選取漫畫根目錄（原生 tkinter 對話框；無頭模式回 400、鎖定時回 403） |
 | POST | /api/rescan | 重新掃描漫畫目錄 |
-| GET | /api/manga | 取得漫畫清單（支援分頁、搜尋、排序、書籤／多標籤 `tag_ids` + `tag_mode`／檔案類型／無封面過濾） |
+| GET | /api/manga | 取得漫畫清單（支援分頁、書架 `shelf_id`、標題與簡介搜尋、排序、書籤／多標籤 `tag_ids` + `tag_mode`／檔案類型／無封面／重複漫畫 `duplicates_only` 過濾） |
 | GET | /api/thumbnail/{manga_id} | 取得漫畫封面縮圖 |
 | POST | /api/open/{manga_id} | 以系統程式開啟漫畫 |
-| GET | /api/random | 隨機選取一部漫畫 |
+| GET | /api/random | 隨機選取一部漫畫（可選 `shelf_id` 限制書架範圍） |
 | GET | /api/manga/{manga_id}/next-episode | 下一話推薦（依名稱解析系列/話數，找不到回傳 next: null） |
 | POST | /api/set-cover/{manga_id} | 上傳自訂封面 |
 | POST | /api/pick-cover/{manga_id} | 原生檔案對話框選封面（初始目錄為漫畫資料夾），選取後直接套用 |
@@ -91,6 +95,25 @@ async def lifespan(app: FastAPI):
 | GET | /api/tags/manga-ids | 取得有標記的漫畫 ID 集合 |
 | DELETE | /api/manga/{id} | 刪除漫畫（資料夾/壓縮檔）及所有關聯資料（唯讀模式回 403） |
 | PUT | /api/manga/{id}/rename | 重新命名漫畫，阻擋非法路徑字元與越界（唯讀模式回 403），附帶自動標籤重偵測與資料遷移 |
+| GET | /api/manga/{id}/metadata | 取得指定漫畫的簡介與刮削來源紀錄 |
+| PUT | /api/manga/{id}/metadata | 手動編輯或清空指定漫畫簡介（上限 10,000 字元） |
+| POST | /api/scraper/search | 單本中繼資料刮削搜尋（支援本地檔／DLsite／Bangumi／E-Hentai 與封面 SHA-1 以圖搜圖；中文語系自動補拉 EhTag 字典並依語系正規化簡介與標籤繁簡體） |
+| POST | /api/scraper/apply/{id} | 套用單本刮削候選的簡介與標籤（支援 `append` 追加合併／`replace` 覆蓋自訂標籤） |
+| POST | /api/scraper/batch/start | 啟動整庫批次自動刮削背景任務（保守高信心度匹配＋請求節流；與掃描互斥回 409） |
+| GET | /api/scraper/batch/status | 查詢整庫批次自動刮削即時進度、成功／略過／失敗計數與最近處理項目 |
+| POST | /api/scraper/batch/cancel | 中止進行中的批次刮削任務並保留已完成結果 |
+| GET | /api/scraper/ehtag-dict/status | 查詢本機 EhTagTranslation 線上字典、內建高頻離線備援詞條數（`builtin_count`）與 OpenCC 可用狀態（`opencc_available`） |
+| POST | /api/scraper/ehtag-dict/update | 線上更新 EhTagTranslation 字典並快取至 `user_config/ehtag_dict.json` |
+| POST | /api/scraper/localize-tags | 依目前介面語系批次中文化並正規化既有自訂標籤（自動合併撞名重複標籤並遷移漫畫對應表，保留 `is_auto: true` 自動標籤；同步回傳統計與 `dict_status`） |
+| GET | /api/scraper/image-proxy | 受白名單網域保護的候選封面縮圖代理（僅允 HTTPS 之 DLsite／Bangumi `lain.bgm.tv`／E-Hentai 圖片主機，防 SSRF） |
+| GET | /api/shelves | 取得所有書架清單（含頂層子資料夾自動推導之預設書架與自訂書架、各書架漫畫數與 `has_shelves`） |
+| POST | /api/shelves | 建立新的自訂書架（空名回 400、重複回 409、寫入失敗回 500） |
+| PUT | /api/shelves/{shelf_id} | 重新命名自訂書架（預設資料夾書架回 400、不存在回 404、撞名回 409） |
+| DELETE | /api/shelves/{shelf_id} | 刪除自訂書架（預設資料夾書架回 400、不存在回 404，不刪除漫畫檔案） |
+| GET | /api/manga/{manga_id}/shelves | 取得指定漫畫所屬的所有書架 ID 與完整書架清單 |
+| PUT | /api/manga/{manga_id}/shelves | 覆蓋設定指定漫畫所屬的書架清單 |
+| POST | /api/shelves/{shelf_id}/manga/{manga_id} | 將指定漫畫加入單一書架（支援自訂與預設資料夾書架） |
+| DELETE | /api/shelves/{shelf_id}/manga/{manga_id} | 將指定漫畫從單一書架移出（不移動或刪除實體檔案） |
 
 ### 狀態檢查
 
@@ -192,6 +215,8 @@ async def lifespan(app: FastAPI):
 | `tag_mode` | str | "or" | 多標籤比對模式：`or`（符合任一，預設）或 `and`（符合全部） |
 | `file_type` | str | "" | 檔案類型過濾：`folder`（資料夾）、`archive`（壓縮檔）、`pdf`（PDF）；空字串為全部 |
 | `no_cover_only` | bool | false | 僅顯示無封面漫畫 |
+| `duplicates_only` | bool | false | 僅顯示可能重複的漫畫（依重複群組相鄰排列，並於每筆項目附加 `duplicate_group`、`duplicate_group_size`、`duplicate_reason`，頂層附加 `duplicate_groups`） |
+| `shelf_id` | str | "" | 僅顯示指定書架內的漫畫（支援預設資料夾書架 `auto_*` 與自訂書架 `shelf_*` ID） |
 
 回傳：
 ```json
@@ -204,7 +229,7 @@ async def lifespan(app: FastAPI):
 }
 ```
 
-處理順序：搜尋過濾 → 書籤過濾 → 標籤過濾 → 檔案類型過濾 → 無封面過濾 → 排序 → 分頁 → 附加書籤狀態
+處理順序：搜尋過濾 → 書籤過濾 → 標籤過濾 → 檔案類型過濾 → 無封面過濾 → 重複漫畫分組（啟用時以同組相鄰排序）或一般排序 → 分頁 → 附加書籤狀態
 
 **v1.5.4**：當掃描狀態為 `restoring` 時回傳：
 ```json
@@ -320,7 +345,7 @@ v0.7.6 起：寫入 `user_config/bookmarks.json` 失敗時回 500（記憶體狀
 回傳完整設定字典。
 
 **`PUT /api/settings`**
- 部分更新設定。僅允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`, `lang`
+部分更新設定。允許的鍵：`theme`, `sort`, `order`, `per_page`, `last_page`, `lang`, `scraper_sources`（合法值 `local` / `dlsite` / `bangumi` / `ehentai`）, `scraper_delay_sec`, `scraper_proxy`, `scraper_ehtag_namespaces`, `reader_double_first_single`（bool，雙頁模式第一頁是否半邊起手）, `reader_double_direction`（`"rtl"` / `"ltr"`，雙頁閱讀方向）, `reader_page_turn_anim`（bool，雙頁模式 3D 翻頁動畫開關）, `reader_spine_shadow`（bool，雙頁模式中央書脊黑線陰影顯示開關）。非法型別或值域回傳 HTTP 400。
 
 v0.7.6 起：寫入失敗回 500，不再「回應 200 但設定沒存到」。
 

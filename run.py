@@ -77,11 +77,9 @@ def setup_static_files():
     mount_static_files(app)
 
 
-def start_server(host: str, port: int):
+def _create_server(host: str, port: int) -> uvicorn.Server:
     """
-    在背景執行緒中啟動 FastAPI 伺服器
-    :param host: 監聽主機位址
-    :param port: 監聽埠號
+    建立 FastAPI / Uvicorn 伺服器實例（供背景執行緒執行，並允許主執行緒於視窗關閉時優雅停止）
     """
     from backend.main import app
 
@@ -90,8 +88,7 @@ def start_server(host: str, port: int):
     # 無主控台時 sys.stdout/stderr 為 None，須避免 Uvicorn 預設 log_config 崩潰
     configure_uvicorn_logging(console=sys.stderr is not None)
 
-    _safe_print(f"[伺服器] 啟動於 http://{host}:{port}")
-    uvicorn.run(
+    config = uvicorn.Config(
         app,
         host=host,
         port=port,
@@ -99,6 +96,51 @@ def start_server(host: str, port: int):
         log_config=None,
         access_log=sys.stdout is not None,
     )
+    return uvicorn.Server(config)
+
+
+def start_server(
+    host: str,
+    port: int,
+    server: Optional[uvicorn.Server] = None,
+):
+    """
+    在背景執行緒中啟動 FastAPI 伺服器
+    :param host: 監聽主機位址
+    :param port: 監聽埠號
+    :param server: 可選的預建 uvicorn.Server 實例
+    """
+    srv = server if server is not None else _create_server(host, port)
+    _safe_print(f"[伺服器] 啟動於 http://{host}:{port}")
+    srv.run()
+
+
+def _shutdown_backend(
+    server: Optional[uvicorn.Server],
+    server_thread: Optional[threading.Thread],
+) -> None:
+    """
+    視窗關閉後優雅中止背景批次任務與 Uvicorn 伺服器，確保快速釋放監聽埠、不留孤兒行程。
+    """
+    try:
+        from backend.main import scrape_mgr
+
+        if scrape_mgr.is_batch_running():
+            _safe_print("[關閉] 正在中止進行中的批次刮削任務...")
+            scrape_mgr.cancel_batch()
+            scrape_mgr.wait_for_batch(timeout=2.0)
+    except Exception as e:
+        _safe_print(f"[關閉] 中止批次刮削時發生例外：{e}")
+
+    if server is not None:
+        server.should_exit = True
+
+    if server_thread is not None and server_thread.is_alive():
+        server_thread.join(timeout=3.0)
+        if server_thread.is_alive() and server is not None:
+            _safe_print("[關閉] 後端伺服器尚未結束，改採強制結束")
+            server.force_exit = True
+            server_thread.join(timeout=1.5)
 
 
 def wait_for_server(
@@ -363,9 +405,10 @@ def main():
     server_url = f"http://{args.host}:{args.port}"
 
     # --- 步驟 1：在背景執行緒啟動 FastAPI ---
+    server = _create_server(args.host, args.port)
     server_thread = threading.Thread(
         target=start_server,
-        args=(args.host, args.port),
+        args=(args.host, args.port, server),
         daemon=True,  # 設為守護執行緒，主程式結束時自動關閉
     )
     server_thread.start()
@@ -431,14 +474,15 @@ def main():
     _safe_print(f"[桌面] 開啟 SC-Viewer 視窗 → {server_url}")
 
     # 視窗標題欄與工作欄圖示：優先使用專案 logo（開發與編譯後皆由 logo/ 目錄提供）
-    webview.start(
-        debug=args.debug,
-        private_mode=True,
-        icon=str(icon_path) if icon_path.is_file() else None,
-    )
-
-    # 視窗關閉後，程式自然結束（daemon 執行緒會自動清理）
-    _safe_print("[桌面] SC-Viewer 已關閉")
+    try:
+        webview.start(
+            debug=args.debug,
+            private_mode=True,
+            icon=str(icon_path) if icon_path.is_file() else None,
+        )
+    finally:
+        _shutdown_backend(server, server_thread)
+        _safe_print("[桌面] SC-Viewer 已關閉")
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@
   #define MyAppName "SC-Viewer"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "0.8.0"
+  #define MyAppVersion "0.9.1"
 #endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "SC-Viewer"
