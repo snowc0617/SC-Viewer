@@ -1,0 +1,50 @@
+# SC-Viewer Docker Compose 設定（Linux NAS / 無頭 Web 伺服器）
+# ============================================================
+# 快速啟動（使用 GHCR 預建映像檔，目標主機不需原始碼）：
+#   1. 將下方 SCVIEWER_HOST_MANGA_DIR 改為你主機上的漫畫資料夾路徑
+#      （或於同目錄建立 .env 檔設定環境變數）
+#   2. 若要測試特定標籤（例如 test），可設 SCVIEWER_IMAGE=ghcr.io/snowc0617/sc-viewer:test
+#   3. 執行：docker compose pull && docker compose up -d
+#   4. 瀏覽器開啟：http://<主機IP>:8765
+#
+# 若要在目標主機從原始碼自行建置，請取消下方 build 區塊註解並執行：
+#   docker compose up -d --build
+
+services:
+  sc-viewer:
+    image: ${SCVIEWER_IMAGE:-ghcr.io/snowc0617/sc-viewer:latest}
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    container_name: sc-viewer
+    restart: unless-stopped
+    ports:
+      - "${SCVIEWER_PORT:-8765}:8765"
+    volumes:
+      # 漫畫根目錄（預設唯讀掛載 :ro 以保護原始檔案；
+      # 若需在網頁中改名或刪除漫畫，請移除 :ro 並將 SCVIEWER_READ_ONLY 改為 0）
+      - "${SCVIEWER_HOST_MANGA_DIR:-./manga}:/manga:ro"
+      # 持久化設定（設定、書籤、標籤、書架、作品簡介、自訂封面、日誌）
+      - "${SCVIEWER_HOST_CONFIG_DIR:-./docker_data/config}:/config"
+      # 縮圖快取（可安全清空重建）
+      - "${SCVIEWER_HOST_CACHE_DIR:-./docker_data/cache}:/cache"
+    environment:
+      TZ: "${TZ:-Asia/Taipei}"
+      SCVIEWER_HOST: "0.0.0.0"
+      SCVIEWER_PORT: "8765"
+      SCVIEWER_HEADLESS: "1"
+      SCVIEWER_MANGA_DIR: "/manga"
+      SCVIEWER_CONFIG_DIR: "/config"
+      SCVIEWER_CACHE_DIR: "/cache"
+      # 鎖定漫畫目錄，禁止前端切換至其他路徑
+      SCVIEWER_LOCK_MANGA_DIR: "${SCVIEWER_LOCK_MANGA_DIR:-1}"
+      # 唯讀模式（1 = 禁止改名／刪除漫畫檔案；0 = 允許）
+      SCVIEWER_READ_ONLY: "${SCVIEWER_READ_ONLY:-1}"
+      # 頁面縮圖快取上限（MB，預設 200）
+      SCVIEWER_PAGE_THUMB_MAX_MB: "${SCVIEWER_PAGE_THUMB_MAX_MB:-200}"
+      # ── 可選：登入認證（設定 SCVIEWER_AUTH_PASS 後自動啟用）──
+      SCVIEWER_AUTH_USER: "${SCVIEWER_AUTH_USER:-admin}"
+      SCVIEWER_AUTH_PASS: "${SCVIEWER_AUTH_PASS:-}"
+      # 若透過 HTTPS 反向代理對外提供服務，建議設為 1 並填入代理網段
+      SCVIEWER_COOKIE_SECURE: "${SCVIEWER_COOKIE_SECURE:-0}"
+      SCVIEWER_TRUSTED_PROXIES: "${SCVIEWER_TRUSTED_PROXIES:-}"

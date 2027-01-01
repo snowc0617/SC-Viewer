@@ -40,6 +40,7 @@ Desktop.ini
 # 其中含使用者本機漫畫庫的絕對路徑，故整目錄忽略，避免新增檔案時漏列。
 .thumb_cache/
 user_config/
+docker_data/
 
 # Logs
 *.log

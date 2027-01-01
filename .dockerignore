@@ -1,0 +1,55 @@
+# 版本控制與工具設定
+.git/
+.github/
+.gitignore
+.vscode/
+.idea/
+.claude/
+.agents/
+
+# Python 暫存與虛擬環境
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+venv/
+env/
+.venv/
+.env/
+
+# 本機執行期資料、快取與日誌（由容器 Volume 掛載）
+user_config/
+.thumb_cache/
+docker_data/
+*.log
+.env
+.env.*
+
+# Windows 桌面版與打包相關檔案
+dist/
+build/
+.nuitka/
+*.build/
+*.dist/
+*.onefile-build/
+installer/
+nuitka_plugins/
+build_nuitka.py
+build_installer.py
+nuitka-crash-report.xml
+run.py
+run.bat
+run.exe
+requirements.txt
+
+# 測試、文件與展示素材
+tests/
+docs/
+sc-viewer-promo/
+範本1/
+README*.md
+frontend/concept-*.html
+.DS_Store
+Thumbs.db
+Desktop.ini
