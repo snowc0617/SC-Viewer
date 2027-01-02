@@ -69,7 +69,14 @@ docker compose up -d
 
 Open `http://<host-ip>:8765` in your browser. By default, `/manga` is mounted read-only (`:ro` + `SCVIEWER_READ_ONLY=1`) with the root folder locked, and supports:
 
-- **Optional login authentication**: Set `SCVIEWER_AUTH_PASS` to enable HttpOnly Session Cookie protection (with trusted reverse proxy CIDRs `SCVIEWER_TRUSTED_PROXIES` and IP rate limiting)
+- **Optional login authentication**: Set `SCVIEWER_AUTH_PASS` to enable HttpOnly Session Cookie protection (default username is `admin`, customizable via `SCVIEWER_AUTH_USER`; changing either credential and restarting invalidates existing sessions). Add a `.env` file next to `docker-compose.yml` (or set the variables in your NAS container UI):
+  ```env
+  SCVIEWER_AUTH_USER=admin
+  SCVIEWER_AUTH_PASS=your-strong-password
+  # Recommended when serving behind an HTTPS reverse proxy:
+  SCVIEWER_COOKIE_SECURE=1
+  SCVIEWER_TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12
+  ```
 - **Non-root `PUID` / `PGID` support**: Match your NAS share UID/GID (e.g. `1026:100` on Synology or `1000:1000` on Linux); adjusts ownership of `/config` and `/cache` only and never touches `/manga`
 - **Scheduled background incremental scanning**: Set `SCVIEWER_AUTO_SCAN_INTERVAL_MIN` (e.g. `30`) to detect external additions/deletions automatically with zero disk writes when unchanged
 

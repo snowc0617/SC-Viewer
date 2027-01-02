@@ -69,7 +69,14 @@ docker compose up -d
 
 啟動後以瀏覽器開啟 `http://<主機IP>:8765` 即可使用。預設掛載漫畫目錄為唯讀（`:ro` + `SCVIEWER_READ_ONLY=1`）並鎖定根目錄，亦支援：
 
-- **可選登入認證**：設定 `SCVIEWER_AUTH_PASS` 後自動啟用 HttpOnly Session Cookie 登入保護（含反向代理信任清單 `SCVIEWER_TRUSTED_PROXIES` 與 IP 登入限流）
+- **可選登入認證**：設定 `SCVIEWER_AUTH_PASS` 後自動啟用 HttpOnly Session Cookie 登入保護（預設帳號為 `admin`，可透過 `SCVIEWER_AUTH_USER` 自訂；修改帳號或密碼並重啟容器後，舊 Session 會自動失效）。在 `docker-compose.yml` 同目錄建立 `.env`（或於 NAS 容器介面填入環境變數）即可啟用：
+  ```env
+  SCVIEWER_AUTH_USER=admin
+  SCVIEWER_AUTH_PASS=your-strong-password
+  # 若透過 HTTPS 反向代理對外提供服務，建議同時設定：
+  SCVIEWER_COOKIE_SECURE=1
+  SCVIEWER_TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12
+  ```
 - **非 root 權限降權**：設定 `PUID` / `PGID`（如 Synology `1026:100`、一般 Linux `1000:1000`），僅調整 `/config` 與 `/cache` 擁有者，絕不觸碰 `/manga`
 - **背景定時增量掃描**：設定 `SCVIEWER_AUTO_SCAN_INTERVAL_MIN`（如 `30`），無變動時零寫盤跳過，偵測到外部新增／刪除才自動背景同步
 

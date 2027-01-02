@@ -69,7 +69,14 @@ docker compose up -d
 
 启动后在浏览器访问 `http://<主机IP>:8765` 即可使用。默认以只读方式挂载漫画目录（`:ro` + `SCVIEWER_READ_ONLY=1`）并锁定根目录，同时支持：
 
-- **可选登录认证**：设置 `SCVIEWER_AUTH_PASS` 后自动启用 HttpOnly Session Cookie 登录保护（含反向代理信任清单 `SCVIEWER_TRUSTED_PROXIES` 与 IP 登录限流）
+- **可选登录认证**：设置 `SCVIEWER_AUTH_PASS` 后自动启用 HttpOnly Session Cookie 登录保护（默认账号为 `admin`，可通过 `SCVIEWER_AUTH_USER` 自定义；修改账号或密码并重启容器后，旧 Session 会自动失效）。在 `docker-compose.yml` 同目录创建 `.env`（或在 NAS 容器界面填入环境变量）即可启用：
+  ```env
+  SCVIEWER_AUTH_USER=admin
+  SCVIEWER_AUTH_PASS=your-strong-password
+  # 若通过 HTTPS 反向代理对外提供服务，建议同时设置：
+  SCVIEWER_COOKIE_SECURE=1
+  SCVIEWER_TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12
+  ```
 - **非 root 权限降权**：设置 `PUID` / `PGID`（如群晖 `1026:100`、一般 Linux `1000:1000`），仅调整 `/config` 与 `/cache` 归属，绝不触碰 `/manga`
 - **后台定时增量扫描**：设置 `SCVIEWER_AUTO_SCAN_INTERVAL_MIN`（如 `30`），无变动时零写盘跳过，检测到外部新增 / 删除才自动后台同步
 
